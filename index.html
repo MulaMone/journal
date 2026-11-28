@@ -14186,7 +14186,31 @@ function fetchTnxDirect(){
 // Daily OHLC for ^TNX (real intraday highs/lows -> wicks + true prior-year levels).
 // Used by the US10Y EOD chart; falls back to Treasury closes if Yahoo is unreachable.
 var _tnxOhlcMem=null;
+// Fill missing trading days in the ^TNX daily bars from the official Treasury 10Y closes (yields.json / Supabase).
+// Inserted bar: open = prior close, close = Treasury y10, wicks = max/min of the two. Any failure -> rows unchanged.
+function tnxFillGaps(rows){
+  if(!rows||!rows.length||typeof loadYieldCurveData!=="function") return Promise.resolve(rows);
+  return loadYieldCurveData(false).then(function(yd){
+    var have={};rows.forEach(function(r){have[r.d]=1;});
+    var first=rows[0].d,add=[];
+    ((yd&&yd.rows)||[]).forEach(function(r){
+      if(r.d&&r.d>=first&&!have[r.d]&&typeof r.y10==="number"&&isFinite(r.y10)&&/^\d{4}-\d{2}-\d{2}$/.test(r.d)) add.push({d:r.d,c:r.y10});
+    });
+    if(!add.length) return rows;
+    var all=rows.concat(add.map(function(x){return {d:x.d,o:null,h:null,l:null,c:x.c,_f:1};}));
+    all.sort(function(x,y){return x.d<y.d?-1:x.d>y.d?1:0;});
+    var prev=null;
+    all.forEach(function(r){
+      if(r._f){var o=prev==null?r.c:prev;r.o=o;r.h=Math.max(o,r.c);r.l=Math.min(o,r.c);delete r._f;}
+      prev=r.c;
+    });
+    return all;
+  }).catch(function(){return rows;});
+}
 function fetchTnxDailyOHLC(){
+  return fetchTnxDailyOHLCRaw().then(tnxFillGaps);
+}
+function fetchTnxDailyOHLCRaw(){
   if(_tnxOhlcMem&&Date.now()-_tnxOhlcMem.t<30*60*1000) return Promise.resolve(_tnxOhlcMem.rows);
   // 1) same-origin tnx_daily.json (written by the update-tnx-daily Action; never CORS-blocked)
   // 2) Yahoo direct from the browser
