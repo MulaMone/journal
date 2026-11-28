@@ -2472,6 +2472,141 @@ function makeChip(label,val,colorCls,sub){
   return c;
 }
 
+// ── 400R HISTORY IMPORT (settings → Data) ─────────────────────────────
+// Reads edge_bars_export.csv written by the NinjaTrader "NQ Bar History" indicator (Documents\NinjaTrader 8\).
+// Shows a preview vs what is stored now, then builds the same import SQL as the first import (paste it in the Supabase SQL editor — no function needed).
+function rangeImportSection(){
+  var wrap=document.createElement("div");
+  wrap.style.cssText="padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;display:flex;flex-direction:column;gap:10px;";
+  var top=document.createElement("div");top.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;";
+  var info=document.createElement("div");
+  var lbl=document.createElement("div");lbl.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";lbl.textContent="Import NQ 400R History";
+  var dsc=document.createElement("div");dsc.style.cssText="font-size:10px;color:var(--text3);";dsc.textContent="Replace stored bars from a NinjaTrader export (edge_bars_export.csv, in Documents\\NinjaTrader 8)";
+  info.appendChild(lbl);info.appendChild(dsc);
+  var pick=document.createElement("button");pick.textContent="CHOOSE FILE";
+  pick.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 10px;border-radius:3px;cursor:pointer;white-space:nowrap;flex-shrink:0;";
+  var fi=document.createElement("input");fi.type="file";fi.accept=".csv,text/csv";fi.style.display="none";
+  pick.onclick=function(){fi.value="";fi.click();};
+  top.appendChild(info);top.appendChild(pick);top.appendChild(fi);wrap.appendChild(top);
+  var pv=document.createElement("div");pv.style.cssText="display:none;flex-direction:column;gap:8px;border-top:1px solid var(--border);padding-top:10px;font-size:11px;";
+  wrap.appendChild(pv);
+
+  function fmtET(t){return new Date((t-etOffsetHoursAt(t*1000)*3600)*1000).toISOString().slice(0,16).replace("T"," ");}
+  function kv(k,v,col){
+    var r=document.createElement("div");r.style.cssText="display:flex;justify-content:space-between;gap:12px;";
+    var a=document.createElement("span");a.style.color="var(--text3)";a.textContent=k;
+    var b=document.createElement("span");b.style.color=col||"var(--text)";b.textContent=v;
+    r.appendChild(a);r.appendChild(b);return r;
+  }
+  function note(txt,col){var n=document.createElement("div");n.style.cssText="font-size:10px;line-height:1.5;color:"+(col||"var(--text3)")+";";n.textContent=txt;return n;}
+  function parse(txt){
+    var L=txt.replace(/\r/g,"").split("\n").filter(function(x){return x.trim();});
+    if(!L.length||L[0].replace(/\s/g,"").toLowerCase()!=="unix,open,high,low,close,done") return {err:"Not an Edge bar export (expected header: unix,open,high,low,close,done)."};
+    var rows=[],bad=0;
+    for(var i=1;i<L.length;i++){
+      var p=L[i].split(",");var t=parseInt(p[0],10),o=parseFloat(p[1]),h=parseFloat(p[2]),l=parseFloat(p[3]),c=parseFloat(p[4]);
+      if(!(t>0)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(c)||h<l){bad++;continue;}
+      rows.push({t:t,o:o,h:h,l:l,c:c,done:p[5]!=="0"});
+    }
+    if(rows.length<2) return {err:"No usable bars in this file."};
+    return {rows:rows,bad:bad};
+  }
+  function render(name,res){
+    pv.innerHTML="";pv.style.display="flex";
+    if(res.err){pv.appendChild(note(res.err,"var(--red)"));return;}
+    var R=res.rows,n=R.length,last=R[n-1],closed=last.done?n:n-1,lo=1e12,hi=0,short=0,back=0,i;
+    for(i=0;i<n;i++){if(R[i].l<lo)lo=R[i].l;if(R[i].h>hi)hi=R[i].h;if(i<n-1&&R[i].done&&R[i].h-R[i].l<99.75)short++;if(i&&R[i].t<=R[i-1].t)back++;}
+    var h1=document.createElement("div");h1.style.cssText="color:var(--accent);letter-spacing:1px;";h1.textContent="PREVIEW · "+name;pv.appendChild(h1);
+    pv.appendChild(kv("Bars in file",n.toLocaleString()+" ("+closed.toLocaleString()+" closed"+(last.done?"":" + 1 forming")+")"));
+    pv.appendChild(kv("From",fmtET(R[0].t)+" ET"));
+    pv.appendChild(kv("To",fmtET(last.t)+" ET"));
+    pv.appendChild(kv("Price range",lo.toFixed(2)+" – "+hi.toFixed(2)));
+    pv.appendChild(kv("Last close",last.c.toFixed(2)));
+    var cur=document.createElement("div");cur.style.cssText="display:flex;flex-direction:column;gap:6px;border-top:1px dashed var(--border);padding-top:8px;";
+    var ch=document.createElement("div");ch.style.cssText="color:var(--text3);letter-spacing:1px;";ch.textContent="STORED NOW (THE SQL REPLACES THIS)";cur.appendChild(ch);
+    var cs=document.createElement("div");cs.style.color="var(--text3)";cs.textContent="Loading…";cur.appendChild(cs);pv.appendChild(cur);
+    var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY};
+    var base=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400";
+    Promise.all([
+      fetch(base+"&select=id",{method:"HEAD",headers:Object.assign({Prefer:"count=exact"},H)}).then(function(r){return (r.headers.get("content-range")||"").split("/")[1]||"?";}),
+      fetch(base+"&select=t,c&order=id.desc&limit=1",{headers:H}).then(function(r){return r.json();}),
+      fetch(base+"&select=t&order=id.asc&limit=1",{headers:H}).then(function(r){return r.json();})
+    ]).then(function(a){
+      cur.removeChild(cs);
+      cur.appendChild(kv("Bars stored",String(a[0])));
+      if(a[2][0])cur.appendChild(kv("From",fmtET(+a[2][0].t)+" ET"));
+      if(a[1][0]){
+        var lt=+a[1][0].t,lc=parseFloat(a[1][0].c);
+        cur.appendChild(kv("To",fmtET(lt)+" ET"));
+        cur.appendChild(kv("Last close",lc.toFixed(2)));
+        var gapMin=Math.round((lt-last.t)/60);
+        if(gapMin>5)cur.appendChild(note("Stored data runs "+gapMin+" min past the end of this file. Running the SQL deletes those newer bars — export and import with the market closed.","#ffbf00"));
+      }
+    }).catch(function(){cs.textContent="Could not read the current table.";});
+    var warn=[];
+    if(short)warn.push(short+" closed bars are shorter than 100 pts (session-close bars — normal).");
+    if(back)warn.push(back+" bar time"+(back>1?"s are":" is")+" out of order; Edge nudges them by 1s on load.");
+    if(res.bad)warn.push(res.bad+" malformed row"+(res.bad>1?"s were":" was")+" skipped.");
+    warn.forEach(function(w){pv.appendChild(note("• "+w));});
+    // contract the bars are in (stored in range_bar_state so the collector knows which contract it continues)
+    var cr=document.createElement("div");cr.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:2px;";
+    var cl=document.createElement("span");cl.style.color="var(--text3)";cl.textContent="Contract code";
+    var ci=document.createElement("input");ci.type="text";ci.maxLength=8;ci.value=ls("rb_code","NQH7");
+    ci.style.cssText="width:90px;background:var(--panel3);border:1px solid var(--border2);color:var(--text);font-family:'Courier New',monospace;font-size:11px;padding:5px 8px;border-radius:3px;text-transform:uppercase;text-align:center;";
+    cr.appendChild(cl);cr.appendChild(ci);pv.appendChild(cr);
+    function bumped(){var prev=0;return R.map(function(r){var t=r.t<=prev?prev+1:r.t;prev=t;return {t:t,o:r.o,h:r.h,l:r.l,c:r.c,done:r.done};});}
+    function buildSql(){
+      var code=(ci.value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"");if(!code)return null;try{localStorage.setItem("edge_rb_code",JSON.stringify(code));}catch(e){}
+      var prev=0,vals=[],lastT=0;
+      bumped().forEach(function(r){var t=r.t;lastT=t;vals.push("('NQ',400,"+t+","+r.o.toFixed(2)+","+r.h.toFixed(2)+","+r.l.toFixed(2)+","+r.c.toFixed(2)+","+(r.done?"true":"false")+",'"+code+"')");});
+      return "-- NQ 400R history from NinjaTrader ("+n+" bars, last = forming bar). Run AFTER unscheduling the collector and waiting ~1 minute.\n"+
+        "begin;\ndelete from public.range_bars where sym='NQ' and rng=400;\n"+
+        "insert into public.range_bars (sym,rng,t,o,h,l,c,done,code) values\n"+vals.join(",\n")+";\n"+
+        "insert into public.range_bar_state (sym,rng,code,last_updated) values ('NQ',400,'"+code+"','"+lastT+"')\n  on conflict (sym,rng) do update set code=excluded.code, last_updated=excluded.last_updated;\ncommit;\n"+
+        "-- turn the collector back on\nselect cron.schedule('nq-range-collector','* * * * *',\n$$select net.http_post(url:='"+SUPA_URL+"/functions/v1/range-collector')$$);\n";
+    }
+    pv.appendChild(note("IMPORT NOW pauses the collector, waits 60 s, replaces the NQ 400R bars and turns the collector back on (needs range_import_setup.sql run once). COPY / DOWNLOAD give the same thing as plain SQL. Do it with the market closed and the collector already on the new contract."));
+    var msg=note("");msg.style.minHeight="14px";
+    var br=document.createElement("div");br.style.cssText="display:flex;gap:8px;";
+    function mkBtn(txt,col){var b=document.createElement("button");b.textContent=txt;b.style.cssText="flex:1;background:none;border:1px solid "+col+";color:"+col+";font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:7px;border-radius:3px;cursor:pointer;";return b;}
+    var cancel=mkBtn("CANCEL","var(--border2)");cancel.style.color="var(--text3)";
+    cancel.onclick=function(){pv.style.display="none";pv.innerHTML="";};
+    var dl=mkBtn("DOWNLOAD .SQL","var(--accent)");
+    dl.onclick=function(){var q=buildSql();if(!q){msg.style.color="var(--red)";msg.textContent="Enter the contract code (e.g. NQH7).";return;}
+      var u=URL.createObjectURL(new Blob([q],{type:"text/plain"})),a=document.createElement("a");a.href=u;a.download="import_nq400r.sql";document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(u);
+      msg.style.color="var(--green)";msg.textContent="✓ import_nq400r.sql saved to Downloads ("+n+" bars, contract "+ci.value.toUpperCase()+").";};
+    var cp=mkBtn("COPY SQL","var(--accent)");
+    cp.onclick=function(){var q=buildSql();if(!q){msg.style.color="var(--red)";msg.textContent="Enter the contract code (e.g. NQH7).";return;}
+      (navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(q):Promise.reject()).then(function(){msg.style.color="var(--green)";msg.textContent="✓ SQL copied — paste it into the Supabase SQL editor.";},function(){msg.style.color="var(--red)";msg.textContent="Copy blocked — use DOWNLOAD .SQL instead.";});};
+    var go=mkBtn("IMPORT NOW","var(--red)");
+    function rpc(name,body,tok){return fetch(SUPA_URL+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+tok,"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.ok?r.text():r.text().then(function(t){var e=new Error(r.status===404?"setup missing — run range_import_setup.sql once in Supabase":(r.status+" "+t.slice(0,140)));e.st=r.status;throw e;});});}
+    go.onclick=function(){
+      var code=(ci.value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"");
+      if(!code){msg.style.color="var(--red)";msg.textContent="Enter the contract code (e.g. NQH7).";return;}
+      try{localStorage.setItem("edge_rb_code",JSON.stringify(code));}catch(e){}
+      go.disabled=cp.disabled=dl.disabled=ci.disabled=true;msg.style.color="var(--text3)";msg.textContent="Pausing the collector…";
+      var tokG,paused=false;
+      _edgeToken().then(function(tok){
+        if(!tok){_edgeShowSignIn();throw new Error("sign-in required");}
+        tokG=tok;return rpc("range_import_begin",{},tok);
+      }).then(function(){
+        paused=true;
+        return new Promise(function(res){var s=60;(function tick(){msg.textContent="Collector paused — waiting "+s+"s for any in-flight run to finish…";if(s--<=0)return res();setTimeout(tick,1000);})();});
+      }).then(function(){msg.textContent="Importing "+n+" bars…";return rpc("range_import_commit",{p_code:code,p_rows:bumped()},tokG);})
+      .then(function(){msg.style.color="var(--green)";msg.textContent="✓ Imported "+n+" bars as "+code+", collector back on. Reload Edge.";go.style.display="none";cancel.textContent="DONE";})
+      .catch(function(e){_dbg(e);msg.style.color="var(--red)";msg.textContent="Import failed: "+(e&&e.message||e)+(paused?" — turning the collector back on…":"");go.disabled=cp.disabled=dl.disabled=ci.disabled=false;
+        if(paused&&tokG)rpc("range_import_resume",{},tokG).then(function(){msg.textContent+=" done.";},function(){msg.textContent+=" FAILED — run: select cron.schedule(...) from range_import_setup.sql.";});});
+    };
+    br.appendChild(cancel);br.appendChild(cp);br.appendChild(dl);br.appendChild(go);pv.appendChild(br);pv.appendChild(msg);
+  }
+  fi.onchange=function(){
+    var f=fi.files&&fi.files[0];if(!f)return;
+    var rd=new FileReader();rd.onload=function(){render(f.name,parse(String(rd.result)));};
+    rd.onerror=function(){render(f.name,{err:"Could not read the file."});};rd.readAsText(f);
+  };
+  return wrap;
+}
+
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins are NinjaTrader's published rates as of 2026-08-31 (per contract). Update by hand.
 var MARGS_ASOF="2026-08-31";
@@ -3060,6 +3195,7 @@ function openSettings(){
     document.body.appendChild(a);a.click();document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }));
+  body.appendChild(rangeImportSection());
   body.appendChild(actionRow("Delete All Trades","Permanently removes all trades for the active account","DELETE","var(--red)",function(){
     // Passcode modal
     var pc=document.createElement("div");pc.id="pc-modal";
