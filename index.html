@@ -531,6 +531,7 @@ function _dbg(e){
 function _dbgShow(){
   var ov=document.createElement("div");
   ov.style.cssText="position:fixed;inset:0;background:rgba(4,13,26,.96);z-index:10001;padding:16px;overflow:auto;font-family:'Courier New',monospace;";
+  if(document.documentElement.classList.contains("edge-tb")) ov.style.top="32px"; // desktop app: start below the custom title bar
   var x=document.createElement("button");x.textContent="CLOSE";x.className="btn";x.style.cssText="position:sticky;top:0;float:right;";
   x.onclick=function(){ov.remove();};
   var pre=document.createElement("pre");pre.style.cssText="white-space:pre-wrap;word-break:break-word;font-size:11px;color:#e8f0ff;margin-top:36px;";
