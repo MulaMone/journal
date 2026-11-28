@@ -707,6 +707,7 @@ function deleteTrades(ids,label){
   function lkKeyHandler(e){
     var lk=document.getElementById("edge-lock");
     if(!lk||lk.style.display==="none") return;
+    if(document.getElementById("edge-signin")) return; // typing the sign-in password, not the PIN
     if(e.key>="0"&&e.key<="9"){ e.preventDefault(); lkKey(e.key); }
     else if(e.key==="Backspace"){ e.preventDefault(); lkBack(); }
     else if(e.key==="Escape"||e.key==="Delete"){ e.preventDefault(); lkClear(); }
@@ -758,7 +759,11 @@ function _edgeToken(){
   if(_edgeRefreshP) return _edgeRefreshP;
   _edgeRefreshP=_edgeAuthPost("refresh_token",{refresh_token:s.refresh_token}).then(function(r){
     if(r.ok) return r.json().then(function(j){_edgeSessSet(j);return j.access_token;});
-    if(r.status===400||r.status===401||r.status===403){_edgeSessClear();return null;}
+    if(r.status===400||r.status===401||r.status===403){
+      var cur=_edgeSessGet();
+      if(cur&&cur.refresh_token!==s.refresh_token) return cur.access_token; // another window already refreshed
+      _edgeSessClear();return null;
+    }
     return s.access_token; // server hiccup — keep the old token and try again later
   }).catch(function(){return s.access_token;}) // offline — keep working locally
   .then(function(t){_edgeRefreshP=null;return t;});
