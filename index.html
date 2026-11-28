@@ -2501,15 +2501,17 @@ function rangeImportSection(){
   function note(txt,col){var n=document.createElement("div");n.style.cssText="font-size:10px;line-height:1.5;color:"+(col||"var(--text3)")+";";n.textContent=txt;return n;}
   function parse(txt){
     var L=txt.replace(/\r/g,"").split("\n").filter(function(x){return x.trim();});
-    if(!L.length||L[0].replace(/\s/g,"").toLowerCase()!=="unix,open,high,low,close,done") return {err:"Not an Edge bar export (expected header: unix,open,high,low,close,done)."};
-    var rows=[],bad=0;
+    var hd=L.length?L[0].replace(/\s/g,"").toLowerCase():"";
+    if(hd!=="unix,open,high,low,close,done"&&hd!=="unix,open,high,low,close,done,contract") return {err:"Not an Edge bar export (expected header: unix,open,high,low,close,done[,contract])."};
+    var rows=[],bad=0,code="";
     for(var i=1;i<L.length;i++){
       var p=L[i].split(",");var t=parseInt(p[0],10),o=parseFloat(p[1]),h=parseFloat(p[2]),l=parseFloat(p[3]),c=parseFloat(p[4]);
       if(!(t>0)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(c)||h<l){bad++;continue;}
+      if(!code&&p[6])code=p[6].trim().toUpperCase().replace(/[^A-Z0-9]/g,"");
       rows.push({t:t,o:o,h:h,l:l,c:c,done:p[5]!=="0"});
     }
     if(rows.length<2) return {err:"No usable bars in this file."};
-    return {rows:rows,bad:bad};
+    return {rows:rows,bad:bad,code:code};
   }
   function render(name,res){
     pv.innerHTML="";pv.style.display="flex";
@@ -2529,13 +2531,14 @@ function rangeImportSection(){
     var base=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400";
     Promise.all([
       fetch(base+"&select=id",{method:"HEAD",headers:Object.assign({Prefer:"count=exact"},H)}).then(function(r){return (r.headers.get("content-range")||"").split("/")[1]||"?";}),
-      fetch(base+"&select=t,c&order=id.desc&limit=1",{headers:H}).then(function(r){return r.json();}),
+      fetch(base+"&select=t,c,code&order=id.desc&limit=1",{headers:H}).then(function(r){return r.json();}),
       fetch(base+"&select=t&order=id.asc&limit=1",{headers:H}).then(function(r){return r.json();})
     ]).then(function(a){
       cur.removeChild(cs);
       cur.appendChild(kv("Bars stored",String(a[0])));
       if(a[2][0])cur.appendChild(kv("From",fmtET(+a[2][0].t)+" ET"));
       if(a[1][0]){
+        if(!res.code){ci.value=a[1][0].code||"";}
         var lt=+a[1][0].t,lc=parseFloat(a[1][0].c);
         cur.appendChild(kv("To",fmtET(lt)+" ET"));
         cur.appendChild(kv("Last close",lc.toFixed(2)));
@@ -2550,10 +2553,11 @@ function rangeImportSection(){
     warn.forEach(function(w){pv.appendChild(note("• "+w));});
     // contract the bars are in (stored in range_bar_state so the collector knows which contract it continues)
     var cr=document.createElement("div");cr.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:2px;";
-    var cl=document.createElement("span");cl.style.color="var(--text3)";cl.textContent="Contract code";
-    var ci=document.createElement("input");ci.type="text";ci.maxLength=8;ci.value=ls("rb_code","NQH7");
+    var cl=document.createElement("span");cl.style.color="var(--text3)";cl.textContent="Contract";
+    var ci=document.createElement("input");ci.type="text";ci.maxLength=8;ci.readOnly=true;ci.value=res.code||"";ci.placeholder="…";ci.title="Read from the export file";
     ci.style.cssText="width:90px;background:var(--panel3);border:1px solid var(--border2);color:var(--text);font-family:'Courier New',monospace;font-size:11px;padding:5px 8px;border-radius:3px;text-transform:uppercase;text-align:center;";
     cr.appendChild(cl);cr.appendChild(ci);pv.appendChild(cr);
+    var cn=note(res.code?"Contract read from the file.":"This file has no contract in it (made by the old exporter), so the stored contract is used. Re-add the updated NQ Bar History indicator in NinjaTrader to include it next time.");pv.appendChild(cn);
     function bumped(){var prev=0;return R.map(function(r){var t=r.t<=prev?prev+1:r.t;prev=t;return {t:t,o:r.o,h:r.h,l:r.l,c:r.c,done:r.done};});}
     function buildSql(){
       var code=(ci.value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"");if(!code)return null;try{localStorage.setItem("edge_rb_code",JSON.stringify(code));}catch(e){}
@@ -2572,17 +2576,17 @@ function rangeImportSection(){
     var cancel=mkBtn("CANCEL","var(--border2)");cancel.style.color="var(--text3)";
     cancel.onclick=function(){pv.style.display="none";pv.innerHTML="";};
     var dl=mkBtn("DOWNLOAD .SQL","var(--accent)");
-    dl.onclick=function(){var q=buildSql();if(!q){msg.style.color="var(--red)";msg.textContent="Enter the contract code (e.g. NQH7).";return;}
+    dl.onclick=function(){var q=buildSql();if(!q){msg.style.color="var(--red)";msg.textContent="No contract in the file and none stored — re-export with the updated indicator.";return;}
       var u=URL.createObjectURL(new Blob([q],{type:"text/plain"})),a=document.createElement("a");a.href=u;a.download="import_nq400r.sql";document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(u);
       msg.style.color="var(--green)";msg.textContent="✓ import_nq400r.sql saved to Downloads ("+n+" bars, contract "+ci.value.toUpperCase()+").";};
     var cp=mkBtn("COPY SQL","var(--accent)");
-    cp.onclick=function(){var q=buildSql();if(!q){msg.style.color="var(--red)";msg.textContent="Enter the contract code (e.g. NQH7).";return;}
+    cp.onclick=function(){var q=buildSql();if(!q){msg.style.color="var(--red)";msg.textContent="No contract in the file and none stored — re-export with the updated indicator.";return;}
       (navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(q):Promise.reject()).then(function(){msg.style.color="var(--green)";msg.textContent="✓ SQL copied — paste it into the Supabase SQL editor.";},function(){msg.style.color="var(--red)";msg.textContent="Copy blocked — use DOWNLOAD .SQL instead.";});};
     var go=mkBtn("IMPORT NOW","var(--red)");
     function rpc(name,body,tok){return fetch(SUPA_URL+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+tok,"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.ok?r.text():r.text().then(function(t){var e=new Error(r.status===404?"setup missing — run range_import_setup.sql once in Supabase":(r.status+" "+t.slice(0,140)));e.st=r.status;throw e;});});}
     go.onclick=function(){
       var code=(ci.value||"").trim().toUpperCase().replace(/[^A-Z0-9]/g,"");
-      if(!code){msg.style.color="var(--red)";msg.textContent="Enter the contract code (e.g. NQH7).";return;}
+      if(!code){msg.style.color="var(--red)";msg.textContent="No contract in the file and none stored — re-export with the updated indicator.";return;}
       try{localStorage.setItem("edge_rb_code",JSON.stringify(code));}catch(e){}
       go.disabled=cp.disabled=dl.disabled=ci.disabled=true;msg.style.color="var(--text3)";msg.textContent="Pausing the collector…";
       var tokG,paused=false;
