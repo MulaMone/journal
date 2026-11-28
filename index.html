@@ -737,14 +737,113 @@ var _KP=["sb_publishable_iT3naKNfV","fmGAii0LGgMHA_qfV9LR6P"];
 var SUPA_KEY=_KP[0]+_KP[1];
 
 
+// ─── SIGN-IN (Supabase Auth, password only) ───────────────────────
+// The edge_data table is private to one Supabase user. Every edge_data request
+// carries that user's session token; the public key alone gets nothing.
+// Other tables / functions (market data, news) keep using the public key.
+var EDGE_AUTH_EMAIL="mula@mulamone.github.io";
+var _EDGE_SESS_KEY="edge_sb_session";
+function _edgeSessGet(){try{var s=JSON.parse(localStorage.getItem(_EDGE_SESS_KEY)||"null");return s&&s.access_token&&s.refresh_token?s:null;}catch(e){return null;}}
+function _edgeSessSet(j){try{localStorage.setItem(_EDGE_SESS_KEY,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||(Math.floor(Date.now()/1000)+(j.expires_in||3600))}));}catch(e){_dbg(e);}}
+function _edgeSessClear(){try{localStorage.removeItem(_EDGE_SESS_KEY);}catch(e){_dbg(e);}}
+function _edgeAuthPost(grant,body){
+  return fetch(SUPA_URL+"/auth/v1/token?grant_type="+grant,{method:"POST",headers:{"apikey":SUPA_KEY,"Content-Type":"application/json"},body:JSON.stringify(body)});
+}
+var _edgeRefreshP=null;
+// Resolves to a usable access token, or null when there is no session / it was rejected.
+function _edgeToken(){
+  var s=_edgeSessGet();
+  if(!s) return Promise.resolve(null);
+  if(s.expires_at-Math.floor(Date.now()/1000)>60) return Promise.resolve(s.access_token);
+  if(_edgeRefreshP) return _edgeRefreshP;
+  _edgeRefreshP=_edgeAuthPost("refresh_token",{refresh_token:s.refresh_token}).then(function(r){
+    if(r.ok) return r.json().then(function(j){_edgeSessSet(j);return j.access_token;});
+    if(r.status===400||r.status===401||r.status===403){_edgeSessClear();return null;}
+    return s.access_token; // server hiccup — keep the old token and try again later
+  }).catch(function(){return s.access_token;}) // offline — keep working locally
+  .then(function(t){_edgeRefreshP=null;return t;});
+  return _edgeRefreshP;
+}
+var _edgeSignInEl=null,_edgeAuthWaiters=[];
+function _edgeRunWaiters(){var w=_edgeAuthWaiters;_edgeAuthWaiters=[];w.forEach(function(f){try{f();}catch(e){_dbg(e);}});}
+function _edgeShowSignIn(){
+  if(_edgeSignInEl) return;
+  if(!document.body){document.addEventListener("DOMContentLoaded",_edgeShowSignIn);return;}
+  var o=document.createElement("div");_edgeSignInEl=o;o.id="edge-signin";
+  o.style.cssText="position:fixed;inset:0;background:#040d1a;z-index:100000;display:flex;align-items:center;justify-content:center;font-family:'Courier New',monospace;";
+  o.innerHTML="<form id='edge-signin-form' autocomplete='on' style='width:100%;max-width:320px;padding:0 24px;text-align:center;'>"+
+    "<div style='font-size:28px;font-weight:700;color:#00d4d4;letter-spacing:.25em;'>EDGE</div>"+
+    "<div style='font-size:10px;color:#7a8aaa;letter-spacing:.2em;margin:4px 0 22px;'>SIGN IN</div>"+
+    "<input type='text' name='username' autocomplete='username' tabindex='-1' aria-hidden='true' value='"+EDGE_AUTH_EMAIL+"' style='position:absolute;opacity:0;pointer-events:none;height:0;width:0;'>"+
+    "<input id='edge-signin-pw' type='password' name='password' autocomplete='current-password' placeholder='Password' style='width:100%;box-sizing:border-box;padding:12px;background:#0a1a33;border:1px solid #1e3a5f;color:#e8f0ff;font-family:inherit;font-size:16px;border-radius:4px;text-align:center;outline:none;'>"+
+    "<div id='edge-signin-err' style='font-size:11px;color:#ff5c5c;min-height:16px;margin:8px 0;'></div>"+
+    "<button type='submit' id='edge-signin-btn' style='width:100%;padding:12px;background:#00d4d4;color:#04121f;border:none;border-radius:4px;font-family:inherit;font-size:12px;font-weight:700;letter-spacing:.2em;cursor:pointer;'>SIGN IN</button>"+
+    "</form>";
+  document.body.appendChild(o);
+  var form=document.getElementById("edge-signin-form"),pw=document.getElementById("edge-signin-pw"),err=document.getElementById("edge-signin-err"),btn=document.getElementById("edge-signin-btn");
+  function reset(msg){err.textContent=msg||"";btn.disabled=false;btn.textContent="SIGN IN";pw.focus();}
+  form.onsubmit=function(e){
+    e.preventDefault();
+    if(!pw.value){err.textContent="Enter your password";return;}
+    btn.disabled=true;btn.textContent="SIGNING IN...";err.textContent="";
+    _edgeAuthPost("password",{email:EDGE_AUTH_EMAIL,password:pw.value}).then(function(r){
+      return r.json().catch(function(){return {};}).then(function(j){
+        if(r.ok&&j.access_token){
+          _edgeSessSet(j);
+          if(o.parentNode) o.parentNode.removeChild(o);
+          _edgeSignInEl=null;
+          _edgeRunWaiters();
+          return;
+        }
+        pw.value="";
+        if(r.status===429) reset("Too many tries. Wait a minute, then retry.");
+        else if(r.status===400||r.status===401) reset("Wrong password");
+        else reset("Sign-in failed ("+r.status+")");
+      });
+    }).catch(function(){reset("Can't reach the server. Check your connection.");});
+  };
+  setTimeout(function(){try{pw.focus();}catch(e){_dbg(e);}},50);
+}
+// Run cb once a usable session exists (immediately when already signed in).
+function edgeAuthReady(cb){
+  if(!_edgeSessGet()){_edgeAuthWaiters.push(cb);_edgeShowSignIn();return;}
+  _edgeToken().then(function(t){if(t) cb(); else {_edgeAuthWaiters.push(cb);_edgeShowSignIn();}});
+}
+function edgeSignOut(){
+  var s=_edgeSessGet();_edgeSessClear();
+  var done=function(){window.location.reload();};
+  if(!s) return done();
+  fetch(SUPA_URL+"/auth/v1/logout?scope=local",{method:"POST",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+s.access_token}}).then(done,done);
+}
+
 function supaFetch(method,path,body){
   var headers={
     "apikey":SUPA_KEY,
-    "Authorization":"Bearer "+SUPA_KEY,
     "Content-Type":"application/json"
   };
   if(method==="POST"||method==="PATCH") headers["Prefer"]="resolution=merge-duplicates,return=minimal";
-  return fetch(SUPA_URL+"/rest/v1/"+path,{method:method,headers:headers,body:body?JSON.stringify(body):undefined});
+  function send(tok){
+    headers["Authorization"]="Bearer "+(tok||SUPA_KEY);
+    return fetch(SUPA_URL+"/rest/v1/"+path,{method:method,headers:headers,body:body?JSON.stringify(body):undefined});
+  }
+  if(path.indexOf("edge_data")!==0) return send(null); // public market-data tables
+  return _edgeToken().then(function(tok){
+    if(!tok){
+      _edgeShowSignIn();
+      // Same shape as a server refusal, so callers treat it as a failed load and never overwrite the cloud copy
+      return new Response('{"message":"sign-in required"}',{status:401,headers:{"Content-Type":"application/json"}});
+    }
+    return send(tok).then(function(r){
+      if(r.status!==401) return r;
+      var s=_edgeSessGet();
+      if(!s){_edgeShowSignIn();return r;}
+      s.expires_at=0;try{localStorage.setItem(_EDGE_SESS_KEY,JSON.stringify(s));}catch(e){_dbg(e);}
+      return _edgeToken().then(function(t2){
+        if(!t2){_edgeShowSignIn();return r;}
+        return send(t2);
+      });
+    });
+  });
 }
 
 // Shared sync ID — all devices use the same cloud record
@@ -3004,11 +3103,14 @@ function openSettings(){
   }));
   body.appendChild(actionRow("Clear Local Cache","Wipe localStorage & reload from cloud","CLEAR","var(--red)",function(){
     if(confirm("Clear all local cache? Data will reload from Supabase.")){
-      var keep=["edge_mobile_mode","edge_max_loss","edge_lk_pin","edge_lk_timeout","edge_lk_trust","edge_lk_trust_exp","edge_logPageSize","edge_fedprob_hist_v1"];
+      var keep=["edge_mobile_mode","edge_max_loss","edge_lk_pin","edge_lk_timeout","edge_lk_trust","edge_lk_trust_exp","edge_logPageSize","edge_fedprob_hist_v1","edge_sb_session"];
       Object.keys(localStorage).forEach(function(k){if(!keep.some(function(p){return k.startsWith(p)||k===p;}))localStorage.removeItem(k);});
       localStorage.setItem("edge_tab",JSON.stringify("home"));
       closeSettings();window.location.reload();
     }
+  }));
+  body.appendChild(actionRow("Sign Out","Remove this device's saved sign-in","SIGN OUT","var(--red)",function(){
+    if(confirm("Sign out of this device? You'll need your password to sign back in.")) edgeSignOut();
   }));
 
 
@@ -17167,7 +17269,7 @@ function settingsTab(){
   clearBtn.style.cssText="background:none;border:1px solid var(--red);color:var(--red);font-family:'Courier New',monospace;font-size:11px;letter-spacing:1px;padding:7px 14px;border-radius:4px;flex-shrink:0;";
   clearBtn.addEventListener("click",function(){
     if(confirm("Clear all local cache? Data will reload from Supabase.")){
-      var keep=["edge_mobile_mode","edge_max_loss","edge_lk_pin","edge_lk_timeout","edge_lk_trust","edge_lk_trust_exp","edge_logPageSize","edge_fedprob_hist_v1"];
+      var keep=["edge_mobile_mode","edge_max_loss","edge_lk_pin","edge_lk_timeout","edge_lk_trust","edge_lk_trust_exp","edge_logPageSize","edge_fedprob_hist_v1","edge_sb_session"];
       Object.keys(localStorage).forEach(function(k){if(!keep.some(function(p){return k.startsWith(p)||k===p;}))localStorage.removeItem(k);});
       localStorage.setItem("edge_tab",JSON.stringify("home"));
       window.location.reload();
@@ -18256,7 +18358,7 @@ initAutoSync();
 
 // On load: show a loading screen, fetch cloud data, THEN render.
 // This prevents stale local data flashing on iPad/other devices.
-(function(){
+(function(){ edgeAuthReady(function(){
   var content=document.getElementById("content");
   var loader=document.createElement("div");
   loader.id="edge-loader";
@@ -18321,6 +18423,7 @@ initAutoSync();
     loadFedProbFromCloud();
     loadImagesFromCloud(function(imgOk){ if(imgOk) renderSoft(); }); // separate row, own timing — doesn't block the main load above
   });
+  }); // edgeAuthReady
 })();
 
 // Poll edge_data every 10 seconds to stay in sync across computers
