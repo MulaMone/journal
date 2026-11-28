@@ -1547,48 +1547,43 @@ var QI=Math.floor(Math.random()*QUOTES.length);
 var MACRO_NEWS_NAMES=["ADP Non-Farm Employment","ISM Manufacturing PMI","ISM Services PMI","PPI (Producer Price Index)","JOLTS Job Openings","Consumer Confidence","Durable Goods Orders","10-Yr Treasury Auction","Michigan Consumer Sentiment","Unemployment Rate"];
 function isMacroNews(name){return MACRO_NEWS_NAMES.indexOf(name)>-1;}
 
-// US market holidays (NYSE/NASDAQ) — date key matches trade date format "MM/DD/YY"
+// CME Globex equity-index futures (ES/NQ) schedule — date key "MM/DD/YY". Full closures: New Year's, Good Friday, Christmas.
+// Other holidays trade but halt early at 12:00 CT (1:00 PM ET); Thanksgiving, day after and Xmas Eve halt 12:15 CT (1:15 PM ET).
 var MARKET_HOLIDAYS={
-  // 2026 full closures
   "01/01/26":{type:"closed",name:"New Year's"},
-  "01/19/26":{type:"closed",name:"MLK Day"},
-  "02/16/26":{type:"closed",name:"Presidents'"},
+  "01/19/26":{type:"early",name:"MLK Day"},
+  "02/16/26":{type:"early",name:"Presidents'"},
   "04/03/26":{type:"closed",name:"Good Friday"},
-  "05/25/26":{type:"closed",name:"Memorial"},
-  "06/19/26":{type:"closed",name:"Juneteenth"},
-  "07/03/26":{type:"closed",name:"Independence"},
-  "09/07/26":{type:"closed",name:"Labor Day"},
-  "11/26/26":{type:"closed",name:"Thanksgiving"},
+  "05/25/26":{type:"early",name:"Memorial"},
+  "06/19/26":{type:"early",name:"Juneteenth"},
+  "07/03/26":{type:"early",name:"Independence"},
+  "09/07/26":{type:"early",name:"Labor Day"},
+  "11/26/26":{type:"early",name:"Thanksgiving",t:"1:15PM"},
+  "11/27/26":{type:"early",name:"Black Friday",t:"1:15PM"},
+  "12/24/26":{type:"early",name:"Xmas Eve",t:"1:15PM"},
   "12/25/26":{type:"closed",name:"Christmas"},
-  // 2026 early closes 1pm ET
-  "11/27/26":{type:"early",name:"Black Friday"},
-  "12/24/26":{type:"early",name:"Xmas Eve"},
-  // 2027 full closures
   "01/01/27":{type:"closed",name:"New Year's"},
-  "01/18/27":{type:"closed",name:"MLK Day"},
-  "02/15/27":{type:"closed",name:"Presidents'"},
+  "01/18/27":{type:"early",name:"MLK Day"},
+  "02/15/27":{type:"early",name:"Presidents'"},
   "03/26/27":{type:"closed",name:"Good Friday"},
-  "05/31/27":{type:"closed",name:"Memorial"},
-  "06/18/27":{type:"closed",name:"Juneteenth"},
-  "07/05/27":{type:"closed",name:"Independence"},
-  "09/06/27":{type:"closed",name:"Labor Day"},
-  "11/25/27":{type:"closed",name:"Thanksgiving"},
+  "05/31/27":{type:"early",name:"Memorial"},
+  "06/18/27":{type:"early",name:"Juneteenth"},
+  "07/05/27":{type:"early",name:"Independence"},
+  "09/06/27":{type:"early",name:"Labor Day"},
+  "11/25/27":{type:"early",name:"Thanksgiving",t:"1:15PM"},
+  "11/26/27":{type:"early",name:"Black Friday",t:"1:15PM"},
   "12/24/27":{type:"closed",name:"Christmas"},
-  // 2027 early closes
-  "11/26/27":{type:"early",name:"Black Friday"},
-  // 2028 full closures (no New Year's: Jan 1 is a Saturday)
-  "01/17/28":{type:"closed",name:"MLK Day"},
-  "02/21/28":{type:"closed",name:"Presidents'"},
+  "01/17/28":{type:"early",name:"MLK Day"},
+  "02/21/28":{type:"early",name:"Presidents'"},
   "04/14/28":{type:"closed",name:"Good Friday"},
-  "05/29/28":{type:"closed",name:"Memorial"},
-  "06/19/28":{type:"closed",name:"Juneteenth"},
-  "07/04/28":{type:"closed",name:"Independence"},
-  "09/04/28":{type:"closed",name:"Labor Day"},
-  "11/23/28":{type:"closed",name:"Thanksgiving"},
-  "12/25/28":{type:"closed",name:"Christmas"},
-  // 2028 early closes
+  "05/29/28":{type:"early",name:"Memorial"},
+  "06/19/28":{type:"early",name:"Juneteenth"},
   "07/03/28":{type:"early",name:"Independence Eve"},
-  "11/24/28":{type:"early",name:"Black Friday"}
+  "07/04/28":{type:"early",name:"Independence"},
+  "09/04/28":{type:"early",name:"Labor Day"},
+  "11/23/28":{type:"early",name:"Thanksgiving",t:"1:15PM"},
+  "11/24/28":{type:"early",name:"Black Friday",t:"1:15PM"},
+  "12/25/28":{type:"closed",name:"Christmas"}
 };
 function getMarketHoliday(mo,day,yr){
   var key=pad(mo+1)+"/"+pad(day)+"/"+String(yr).slice(2);
@@ -5424,7 +5419,7 @@ function reviewTab(){
         if(holiday&&data){
           var holBadge=div();holBadge.style.cssText="position:absolute;top:5px;right:5px;background:"+holCol+"20;color:"+holCol+";border:1px solid "+holCol+"60;font-size:7px;font-weight:700;padding:1px 4px;border-radius:2px;letter-spacing:.5px;";
           holBadge.textContent=holiday.type==="closed"?"HOL":"½";
-          holBadge.title=holiday.name+(holiday.type==="closed"?" (closed)":" (early 1pm)");
+          holBadge.title=holiday.name+(holiday.type==="closed"?" (closed)":" (early "+(holiday.t||"1PM").toLowerCase()+")");
           cell.appendChild(holBadge);
         }
 
@@ -5432,7 +5427,7 @@ function reviewTab(){
         var dnum=div();dnum.style.cssText="font-size:"+(_mob?"12px":"14px")+";font-weight:700;color:"+dnumColor+";margin-bottom:"+(_mob?"2px":"4px")+";";dnum.textContent=day;cell.appendChild(dnum);
         if(isSat&&!data){var closedLbl=div();closedLbl.style.cssText="font-size:9px;color:#ff6b3d50;letter-spacing:1px;margin-top:3px;";closedLbl.textContent="CLOSED";cell.appendChild(closedLbl);}
         if(holiday&&!data){
-          var holLbl=div();holLbl.style.cssText="font-size:9px;color:"+holCol+";letter-spacing:1px;margin-top:3px;font-weight:700;";holLbl.textContent=holiday.type==="closed"?"CLOSED":"EARLY 1PM";cell.appendChild(holLbl);
+          var holLbl=div();holLbl.style.cssText="font-size:9px;color:"+holCol+";letter-spacing:1px;margin-top:3px;font-weight:700;";holLbl.textContent=holiday.type==="closed"?"CLOSED":"EARLY "+(holiday.t||"1PM");cell.appendChild(holLbl);
           var holName=div();holName.style.cssText="font-size:8px;color:"+holCol+"99;letter-spacing:.5px;margin-top:2px;line-height:1.2;";holName.textContent=holiday.name;cell.appendChild(holName);
         }
         if(data){
