@@ -3173,6 +3173,7 @@ function openSettings(){
   // ── DATA ──
   body.appendChild(sectionLabel("Data"));
   if(window._edgeDesktop) body.appendChild(ntAutoRow());
+  body.appendChild(rangeImportSection());
   body.appendChild(toggleRow("Debug log","Record errors that are normally hidden (this device only)","edge_debug",false));
   body.appendChild(actionRow("Error log","Errors recorded this session while Debug log is on","VIEW","var(--accent)",_dbgShow));
   body.appendChild(actionRow("Export Trades to CSV","Download all trades as a .csv file","EXPORT","var(--accent)",function(){
@@ -3199,7 +3200,6 @@ function openSettings(){
     document.body.appendChild(a);a.click();document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }));
-  body.appendChild(rangeImportSection());
   body.appendChild(actionRow("Delete All Trades","Permanently removes all trades for the active account","DELETE","var(--red)",function(){
     // Passcode modal
     var pc=document.createElement("div");pc.id="pc-modal";
