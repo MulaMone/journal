@@ -3518,14 +3518,14 @@ function edgeFxStripPanel(embed){
     else{lab="MIXED";col="#c9a84c";why="No clear safe-haven or risk-currency pattern today.";}
     var row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;font-size:11px;color:var(--text3);";
     var bd=document.createElement("span");bd.textContent=lab;bd.style.cssText="padding:2px 10px;border-radius:3px;font-size:11px;letter-spacing:2px;font-weight:700;color:"+col+";background:"+col+"33;";
-    var w=document.createElement("span");w.textContent=why;
+    var w=document.createElement("span");w.textContent=why;w.style.color="#ffffff";
     row.appendChild(bd);row.appendChild(w);body.appendChild(row);
   }
   function paintGrid(x){
     body.appendChild(sec("Cross rates · row currency priced in column currency"));
     var t=document.createElement("div");t.style.cssText="display:grid;grid-template-columns:"+(m?"34px ":"52px ")+"repeat(8,minmax(0,1fr));gap:3px;";
     function cell(txt,css){var e=document.createElement("div");e.style.cssText=css;if(txt!=null)e.textContent=txt;t.appendChild(e);return e;}
-    var hc="font-size:11px;letter-spacing:1px;font-weight:700;color:var(--accent);text-align:center;padding:4px 0;";
+    var hc="font-size:11px;letter-spacing:1px;font-weight:700;color:var(--accent);text-align:center;padding:4px 0;min-width:0;overflow:hidden;";
     cell("",hc);FX_CCY.forEach(function(c){cell(c,hc);});
     FX_CCY.forEach(function(a){
       cell(a,"font-size:12px;font-weight:700;letter-spacing:1px;color:var(--accent);display:flex;align-items:center;");
