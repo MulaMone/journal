@@ -3195,15 +3195,15 @@ function edgeSectorsPanel(embed){
     all.push({t:"SPY",n:"S&P 500 · cap-weighted",c:spy.c,v:spy.dp,b:1});
     all.sort(function(a,b){return b.v-a.v;});
     var mx=Math.max.apply(null,all.map(function(r){return Math.abs(r.v);}).concat([0.01]));
-    var CC="#22d3ee",mob=isMobile(),COLS=mob?"minmax(84px,1.4fr) minmax(36px,1fr) 56px 56px":"minmax(96px,1.3fr) 66px minmax(70px,1.6fr) 60px 60px";
+    var CC="#22d3ee",mob=isMobile(),COLS=mob?"minmax(110px,1.7fr) minmax(28px,.6fr) 56px 56px":"minmax(96px,1.3fr) 66px minmax(70px,1.6fr) 60px 60px";
     var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:"+COLS+";gap:8px;font-size:10px;letter-spacing:1.2px;color:var(--text3);padding:0 4px 6px;border-bottom:1px solid var(--border);flex:none;";
     ["SECTOR","PRICE","DAY %","DAY","VS SPY"].forEach(function(h,i){if(mob&&i===1)return;var d=document.createElement("div");d.textContent=h;if(i===1||i>=3)d.style.textAlign="right";hd.appendChild(d);});
     body.appendChild(hd);
     all.forEach(function(r){
       var row=document.createElement("div"),p=r.v>=0,w=Math.round(Math.abs(r.v)/mx*100),col=p?G:R;
-      row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;"+(embed?"flex:1;min-height:30px;padding:0 4px;font-size:14px;":"padding:5px 4px;font-size:12px;")+"border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
-      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":"color:var(--text2,#9fb3d6);");nm.textContent=r.n+" ";
-      var tk=document.createElement("span");tk.style.cssText="color:var(--text3);font-size:10px;font-weight:400;";tk.textContent=r.t;nm.appendChild(tk);
+      row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;"+(embed?"flex:1;min-height:30px;padding:0 4px;font-size:"+(mob?"13":"14")+"px;":"padding:5px 4px;font-size:12px;")+"border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
+      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":"color:var(--text2,#9fb3d6);");nm.textContent=(mob&&r.b?"S&P 500":r.n)+" ";
+      var tk=document.createElement("span");tk.style.cssText="color:var(--text3);font-size:10px;font-weight:400;";tk.textContent=r.t;if(!mob)nm.appendChild(tk);
       var pr=document.createElement("div");pr.style.cssText="text-align:right;color:var(--text2,#9fb3d6);font-variant-numeric:tabular-nums;";pr.textContent=alFmtS(r.c);
       var bw=document.createElement("div");bw.style.cssText=embed?"height:44%;max-height:22px;":"height:12px;";
       var seg=document.createElement("div");seg.style.cssText="width:"+w+"%;height:100%;background:"+(r.b?CC:col)+";border-radius:0 3px 3px 0;";bw.appendChild(seg);
@@ -3288,7 +3288,7 @@ function edgeSectorsPopup(){
   var ov=document.createElement("div");ov.id="sec-pop";
   ov.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(2,5,13,.82);display:flex;align-items:center;justify-content:center;";
   var bx=document.createElement("div");
-  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"92vw")+";height:"+(m?"100%":"92vh")+";";
+  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"92vw")+";height:"+(m?"100%":"92vh")+";"+(m?"box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
   var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"S&P 500":"S&P 500 — Sectors & Heatmap";
   var tabs=[["SECTORS"],["HEATMAP"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
