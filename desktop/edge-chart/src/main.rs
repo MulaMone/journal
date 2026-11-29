@@ -1979,7 +1979,15 @@ impl eframe::App for App {
                     }
                 }
                 ui.separator();
+                // 400R exists for NQ only: leaving NQ while on it falls back to 5m
+                if self.tf == "400R" && self.sym != "NQ" {
+                    self.tf = "5m".to_string();
+                    changed = true;
+                }
                 for (t, _, _) in TFS.iter() {
+                    if *t == "400R" && self.sym != "NQ" {
+                        continue;
+                    }
                     if ui.selectable_label(self.tf == *t, *t).clicked() && self.tf != *t {
                         self.tf = t.to_string();
                         changed = true;
@@ -3646,6 +3654,7 @@ fn main() -> eframe::Result {
     let sym = if SYMS.iter().any(|s| s.0 == sym) { sym } else { "NQ".to_string() };
     let note = if asked != sym { format!("{asked} isn't in the GPU chart yet - showing {sym}") } else { String::new() };
     let tf = canon_tf(&get("--tf").unwrap_or_else(|| "5m".into()));
+    let tf = if tf == "400R" && sym != "NQ" { "5m".to_string() } else { tf }; // 400R is NQ only
     let tok = std::env::var("EDGE_OANDA_TOKEN").unwrap_or_default();
     let base = std::env::var("EDGE_OANDA_BASE").unwrap_or_else(|_| "https://api-fxpractice.oanda.com".into());
     // --pos x,y and --size w,h (logical points) place the window beside the EDGE window; both optional
