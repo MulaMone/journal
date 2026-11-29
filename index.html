@@ -3162,7 +3162,7 @@ function edgeSectorsPanel(embed){
   var ctl=document.createElement("div");ctl.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
   var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.onclick=function(){load(true);};
   ctl.appendChild(rb);head.appendChild(ht);head.appendChild(ctl);if(!embed)wrap.appendChild(head);wrap._refresh=function(){load(true);};
-  var body=document.createElement("div");body.style.cssText=embed?"":"margin-bottom:18px;";wrap.appendChild(body);
+  var body=document.createElement("div");body.style.cssText=embed?"display:flex;flex-direction:column;flex:1;min-height:0;":"margin-bottom:18px;";if(embed)wrap.style.cssText="display:flex;flex-direction:column;flex:1;min-height:0;";wrap.appendChild(body);
   function f(v,d){return (v>0?"+":"")+v.toFixed(d===undefined?2:d)+"%";}
   function etTime(ts){try{return new Date(ts*1000).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",hour:"numeric",minute:"2-digit"})+" ET";}catch(e){return "";}}
   function tile(label,val,sub,color){
@@ -3184,7 +3184,7 @@ function edgeSectorsPanel(embed){
     var G="#00b862",R="#ff4444";
     var rows=[];SEC_NAMES.forEach(function(s){var x=q[s[0]];if(x&&!x.error&&isFinite(x.dp))rows.push({t:s[0],n:s[1],v:x.dp});});
     var gap=spy.dp-rsp.dp,up=rows.filter(function(r){return r.v>0;}).length;
-    var tiles=document.createElement("div");tiles.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;";
+    var tiles=document.createElement("div");tiles.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;flex:none;";
     tiles.appendChild(tile("SPY (cap-weighted)",f(spy.dp),alFmtS(spy.c),spy.dp>=0?G:R));
     tiles.appendChild(tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R));
     tiles.appendChild(tile("SPY minus RSP",f(gap),gap>.25?"big names leading":gap<-.25?"most stocks leading":"about even",null));
@@ -3196,16 +3196,16 @@ function edgeSectorsPanel(embed){
     all.sort(function(a,b){return b.v-a.v;});
     var mx=Math.max.apply(null,all.map(function(r){return Math.abs(r.v);}).concat([0.01]));
     var CC="#22d3ee",COLS="minmax(96px,1.3fr) 66px minmax(70px,1.6fr) 60px 60px";
-    var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:"+COLS+";gap:8px;font-size:10px;letter-spacing:1.2px;color:var(--text3);padding:0 4px 6px;border-bottom:1px solid var(--border);";
+    var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:"+COLS+";gap:8px;font-size:10px;letter-spacing:1.2px;color:var(--text3);padding:0 4px 6px;border-bottom:1px solid var(--border);flex:none;";
     ["SECTOR","PRICE","DAY %","DAY","VS SPY"].forEach(function(h,i){var d=document.createElement("div");d.textContent=h;if(i===1||i>=3)d.style.textAlign="right";hd.appendChild(d);});
     body.appendChild(hd);
     all.forEach(function(r){
       var row=document.createElement("div"),p=r.v>=0,w=Math.round(Math.abs(r.v)/mx*100),col=p?G:R;
-      row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;padding:5px 4px;font-size:12px;border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
+      row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;"+(embed?"flex:1;min-height:30px;padding:0 4px;font-size:14px;":"padding:5px 4px;font-size:12px;")+"border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
       var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":"color:var(--text2,#9fb3d6);");nm.textContent=r.n+" ";
       var tk=document.createElement("span");tk.style.cssText="color:var(--text3);font-size:10px;font-weight:400;";tk.textContent=r.t;nm.appendChild(tk);
       var pr=document.createElement("div");pr.style.cssText="text-align:right;color:var(--text2,#9fb3d6);font-variant-numeric:tabular-nums;";pr.textContent=alFmtS(r.c);
-      var bw=document.createElement("div");bw.style.cssText="height:12px;";
+      var bw=document.createElement("div");bw.style.cssText=embed?"height:44%;max-height:22px;":"height:12px;";
       var seg=document.createElement("div");seg.style.cssText="width:"+w+"%;height:100%;background:"+(r.b?CC:col)+";border-radius:0 3px 3px 0;";bw.appendChild(seg);
       var dv=document.createElement("div");dv.style.cssText="text-align:right;font-weight:700;font-variant-numeric:tabular-nums;color:"+col+";";dv.textContent=f(r.v);
       var vs=document.createElement("div");
@@ -3213,7 +3213,7 @@ function edgeSectorsPanel(embed){
       else{var g=r.v-spy.dp,gc=g>=0?G:R,al=Math.min(1,Math.abs(g)/2)*0.28;vs.style.cssText="text-align:right;color:"+gc+";background:"+(g>=0?"rgba(0,184,98,":"rgba(255,68,68,")+al.toFixed(2)+");border-radius:3px;padding:2px 4px;font-variant-numeric:tabular-nums;";vs.textContent=f(g);}
       row.appendChild(nm);row.appendChild(pr);row.appendChild(bw);row.appendChild(dv);row.appendChild(vs);body.appendChild(row);
     });
-    var age=spy.age,nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:8px;";
+    var age=spy.age,nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:8px;flex:none;";
     nt.textContent=NOTE+" "+(age!=null&&age<120?"Live (last trade "+Math.max(0,age)+"s ago).":"Market closed or quiet: last trade "+etTime(spy.t)+".")+" Free Finnhub quotes.";
     body.appendChild(nt);
   }
@@ -3259,11 +3259,12 @@ function edgeHeatmapPanel(embed){
     btn("EQUAL SIZE",_hmState.mono,function(){_hmState.mono=true;draw();});
     if(!embed)btn("HIDE",false,function(){_hmState.open=false;draw();});
     var box=document.createElement("div");box.className="tradingview-widget-container";
-    box.style.cssText="width:100%;height:"+(embed?Math.max(320,Math.round(window.innerHeight*(isMobile()?0.84:0.92))-150)+"px":(isMobile()?"420px":"540px"))+";border:1px solid var(--border);border-radius:4px;overflow:hidden;";
+    var hpx=embed?Math.max(320,Math.round(window.innerHeight*(isMobile()?1:0.92))-170):(isMobile()?420:540);
+    box.style.cssText="width:100%;height:"+hpx+"px;border:1px solid var(--border);border-radius:4px;overflow:hidden;";
     var inner=document.createElement("div");inner.className="tradingview-widget-container__widget";inner.style.cssText="width:100%;height:100%;";box.appendChild(inner);
     var sc=document.createElement("script");sc.type="text/javascript";sc.async=true;
     sc.src="https://s3.tradingview.com/external-embedding/embed-widget-stock-heatmap.js";
-    sc.text=JSON.stringify({exchanges:[],dataSource:"SPX500",grouping:"sector",blockSize:"market_cap_basic",blockColor:"change",locale:"en",symbolUrl:"",colorTheme:"dark",hasTopBar:false,isDataSetEnabled:false,isZoomEnabled:true,hasSymbolTooltip:true,isMonoSize:!!_hmState.mono,width:"100%",height:"100%"});
+    sc.text=JSON.stringify({exchanges:[],dataSource:"SPX500",grouping:"sector",blockSize:"market_cap_basic",blockColor:"change",locale:"en",symbolUrl:"",colorTheme:"dark",hasTopBar:false,isDataSetEnabled:false,isZoomEnabled:true,hasSymbolTooltip:true,isMonoSize:!!_hmState.mono,width:"100%",height:hpx});
     box.appendChild(sc);body.appendChild(box);
     var nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:6px;";
     nt.textContent=(_hmState.mono?"Every stock gets the same tile, so small stocks stand out as much as the megacaps.":"Tile size follows market cap, like SPY.")+" TradingView widget, free data is about 15 minutes delayed.";
@@ -3290,12 +3291,12 @@ function edgeSectorsPopup(){
   var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
   var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
   hd.appendChild(ttl);tabs.forEach(function(b){hd.appendChild(b);});hd.appendChild(rb);hd.appendChild(xb);
-  var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:12px 14px;";
+  var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;";
   var secEl=edgeSectorsPanel(true),hmEl=null,hmHost=document.createElement("div");hmHost.style.display="none";
   body.appendChild(secEl);body.appendChild(hmHost);
   function show(i){
     tabs.forEach(function(b,k){b.style.cssText=(m?"padding:6px 9px;":"")+(k===i?"border-color:var(--accent);color:var(--accent);font-weight:700;":"");});
-    secEl.style.display=i===0?"":"none";hmHost.style.display=i===1?"":"none";
+    secEl.style.display=i===0?"flex":"none";hmHost.style.display=i===1?"":"none";
     if(i===1&&!hmEl){hmEl=edgeHeatmapPanel(true);hmHost.appendChild(hmEl);}
     rb.style.visibility=i===0?"visible":"hidden";
   }
