@@ -2666,6 +2666,282 @@ window.edgeNtBars=function(csv,mtime){
   }).catch(function(e){_dbg(e);}).then(function(){_rbFileBusy=false;}); // network trouble: the next push tries again
 };
 
+// ─── PRICE ALERTS (chart) ─────────────────────────────────────────────
+// Alerts live in the synced setting "price_alerts": [{id,inst,sym,px,dir,t,done?,hit?,seen?}].
+// inst is the chart's feed key (NAS100_USD, SPX500_USD, BTCUSD_CB ...); dir=+1 fires when price >= px, -1 when price <= px.
+// Ticks come from the two feeds the chart already runs (oandaCacheTick / btcCacheTick), so no new data source.
+var _al={last:{},att:null,toastEl:null};
+function alList(){var a=ls("price_alerts",[]);return Array.isArray(a)?a:[];}
+function alSave(a,quiet){try{localStorage.setItem("edge_price_alerts",JSON.stringify(a));}catch(e){_dbg(e);}if(!quiet)alCloudSoon();}
+function alFmt(p){return (+p).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:p>=100?2:4});}
+function alToast(msg){
+  try{
+    if(_al.toastEl&&_al.toastEl.parentNode) _al.toastEl.parentNode.removeChild(_al.toastEl);
+    var d=document.createElement("div");
+    d.style.cssText="position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:100000;background:#0b1a33;border:1px solid #ff9f1a;color:#ffd08a;font:12px 'Courier New',monospace;padding:9px 14px;border-radius:4px;max-width:90vw;box-shadow:0 4px 18px rgba(0,0,0,.5);";
+    d.textContent=msg;document.body.appendChild(d);_al.toastEl=d;
+    setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},8000);
+  }catch(e){_dbg(e);}
+}
+function alUnseen(){return alList().filter(function(a){return a.done&&!a.seen;}).length;}
+function alBadge(){
+  try{
+    var n=alUnseen();
+    if(n>0&&navigator.setAppBadge) navigator.setAppBadge(n).catch(function(){});
+    else if(n===0&&navigator.clearAppBadge) navigator.clearAppBadge().catch(function(){});
+  }catch(e){_dbg(e);}
+}
+function alFire(a){
+  var title="🔔 "+a.sym+" alert",body=a.sym+(a.dir>0?" reached ":" fell to ")+alFmt(a.px)+" · now "+alFmt(a.hit);
+  alToast(title+"  —  "+body);
+  alFn({action:"notify",title:title,body:body,tag:"al-"+a.id}).catch(function(){});
+  try{
+    if(ls("push_on","")!=="1"&&"Notification" in window&&Notification.permission==="granted"){
+      var o={body:body,tag:"al-"+a.id,renotify:true,data:{url:"./"}};
+      if(navigator.serviceWorker&&navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(function(r){return r.showNotification(title,o);}).catch(function(){try{new Notification(title,o);}catch(e){}});
+      else new Notification(title,o);
+    }
+  }catch(e){_dbg(e);}
+  alBadge();
+}
+// every tick from the chart feeds
+function edgeAlertTick(inst,px){
+  if(!isFinite(px)) return;
+  _al.last[inst]=px;
+  var raw=null;try{raw=localStorage.getItem("edge_price_alerts");}catch(e){}
+  if(!raw||raw==="[]") return; // nothing to check: skip the parse on every tick
+  var a=alList(),hit=[];
+  a.forEach(function(x){
+    if(x.inst!==inst||x.done) return;
+    if((x.dir>0&&px>=x.px)||(x.dir<0&&px<=x.px)){x.done=Date.now();x.hit=px;x.seen=!document.hidden&&document.hasFocus();hit.push(x);}
+  });
+  if(!hit.length) return;
+  alSave(a);
+  hit.forEach(alFire);
+  if(_al.att) try{_al.att.sync();}catch(e){_dbg(e);}
+}
+function alAdd(inst,sym,px,last){
+  px=Math.round(px*100)/100;
+  if(!isFinite(px)||!isFinite(last)||px===last) return null;
+  try{if("Notification" in window&&Notification.permission==="default") Notification.requestPermission();}catch(e){_dbg(e);}
+  var cut=Date.now()-864e5,a=alList().filter(function(x){return !x.done||x.done>cut;});
+  var n={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),inst:inst,sym:sym,px:px,dir:px>last?1:-1,t:Date.now()};
+  a.push(n);alSave(a);return n;
+}
+function alDel(id){
+  var d=ls("price_alerts_del",[]);d.push(id);try{localStorage.setItem("edge_price_alerts_del",JSON.stringify(d.slice(-200)));}catch(e){_dbg(e);}
+  alSave(alList().filter(function(x){return x.id!==id;}));
+}
+function alMove(id,px,last){
+  px=Math.round(px*100)/100;
+  var a=alList();
+  a.forEach(function(x){if(x.id===id&&!x.done){x.px=px;if(isFinite(last)&&px!==last)x.dir=px>last?1:-1;}});
+  alSave(a);
+}
+// ── cloud: alerts live in their own edge_data row (<syncId>__alerts) so the cron function can read them with Edge closed ──
+var AL_VAPID="BIIYXjrIKvGsvL3xj4cy38cOiiILBMMoliDi8mfGv8VY5V7S4YlVj5bTyoLMIxiJLHpHyiC3NPnIldzkqhHfLSQ";
+var _alBusy=false,_alAgain=false,_alTimer=0;
+function alCloudSoon(){clearTimeout(_alTimer);_alTimer=setTimeout(alCloudSync,1200);}
+function alMerge(local,cloud,del){
+  var m={},out=[],ch=false;
+  cloud.concat(local).forEach(function(x){
+    if(!x||!x.id||del.indexOf(x.id)>-1) return;
+    var o=m[x.id];
+    if(!o){m[x.id]=x;return;}
+    if(x.done&&!o.done) m[x.id]=x; // fired on one side: keep the fired copy
+    else if(x.done&&o.done&&o.seen!==x.seen) m[x.id]=Object.assign({},o,{seen:!!(o.seen&&x.seen)});
+    else if(!x.done&&!o.done&&x.px!==o.px&&(x.t||0)>=(o.t||0)) m[x.id]=x; // moved on one side
+  });
+  Object.keys(m).forEach(function(k){out.push(m[k]);});
+  return out;
+}
+function alCloudSync(){
+  if(_alBusy){_alAgain=true;return;}
+  if(!ls("price_alerts_on","1")) return;
+  _alBusy=true;
+  var id=getSyncId()+"__alerts";
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(id)+"&select=settings").then(function(r){
+    if(!r.ok) throw new Error("alerts read "+r.status);
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows)) throw new Error("bad alerts read");
+    var cs=(rows.length&&rows[0].settings)||{},local=alList(),ldel=ls("price_alerts_del",[]);
+    var del=(cs.del||[]).concat(ldel).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(-200);
+    var before=JSON.stringify(local),merged=alMerge(local,cs.alerts||[],del);
+    var wasDone={};local.forEach(function(x){if(x.done)wasDone[x.id]=1;});
+    merged.forEach(function(x){ // fired by the server while we weren't looking
+      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen&&!document.hidden){x.seen=true;alToast("🔔 "+x.sym+(x.dir>0?" reached ":" fell to ")+alFmt(x.px)+" (alert fired while Edge was closed)");}
+    });
+    var after=JSON.stringify(merged);
+    if(after!==before){alSave(merged,true);if(_al.att)try{_al.att.sync();}catch(e){_dbg(e);}alBadge();}
+    try{localStorage.setItem("edge_price_alerts_del",JSON.stringify(del));}catch(e){_dbg(e);}
+    if(JSON.stringify(cs.alerts||[])===after&&JSON.stringify(cs.del||[])===JSON.stringify(del)) return;
+    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{alerts:merged,del:del,chk:cs.chk||0,err:cs.err||null},updated_at:new Date().toISOString()});
+  }).catch(_dbg).then(function(){_alBusy=false;if(_alAgain){_alAgain=false;alCloudSoon();}});
+}
+setInterval(function(){if(!document.hidden&&alList().length)alCloudSync();},60000);
+setTimeout(alCloudSync,6000);
+// ── push: this device's subscription goes to the function; the function sends to every saved device ──
+function alFn(body){
+  return _edgeToken().then(function(tok){
+    if(!tok) throw new Error("sign-in required");
+    return fetch(SUPA_URL+"/functions/v1/alert-push",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+tok},body:JSON.stringify(body)});
+  }).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||("push "+r.status));return j;});});
+}
+function alU8(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var r=atob(s),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++)o[i]=r.charCodeAt(i);return o;}
+function alEnablePush(){
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){alToast("Push isn't available here. On iPhone, add Edge to the Home Screen and open it from there.");return;}
+  Notification.requestPermission().then(function(p){
+    if(p!=="granted") throw new Error("Notifications are blocked for this site");
+    return navigator.serviceWorker.ready;
+  }).then(function(reg){
+    return reg.pushManager.getSubscription().then(function(s){return s||reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:alU8(AL_VAPID)});});
+  }).then(function(sub){
+    return alFn({action:"subscribe",sub:sub.toJSON(),ua:navigator.userAgent});
+  }).then(function(j){
+    try{localStorage.setItem("edge_push_on",JSON.stringify("1"));}catch(e){_dbg(e);}
+    alToast("🔔 Push enabled on this device ("+j.devices+" saved). Sending a test…");
+    return alFn({action:"test"});
+  }).catch(function(e){alToast("Couldn't enable push: "+(e&&e.message||e));});
+}
+// re-send this device's subscription once per session (browsers rotate them)
+setTimeout(function(){
+  try{
+    if(ls("push_on","")!=="1"||!("serviceWorker" in navigator)||Notification.permission!=="granted") return;
+    navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription();}).then(function(sub){if(sub)return alFn({action:"subscribe",sub:sub.toJSON(),ua:navigator.userAgent});}).catch(_dbg);
+  }catch(e){_dbg(e);}
+},9000);
+// opened feeds when alerts exist, even before the Chart tab is visited
+setTimeout(function(){
+  try{
+    var a=alList().filter(function(x){return !x.done;});
+    if(a.some(function(x){return x.inst==="BTCUSD_CB";})) btcFeedOpen();
+    if(a.some(function(x){return x.inst!=="BTCUSD_CB";})) oandaFeedOpen();
+  }catch(e){_dbg(e);}
+},5000);
+document.addEventListener("visibilitychange",function(){
+  try{
+    if(document.hidden) return;
+    var a=alList(),ch=false;
+    a.forEach(function(x){if(x.done&&!x.seen){x.seen=true;ch=true;}});
+    if(ch) alSave(a);
+    alBadge();
+  }catch(e){_dbg(e);}
+});
+// Called from the web chart each time a chart is built.
+function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
+  if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
+  var lines=[],pills={},xp=null,xpT=0,dead=false,menu=null;
+  function lastPx(){var v=_al.last[inst];if(isFinite(v))return v;v=getLast&&getLast();return isFinite(v)?v:NaN;}
+  function mine(){return alList().filter(function(a){return a.inst===inst&&!a.done;});}
+  function clearUI(){
+    lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];
+    Object.keys(pills).forEach(function(k){var p=pills[k];if(p.parentNode)p.parentNode.removeChild(p);});pills={};
+  }
+  function mkPill(a){
+    var d=document.createElement("div"),t=document.createElement("span"),x=document.createElement("span"),drag=false,dragPx=null;
+    d.style.cssText="position:absolute;left:8px;top:-100px;z-index:8;display:flex;align-items:center;gap:6px;padding:1px 6px;background:rgba(10,20,40,.92);border:1px solid #ff9f1a;border-radius:3px;color:#ffd08a;font:11px 'Courier New',monospace;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;transform:translateY(-50%);";
+    t.textContent="🔔 "+alFmt(a.px);
+    x.textContent="✕";x.style.cssText="cursor:pointer;padding:0 2px;color:#ff6b6b;";
+    ["pointerdown","mousedown","touchstart"].forEach(function(ev){x.addEventListener(ev,function(e){e.stopPropagation();});});
+    x.addEventListener("click",function(e){e.stopPropagation();alDel(a.id);sync();});
+    d.appendChild(t);d.appendChild(x);
+    d.addEventListener("pointerdown",function(e){
+      if(e.target===x) return;
+      e.preventDefault();e.stopPropagation();drag=true;dragPx=null;
+      try{d.setPointerCapture(e.pointerId);}catch(er){}
+    });
+    d.addEventListener("pointermove",function(e){
+      if(!drag) return;
+      var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
+      if(p==null) return;
+      dragPx=p;d.style.top=(e.clientY-r.top)+"px";t.textContent="🔔 "+alFmt(Math.round(p*100)/100);
+    });
+    var end=function(){
+      if(!drag) return;
+      drag=false;
+      if(dragPx!=null) alMove(a.id,dragPx,lastPx());
+      sync();
+    };
+    d.addEventListener("pointerup",end);d.addEventListener("pointercancel",end);
+    d.addEventListener("wheel",function(e){e.stopPropagation();},{passive:true});
+    chartDiv.appendChild(d);
+    return d;
+  }
+  function place(){
+    mine().forEach(function(a){
+      var p=pills[a.id];if(!p||p._drag) return;
+      var y=null;try{y=series.priceToCoordinate(a.px);}catch(e){}
+      if(y==null||y<0||y>chartDiv.clientHeight-30){p.style.display="none";return;}
+      p.style.display="flex";
+      if(p._y!==y){p._y=y;p.style.top=y+"px";}
+    });
+  }
+  function sync(){
+    if(dead) return;
+    clearUI();
+    mine().forEach(function(a){
+      try{lines.push(series.createPriceLine({price:a.px,color:"#ff9f1a",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"🔔"}));}catch(e){_dbg(e);}
+      pills[a.id]=mkPill(a);
+    });
+    place();
+  }
+  function loop(){
+    if(dead) return;
+    if(!chartDiv.isConnected||(typeof _chartLive!=="undefined"&&_chartLive&&_chartLive.chart!==chart)){stop();return;}
+    place();requestAnimationFrame(loop);
+  }
+  function stop(){dead=true;hideMenu();clearUI();if(bell.parentNode)bell.parentNode.removeChild(bell);if(_al.att&&_al.att.chart===chart)_al.att=null;}
+  function hideMenu(){if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
+  function addAt(p){
+    var l=lastPx();
+    if(!isFinite(l)){alToast("No live price yet — try again in a moment.");return;}
+    var n=alAdd(inst,sym,p,l);
+    if(!n){alToast("Pick a price away from the current one.");return;}
+    sync();
+  }
+  function showMenu(x,y,p){
+    hideMenu();
+    var m=document.createElement("div"),b=document.createElement("div"),pr=p==null?null:Math.round(p*100)/100;
+    m.style.cssText="position:absolute;z-index:20;left:"+Math.max(4,Math.min(x,chartDiv.clientWidth-210))+"px;top:"+Math.max(4,Math.min(y,chartDiv.clientHeight-40))+"px;background:#0b1a33;border:1px solid #ff9f1a;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.5);font:12px 'Courier New',monospace;color:#ffd08a;";
+    b.style.cssText="padding:8px 12px;cursor:pointer;white-space:nowrap;";
+    b.textContent="🔔 Add alert at "+alFmt(pr);
+    b.addEventListener("click",function(e){e.stopPropagation();hideMenu();addAt(pr);});
+    if(pr!=null) m.appendChild(b);
+    var b2=document.createElement("div");
+    b2.style.cssText="padding:8px 12px;cursor:pointer;white-space:nowrap;border-top:1px solid #23406f;color:#9ec5ff;";
+    var on=ls("push_on","")==="1";
+    b2.textContent=on?"\uD83D\uDCF2 Send test push":"\uD83D\uDCF2 Enable push on this device";
+    b2.addEventListener("click",function(e){e.stopPropagation();hideMenu();if(on)alFn({action:"test"}).catch(function(er){alToast("Test failed: "+er.message);});else alEnablePush();});
+    m.appendChild(b2);chartDiv.appendChild(m);menu=m;
+    var off=function(e){if(menu&&!menu.contains(e.target)){hideMenu();}document.removeEventListener("pointerdown",off,true);};
+    setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);
+  }
+  var bell=document.createElement("div");
+  bell.style.cssText="position:absolute;right:86px;top:8px;z-index:8;width:30px;height:28px;display:flex;align-items:center;justify-content:center;background:rgba(10,20,40,.85);border:1px solid #ff9f1a;border-radius:4px;color:#ffd08a;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none;";
+  bell.textContent="🔔";bell.title="Alerts: add one at the crosshair price, enable push";
+  ["pointerdown","mousedown","touchstart"].forEach(function(ev){bell.addEventListener(ev,function(e){e.stopPropagation();});});
+  bell.addEventListener("click",function(e){
+    e.stopPropagation();
+    var okp=xp!=null&&Date.now()-xpT<15000;
+    showMenu(Math.max(4,chartDiv.clientWidth-300),44,okp?xp:null);
+  });
+  chartDiv.appendChild(bell);
+  chart.subscribeCrosshairMove(function(pm){
+    if(!pm||!pm.point) return;
+    var v=null;try{v=series.coordinateToPrice(pm.point.y);}catch(e){}
+    if(v!=null){xp=v;xpT=Date.now();}
+  });
+  chartDiv.addEventListener("contextmenu",function(e){
+    e.preventDefault();
+    var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
+    if(p==null) return;
+    showMenu(e.clientX-r.left,e.clientY-r.top,p);
+  });
+  _al.att={chart:chart,sync:sync,stop:stop};
+  sync();requestAnimationFrame(loop);
+}
+
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";
@@ -7260,7 +7536,7 @@ function btcFeedOpen(){
 }
 function btcCacheTick(px,ms){
   if(!isFinite(px)||!isFinite(ms)) return;
-  var now=Date.now(),f=_btcFeed,save=now-f.savedAt>15000;
+  var now=Date.now(),f=_btcFeed,save=now-f.savedAt>15000;try{edgeAlertTick("BTCUSD_CB",px);}catch(e){_dbg(e);}
   if(save) f.savedAt=now;
   Object.keys(_chartCache).forEach(function(k){
     if(k.indexOf("/instruments/BTCUSD_CB/")<0||f.fixing[k]) return;
@@ -7368,7 +7644,7 @@ function oandaFetchSince(k,from){
 function oandaCacheTick(inst,px,ms){
   if(!isFinite(px)||!isFinite(ms)) return;
   var f=_oFeed,now=Date.now(),save=now-f.savedAt>15000;
-  f.mids[inst]=px;
+  f.mids[inst]=px;try{edgeAlertTick(inst,px);}catch(e){_dbg(e);}
   if(OANDA_DXY_PAIRS.some(function(p){return p.inst===inst;})){ // DXY = ICE formula over the latest mid of each leg
     var v=50.14348112,ok=true;
     OANDA_DXY_PAIRS.forEach(function(p){var m=f.mids[p.inst];if(m==null) ok=false;else v*=Math.pow(m,p.weight);});
@@ -9262,6 +9538,7 @@ function chartTab(){
         wickUpColor:"#00e676",wickDownColor:"#ff4444",
       });
       series.setData(candles);
+      try{edgeAlertsAttach(chart,series,chartDiv,sym,oandaInst,function(){var c=candles[candles.length-1];return c?c.close:NaN;});}catch(e){_dbg(e);}
 
       // ── Measure tool: Shift+drag. Points/ticks, futures $ (≈ on CFD feeds), bars + time. BTC: price move only. ──
       try{(function(){
