@@ -171,8 +171,24 @@ fn main() {
                 }
             }
         })
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
+            // check for a newer signed release on startup; if there is one, install it and restart
+            {
+                let h = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tauri_plugin_updater::UpdaterExt;
+                    if let Ok(updater) = h.updater() {
+                        if let Ok(Some(update)) = updater.check().await {
+                            if let Ok(bytes) = update.download(|_, _| {}, || {}).await {
+                                close_native_charts(); // edge-chart.exe must not be running while it is replaced
+                                let _ = update.install(bytes);
+                            }
+                        }
+                    }
+                });
+            }
             {
                 let h = app.handle().clone();
                 std::thread::spawn(move || nt_link(h));
