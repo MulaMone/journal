@@ -2674,13 +2674,51 @@ var _al={last:{},att:null,toastEl:null};
 function alList(){var a=ls("price_alerts",[]);return Array.isArray(a)?a:[];}
 function alSave(a,quiet){try{localStorage.setItem("edge_price_alerts",JSON.stringify(a));}catch(e){_dbg(e);}if(!quiet)alCloudSoon();}
 function alFmt(p){return (+p).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:p>=100?2:4});}
-function alToast(msg){
+var AL_BELL='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+var AL_PHONE='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>';
+function alCss(){
+  if(document.getElementById("al-css")) return;
+  var st=document.createElement("style");st.id="al-css";
+  st.textContent=".al-wrap{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:8px;width:min(380px,calc(100vw - 24px));pointer-events:none}"+
+  ".al-toast{pointer-events:auto;position:relative;display:flex;gap:12px;align-items:center;padding:12px 12px 15px 14px;border-radius:14px;background:rgba(9,20,42,.9);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);box-shadow:0 12px 32px rgba(0,0,0,.55);color:#e8f0ff;font:13px/1.35 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;overflow:hidden;animation:alIn .28s cubic-bezier(.2,.9,.3,1.2)}"+
+  ".al-toast .ic{flex:none;width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;background:var(--cb);color:var(--c)}"+
+  ".al-toast .tx{flex:1;min-width:0}.al-toast .t1{font-weight:700;font-size:14px;letter-spacing:.2px}.al-toast .t2{color:#9fb3d6;font-size:12px;margin-top:2px}"+
+  ".al-toast .x{flex:none;opacity:.5;cursor:pointer;padding:4px;font-size:12px}.al-toast .x:hover{opacity:1}"+
+  ".al-toast .bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--c);transform-origin:left;animation:alBar 8s linear forwards}"+
+  ".al-toast.out{animation:alOut .22s ease forwards}"+
+  "@keyframes alIn{from{opacity:0;transform:translateY(-14px) scale(.97)}to{opacity:1;transform:none}}"+
+  "@keyframes alOut{to{opacity:0;transform:translateY(-10px) scale(.97)}}"+
+  "@keyframes alBar{to{transform:scaleX(0)}}"+
+  ".al-pill{position:absolute;left:10px;top:-100px;z-index:8;display:flex;align-items:center;gap:7px;padding:3px 5px 3px 9px;border-radius:999px;background:rgba(9,20,42,.84);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(34,211,238,.55);color:#bff4ff;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;transform:translateY(-50%);box-shadow:0 2px 10px rgba(0,0,0,.45);transition:box-shadow .15s}"+
+  ".al-pill:hover{box-shadow:0 0 0 1px rgba(34,211,238,.6),0 2px 14px rgba(34,211,238,.25)}"+
+  ".al-pill svg{color:#22d3ee;flex:none}"+
+  ".al-pill .x{width:16px;height:16px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.08);color:#9fb3d6;font-size:9px;cursor:pointer}"+
+  ".al-pill .x:hover{background:rgba(255,92,108,.28);color:#ff8f9b}"+
+  ".al-menu{position:absolute;z-index:20;min-width:220px;padding:5px;border-radius:12px;background:rgba(9,20,42,.95);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 14px 34px rgba(0,0,0,.6);font:13px system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;color:#e8f0ff;animation:alIn .16s ease}"+
+  ".al-menu .row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;white-space:nowrap}"+
+  ".al-menu .row:hover{background:rgba(34,211,238,.13)}.al-menu .row svg{flex:none;color:#22d3ee}"+
+  ".al-bell{position:absolute;right:86px;top:8px;z-index:8;width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:rgba(9,20,42,.84);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.12);color:#22d3ee;cursor:pointer;transition:border-color .15s,box-shadow .15s}"+
+  ".al-bell:hover{border-color:rgba(34,211,238,.6);box-shadow:0 0 14px rgba(34,211,238,.25)}";
+  document.head.appendChild(st);
+}
+function alTime(){try{return new Date().toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"})+" ET";}catch(e){return "";}}
+// kind: "up" | "down" (alert fired), "warn" (problem), default info. title is optional: with it, msg becomes the second line.
+function alToast(msg,kind,title){
   try{
-    if(_al.toastEl&&_al.toastEl.parentNode) _al.toastEl.parentNode.removeChild(_al.toastEl);
-    var d=document.createElement("div");
-    d.style.cssText="position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:100000;background:#0b1a33;border:1px solid #ff9f1a;color:#ffd08a;font:12px 'Courier New',monospace;padding:9px 14px;border-radius:4px;max-width:90vw;box-shadow:0 4px 18px rgba(0,0,0,.5);";
-    d.textContent=msg;document.body.appendChild(d);_al.toastEl=d;
-    setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},8000);
+    alCss();
+    var w=document.getElementById("al-wrap");
+    if(!w){w=document.createElement("div");w.id="al-wrap";w.className="al-wrap";document.body.appendChild(w);}
+    while(w.children.length>=4) w.removeChild(w.firstChild);
+    var K={up:["#2ee6a6","rgba(46,230,166,.15)","\u25B2"],down:["#ff5c6c","rgba(255,92,108,.15)","\u25BC"],warn:["#ffb020","rgba(255,176,32,.15)","!"],info:["#22d3ee","rgba(34,211,238,.15)","i"]}[kind]||["#22d3ee","rgba(34,211,238,.15)","i"];
+    var d=document.createElement("div"),ic=document.createElement("div"),tx=document.createElement("div"),t1=document.createElement("div"),x=document.createElement("div"),bar=document.createElement("div");
+    d.className="al-toast";d.style.setProperty("--c",K[0]);d.style.setProperty("--cb",K[1]);
+    ic.className="ic";ic.textContent=K[2];tx.className="tx";t1.className="t1";t1.textContent=title||msg;tx.appendChild(t1);
+    if(title){var t2=document.createElement("div");t2.className="t2";t2.textContent=msg;tx.appendChild(t2);}
+    x.className="x";x.textContent="\u2715";bar.className="bar";
+    var close=function(){if(!d.parentNode)return;d.classList.add("out");setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},220);};
+    x.addEventListener("click",close);
+    d.appendChild(ic);d.appendChild(tx);d.appendChild(x);d.appendChild(bar);w.appendChild(d);
+    setTimeout(close,kind==="warn"?12000:8000);
   }catch(e){_dbg(e);}
 }
 function alUnseen(){return alList().filter(function(a){return a.done&&!a.seen;}).length;}
@@ -2692,9 +2730,9 @@ function alBadge(){
   }catch(e){_dbg(e);}
 }
 function alFire(a){
-  var title="🔔 "+a.sym+" alert",body=a.sym+(a.dir>0?" reached ":" fell to ")+alFmt(a.px)+" · now "+alFmt(a.hit);
-  alToast(title+"  —  "+body);
-  alFn({action:"notify",title:title,body:body,tag:"al-"+a.id}).then(function(j){if(j&&(!j.sent)&&j.devices)alToast(alPushSay(j));}).catch(function(e){alToast("Couldn't reach the push server: "+(e&&e.message||e));});
+  var title=a.sym+(a.dir>0?" \u25B2 ":" \u25BC ")+alFmt(a.px),body=(a.dir>0?"Price reached ":"Price fell to ")+alFmt(a.px)+" \u00B7 now "+alFmt(a.hit)+" \u00B7 "+alTime();
+  alToast(body,a.dir>0?"up":"down",title);
+  alFn({action:"notify",title:title,body:body,tag:"al-"+a.id}).then(function(j){if(j&&j.devices)alPushWarn(j);}).catch(function(e){alToast("Couldn't reach the push server: "+(e&&e.message||e),"warn");});
   try{
     if(ls("push_on","")!=="1"&&"Notification" in window&&Notification.permission==="granted"){
       var o={body:body,tag:"al-"+a.id,renotify:true,data:{url:"./"}};
@@ -2770,7 +2808,7 @@ function alCloudSync(){
     var before=JSON.stringify(local),merged=alMerge(local,cs.alerts||[],del);
     var wasDone={};local.forEach(function(x){if(x.done)wasDone[x.id]=1;});
     merged.forEach(function(x){ // fired by the server while we weren't looking
-      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen&&!document.hidden){x.seen=true;alToast("🔔 "+x.sym+(x.dir>0?" reached ":" fell to ")+alFmt(x.px)+" (alert fired while Edge was closed)");}
+      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen&&!document.hidden){x.seen=true;alToast("Fired while Edge was closed \u00B7 now "+alFmt(x.hit),x.dir>0?"up":"down",x.sym+(x.dir>0?" \u25B2 ":" \u25BC ")+alFmt(x.px));}
     });
     var after=JSON.stringify(merged);
     if(after!==before){alSave(merged,true);if(_al.att)try{_al.att.sync();}catch(e){_dbg(e);}alBadge();}
@@ -2788,17 +2826,19 @@ function alFn(body){
     return fetch(SUPA_URL+"/functions/v1/alert-push",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+tok},body:JSON.stringify(body)});
   }).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||("push "+r.status));return j;});});
 }
-// plain-words summary of what the push service said
-function alPushSay(j){
-  if(!j||!j.devices) return "No device is saved for push yet. Use \"Enable push on this device\" on your phone.";
+// only speaks up when the push service refused it (or nothing is saved); success stays silent
+function alPushFail(j){
+  if(!j) return "";
+  if(!j.devices) return "No device is saved for push. Use \"Enable push on this device\" on your phone.";
   var bad=(j.results||[]).filter(function(r){return r.status<200||r.status>=300;});
-  if(j.sent&&!bad.length) return "Push accepted by the push service ("+j.sent+" device"+(j.sent>1?"s":"")+"). If nothing shows on the phone, it's the phone's settings.";
-  var r=bad[0]||{};
-  return "Push NOT accepted: "+(r.host||"")+" answered "+r.status+(r.text?" - "+r.text:"")+(r.sub?" [sub "+r.sub+", key "+r.k+"]":"")+".";
+  if(!bad.length) return "";
+  var r=bad[0];
+  return "Push NOT accepted: "+(r.host||"")+" answered "+r.status+(r.text?" - "+r.text:"")+".";
 }
+function alPushWarn(j){var m=alPushFail(j);if(m)alToast(m,"warn");}
 function alU8(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var r=atob(s),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++)o[i]=r.charCodeAt(i);return o;}
 function alEnablePush(){
-  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){alToast("Push isn't available here. On iPhone, add Edge to the Home Screen and open it from there.");return;}
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){alToast("On iPhone, add Edge to the Home Screen and open it from there.","warn","Push isn't available here");return;}
   Notification.requestPermission().then(function(p){
     if(p!=="granted") throw new Error("Notifications are blocked for this site");
     return navigator.serviceWorker.ready;
@@ -2808,9 +2848,9 @@ function alEnablePush(){
     return alFn({action:"subscribe",sub:sub.toJSON(),ua:navigator.userAgent});
   }).then(function(j){
     try{localStorage.setItem("edge_push_on",JSON.stringify("1"));}catch(e){_dbg(e);}
-    alToast("🔔 Push enabled on this device ("+j.devices+" saved). Sending a test…");
-    return alFn({action:"test"}).then(function(r){alToast(alPushSay(r));});
-  }).catch(function(e){alToast("Couldn't enable push: "+(e&&e.message||e));});
+    alToast("Alerts will reach this device even when Edge is closed.","info","Push enabled");
+    return alFn({action:"test"}).then(alPushWarn);
+  }).catch(function(e){alToast(String(e&&e.message||e),"warn","Couldn't enable push");});
 }
 // re-send this device's subscription once per session (browsers rotate them)
 setTimeout(function(){
@@ -2846,14 +2886,16 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
     lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];
     Object.keys(pills).forEach(function(k){var p=pills[k];if(p.parentNode)p.parentNode.removeChild(p);});pills={};
   }
+  function arrow(dir){return dir>0?"\u25B2 ":"\u25BC ";}
   function mkPill(a){
-    var d=document.createElement("div"),t=document.createElement("span"),x=document.createElement("span"),drag=false,dragPx=null;
-    d.style.cssText="position:absolute;left:8px;top:-100px;z-index:8;display:flex;align-items:center;gap:6px;padding:1px 6px;background:rgba(10,20,40,.92);border:1px solid #ff9f1a;border-radius:3px;color:#ffd08a;font:11px 'Courier New',monospace;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;transform:translateY(-50%);";
-    t.textContent="🔔 "+alFmt(a.px);
-    x.textContent="✕";x.style.cssText="cursor:pointer;padding:0 2px;color:#ff6b6b;";
+    var d=document.createElement("div"),ic=document.createElement("span"),t=document.createElement("span"),x=document.createElement("span"),drag=false,dragPx=null;
+    d.className="al-pill";
+    ic.innerHTML=AL_BELL.replace('width="16" height="16"','width="12" height="12"');
+    t.textContent=arrow(a.dir)+alFmt(a.px);t.style.color=a.dir>0?"#2ee6a6":"#ff7a88";
+    x.className="x";x.textContent="\u2715";x.title="Delete alert";
     ["pointerdown","mousedown","touchstart"].forEach(function(ev){x.addEventListener(ev,function(e){e.stopPropagation();});});
     x.addEventListener("click",function(e){e.stopPropagation();alDel(a.id);sync();});
-    d.appendChild(t);d.appendChild(x);
+    d.appendChild(ic);d.appendChild(t);d.appendChild(x);
     d.addEventListener("pointerdown",function(e){
       if(e.target===x) return;
       e.preventDefault();e.stopPropagation();drag=true;dragPx=null;
@@ -2863,7 +2905,8 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
       if(!drag) return;
       var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
       if(p==null) return;
-      dragPx=p;d.style.top=(e.clientY-r.top)+"px";t.textContent="🔔 "+alFmt(Math.round(p*100)/100);
+      var l=lastPx();
+      dragPx=p;d.style.top=(e.clientY-r.top)+"px";t.textContent=(isFinite(l)?arrow(p>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
     });
     var end=function(){
       if(!drag) return;
@@ -2889,7 +2932,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
     if(dead) return;
     clearUI();
     mine().forEach(function(a){
-      try{lines.push(series.createPriceLine({price:a.px,color:"#ff9f1a",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"🔔"}));}catch(e){_dbg(e);}
+      try{lines.push(series.createPriceLine({price:a.px,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""}));}catch(e){_dbg(e);}
       pills[a.id]=mkPill(a);
     });
     place();
@@ -2903,36 +2946,41 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
   function hideMenu(){if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
   function addAt(p){
     var l=lastPx();
-    if(!isFinite(l)){alToast("No live price yet — try again in a moment.");return;}
+    if(!isFinite(l)){alToast("Try again in a moment.","warn","No live price yet");return;}
     var n=alAdd(inst,sym,p,l);
-    if(!n){alToast("Pick a price away from the current one.");return;}
+    if(!n){alToast("Pick a price away from the current one.","warn","Alert not added");return;}
     sync();
   }
   function showMenu(x,y,p){
-    hideMenu();
-    var m=document.createElement("div"),b=document.createElement("div"),pr=p==null?null:Math.round(p*100)/100;
-    m.style.cssText="position:absolute;z-index:20;left:"+Math.max(4,Math.min(x,chartDiv.clientWidth-210))+"px;top:"+Math.max(4,Math.min(y,chartDiv.clientHeight-40))+"px;background:#0b1a33;border:1px solid #ff9f1a;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.5);font:12px 'Courier New',monospace;color:#ffd08a;";
-    b.style.cssText="padding:8px 12px;cursor:pointer;white-space:nowrap;";
-    b.textContent="🔔 Add alert at "+alFmt(pr);
-    b.addEventListener("click",function(e){e.stopPropagation();hideMenu();addAt(pr);});
-    if(pr!=null) m.appendChild(b);
-    var b2=document.createElement("div");
-    b2.style.cssText="padding:8px 12px;cursor:pointer;white-space:nowrap;border-top:1px solid #23406f;color:#9ec5ff;";
+    hideMenu();alCss();
+    var m=document.createElement("div"),pr=p==null?null:Math.round(p*100)/100;
+    m.className="al-menu";
+    m.style.left=Math.max(4,Math.min(x,chartDiv.clientWidth-240))+"px";m.style.top=Math.max(4,Math.min(y,chartDiv.clientHeight-100))+"px";
+    function row(icon,text,fn){
+      var r=document.createElement("div"),i=document.createElement("span"),t=document.createElement("span");
+      r.className="row";i.innerHTML=icon;i.style.display="flex";t.textContent=text;
+      r.appendChild(i);r.appendChild(t);
+      ["pointerdown","mousedown","touchstart"].forEach(function(ev){r.addEventListener(ev,function(e){e.stopPropagation();});});
+      r.addEventListener("click",function(e){e.stopPropagation();hideMenu();fn();});
+      m.appendChild(r);
+    }
+    if(pr!=null) row(AL_BELL,"Add alert at "+alFmt(pr),function(){addAt(pr);});
     var on=ls("push_on","")==="1";
-    b2.textContent=on?"\uD83D\uDCF2 Send test push":"\uD83D\uDCF2 Enable push on this device";
-    b2.addEventListener("click",function(e){e.stopPropagation();hideMenu();if(on)alFn({action:"test"}).then(function(r){alToast(alPushSay(r));}).catch(function(er){alToast("Test failed: "+er.message);});else alEnablePush();});
-    m.appendChild(b2);chartDiv.appendChild(m);menu=m;
+    row(AL_PHONE,on?"Send test push":"Enable push on this device",function(){
+      if(on) alFn({action:"test"}).then(alPushWarn).catch(function(er){alToast(String(er&&er.message||er),"warn","Test push failed");});
+      else alEnablePush();
+    });
+    chartDiv.appendChild(m);menu=m;
     var off=function(e){if(menu&&!menu.contains(e.target)){hideMenu();}document.removeEventListener("pointerdown",off,true);};
     setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);
   }
   var bell=document.createElement("div");
-  bell.style.cssText="position:absolute;right:86px;top:8px;z-index:8;width:30px;height:28px;display:flex;align-items:center;justify-content:center;background:rgba(10,20,40,.85);border:1px solid #ff9f1a;border-radius:4px;color:#ffd08a;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none;";
-  bell.textContent="🔔";bell.title="Alerts: add one at the crosshair price, enable push";
+  alCss();bell.className="al-bell";bell.innerHTML=AL_BELL;bell.title="Alerts: add one at the crosshair price, enable push";
   ["pointerdown","mousedown","touchstart"].forEach(function(ev){bell.addEventListener(ev,function(e){e.stopPropagation();});});
   bell.addEventListener("click",function(e){
     e.stopPropagation();
     var okp=xp!=null&&Date.now()-xpT<15000;
-    showMenu(Math.max(4,chartDiv.clientWidth-300),44,okp?xp:null);
+    showMenu(Math.max(4,chartDiv.clientWidth-300),48,okp?xp:null);
   });
   chartDiv.appendChild(bell);
   chart.subscribeCrosshairMove(function(pm){
@@ -2949,7 +2997,6 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
   _al.att={chart:chart,sync:sync,stop:stop};
   sync();requestAnimationFrame(loop);
 }
-
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";
