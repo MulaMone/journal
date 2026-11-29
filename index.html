@@ -3550,6 +3550,7 @@ function edgeFxStripPanel(embed){
   var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText=m?"flex-shrink:0;width:26px;height:26px;padding:0;font-size:13px;display:flex;align-items:center;justify-content:center;line-height:1;":"flex-shrink:0;width:34px;height:34px;padding:0;font-size:16px;display:flex;align-items:center;justify-content:center;line-height:1;";
   head.appendChild(ht);head.appendChild(rb);if(!embed)wrap.appendChild(head);
   var body=document.createElement("div");body.style.cssText="margin-bottom:6px;";wrap.appendChild(body);
+  if(embed&&!m){wrap.style.cssText="flex:1;min-height:0;display:flex;flex-direction:column;";body.style.cssText="flex:1;min-height:0;display:flex;flex-direction:column;";}
   function msg(t,c){body.innerHTML="";var e=document.createElement("div");e.style.cssText="font-size:12px;padding:8px 0;color:"+(c||"var(--text3)")+";";e.textContent=t;body.appendChild(e);}
   var G="#00b862",R="#ff4444";
   function sec(t,mt){var e=document.createElement("div");e.style.cssText="font-size:11px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;margin:"+(mt||0)+"px 0 8px;";e.textContent=t;return e;}
@@ -3567,7 +3568,7 @@ function edgeFxStripPanel(embed){
     fl.style.cssText="position:absolute;top:0;height:8px;border-radius:4px;background:"+(g.total<0?"#ff6b6b":G)+";width:"+w+"%;"+(g.total<0?"right:50%;":"left:50%;");
     bar.appendChild(fl);bar.appendChild(mid);col.appendChild(bar);
     g.rows.forEach(function(d,i){
-      var r=document.createElement("div");r.style.cssText="display:grid;grid-template-columns:"+(m?"92px":"104px")+" minmax(0,1fr) 54px 24px;gap:8px;align-items:center;padding:6px 0;"+(i<g.rows.length-1?"border-bottom:1px solid var(--border);":"")+"font-size:12px;";
+      var r=document.createElement("div");r.style.cssText="display:grid;grid-template-columns:"+(m?"92px":"104px")+" minmax(0,1fr) 54px 24px;gap:8px;align-items:center;padding:6px 0;"+(m?"":"flex:1;font-size:14px;")+(i<g.rows.length-1?"border-bottom:1px solid var(--border);":"")+"font-size:12px;";
       var nm=document.createElement("div");var a=document.createElement("div");a.textContent=d.name;
       var b=document.createElement("div");b.style.cssText="font-size:10px;color:var(--text3);";b.textContent=d.score==null?"no data":d.txt[d.score+1];
       nm.appendChild(a);nm.appendChild(b);
@@ -3579,7 +3580,7 @@ function edgeFxStripPanel(embed){
         var f=document.createElement("div"),p=Math.min(1,Math.abs(d.v)/d.scale)*50;
         f.style.cssText="position:absolute;top:0;height:5px;border-radius:3px;width:"+p+"%;background:"+(d.v>=0?G:R)+";"+(d.v>=0?"left:50%;":"right:50%;");
         br.appendChild(f);
-        vt.textContent=d.fmt==="bp"?(d.v>=0?"+":"")+d.v.toFixed(0)+"bp":(d.v>=0?"+":"")+d.v.toFixed(2)+"%";
+        vt.textContent=d.fmt==="bp"?(Math.round(d.v)>0?"+":"")+Math.round(d.v)+"bp":(d.v>=0?"+":"")+d.v.toFixed(2)+"%";
         sd.textContent=d.score>0?"+1":String(d.score);
         sd.style.color=d.score<0?"#ff6b6b":d.score>0?G:"var(--text3)";
       }
@@ -3602,10 +3603,19 @@ function edgeFxStripPanel(embed){
       t.appendChild(a);t.appendChild(b);t.appendChild(br);t.appendChild(r);g.appendChild(t);
     });
     col.appendChild(g);
+    // currency-only read: its own signal, separate from the combined gauge
+    var hav=(d.JPY+d.CHF)/2,risk=(d.AUD+d.NZD)/2,lab,lc,why;
+    if(hav>0.3&&risk<-0.3){lab="RISK-OFF";lc="#ff6b6b";why="JPY and CHF up, AUD and NZD down: money moving to safety.";}
+    else if(hav<-0.1&&risk>0.1){lab="RISK-ON";lc=G;why="JPY and CHF soft, AUD and NZD firm: appetite for risk.";}
+    else{lab="MIXED";lc="#c9a84c";why="No clear safe-haven or risk-currency pattern today.";}
+    var row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;font-size:11px;";
+    var bd=document.createElement("span");bd.textContent=lab;bd.style.cssText="padding:2px 10px;border-radius:3px;font-size:11px;letter-spacing:2px;font-weight:700;color:"+lc+";background:"+lc+"33;";
+    var w=document.createElement("span");w.textContent=why;w.style.color="#ffffff";
+    row.appendChild(bd);row.appendChild(w);col.appendChild(row);
   }
   function paintGrid(col,x){
     col.appendChild(sec("Cross rates · row currency priced in column currency",16));
-    var t=document.createElement("div");t.style.cssText="display:grid;grid-template-columns:"+(m?"34px ":"52px ")+"repeat(8,minmax(0,1fr));gap:3px;";
+    var t=document.createElement("div");t.style.cssText="display:grid;grid-template-columns:"+(m?"34px ":"52px ")+"repeat(8,minmax(0,1fr));gap:3px;"+(m?"":"flex:1;min-height:0;grid-template-rows:auto repeat(8,minmax(44px,1fr));");
     function cell(txt,css){var e=document.createElement("div");e.style.cssText=css;if(txt!=null)e.textContent=txt;t.appendChild(e);return e;}
     var hc="font-size:11px;letter-spacing:1px;font-weight:700;color:var(--accent);text-align:center;padding:4px 0;min-width:0;overflow:hidden;";
     cell("",hc);FX_CCY.forEach(function(c){cell(c,hc);});
@@ -3633,10 +3643,10 @@ function edgeFxStripPanel(embed){
     var q=fxLiveQ(base);
     var bp=tnx&&tnx.base!=null?(tnx.now-tnx.base)*100:null;
     body.innerHTML="";
-    var cols=document.createElement("div");cols.style.cssText=m?"":"display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:0;";
+    var cols=document.createElement("div");cols.style.cssText=m?"":"display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:0;flex:1;min-height:0;";
     var left=document.createElement("div"),right=document.createElement("div");
-    left.style.cssText=m?"margin-bottom:6px;":"padding-right:16px;border-right:1px solid var(--border);";
-    right.style.cssText=m?"":"padding-left:16px;";
+    left.style.cssText=m?"margin-bottom:6px;":"padding-right:16px;border-right:1px solid var(--border);display:flex;flex-direction:column;";
+    right.style.cssText=m?"":"padding-left:16px;display:flex;flex-direction:column;min-height:0;";
     right.appendChild(status());
     paintGauge(left,fxRisk(q,bp));
     paintStrip(right,fxStrength(q));
@@ -3691,12 +3701,12 @@ function edgeFxPopup(){
   var ov=document.createElement("div");ov.id="fx-pop";
   ov.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(2,5,13,.82);display:flex;align-items:center;justify-content:center;";
   var bx=document.createElement("div");
-  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;"+(m?"width:100%;height:100%;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"width:min(1240px,94vw);max-height:92vh;");
+  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;"+(m?"width:100%;height:100%;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"width:min(1880px,98vw);height:95vh;");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
   var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent="FX — Risk, Strength & Cross Rates";
   var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
   hd.appendChild(ttl);hd.appendChild(xb);
-  var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:4px 14px 14px;";
+  var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:4px 14px 14px;display:flex;flex-direction:column;";
   var el=edgeFxStripPanel(true);body.appendChild(el);
   function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
   function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
