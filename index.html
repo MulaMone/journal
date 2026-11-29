@@ -3420,10 +3420,12 @@ function hfInit(){
   document.addEventListener("visibilitychange",function(){if(!document.hidden)hfPoll();});
 }
 window.addEventListener("load",function(){setTimeout(hfInit,1500);});
-// ─── CURRENCY STRENGTH STRIP (Analyst tab, under Fed Rate Probabilities) ───
-// 8 majors ranked by the day's move against the other seven. Built from OANDA daily candles (same practice token the DXY block uses).
+// ─── FX: currency strength + cross-rate grid (popup opened by the globe icon on the Analyst tab) ───
+// Prices come from the shared OANDA pricing stream (_oFeed) when it is ticking; a 60 s REST poll of daily candles supplies
+// yesterday's close (the baseline for every % move) and is the fallback when the stream is down or the market is closed.
 var FX_PAIRS=[["EUR_USD","EUR",1],["GBP_USD","GBP",1],["AUD_USD","AUD",1],["NZD_USD","NZD",1],["USD_JPY","JPY",-1],["USD_CAD","CAD",-1],["USD_CHF","CHF",-1]];
-var _fxCache={t:0,d:null};
+var FX_CCY=["USD","EUR","GBP","JPY","CHF","CAD","AUD","NZD"];
+var _fxCache={t:0,q:null},_fxTick={};
 function fxFetchPair(inst,tok){
   var url=OANDA_ENV_BASE+"/v3/instruments/"+inst+"/candles?granularity=D&price=M&count=3";
   return fetchWithTimeout(url,{headers:{Authorization:"Bearer "+tok}},8000).then(function(r){
@@ -3435,31 +3437,59 @@ function fxFetchPair(inst,tok){
     return {last:c[c.length-1],prev:c[c.length-2]};
   });
 }
-// Day move of each currency's value in USD (USD itself = 0), then strength = own move minus the average move of the other seven.
+// USD value of one unit of each currency (USD = 1) from a {inst:price} map.
+function fxUsdVals(px){
+  var v={USD:1};
+  FX_PAIRS.forEach(function(p){v[p[1]]=p[2]===1?px[p[0]]:1/px[p[0]];});
+  return v;
+}
+// Day move of each currency's USD value (USD itself = 0), then strength = own move minus the average move of the other seven.
 function fxStrength(q){
-  var r={USD:0};
-  FX_PAIRS.forEach(function(p){var x=q[p[0]];r[p[1]]=p[2]===1?(x.last/x.prev-1)*100:(x.prev/x.last-1)*100;});
-  var ks=Object.keys(r),out={};
-  ks.forEach(function(c){var o=ks.filter(function(k){return k!==c;});out[c]=r[c]-o.reduce(function(a,k){return a+r[k];},0)/o.length;});
+  var now={},prev={};
+  FX_PAIRS.forEach(function(p){now[p[0]]=q[p[0]].last;prev[p[0]]=q[p[0]].prev;});
+  var vn=fxUsdVals(now),vp=fxUsdVals(prev),r={};
+  FX_CCY.forEach(function(c){r[c]=(vn[c]/vp[c]-1)*100;});
+  var out={};
+  FX_CCY.forEach(function(c){var o=FX_CCY.filter(function(k){return k!==c;});out[c]=r[c]-o.reduce(function(a,k){return a+r[k];},0)/o.length;});
   return out;
 }
-// Same token the DXY block uses (Settings → Live Data); falls back to the raw stored copy if ls() has nothing yet.
+// Full cross-rate matrix: cell [row][col] = price of 1 row-currency in col-currency, and its % move vs the prior close.
+function fxCross(q){
+  var now={},prev={};
+  FX_PAIRS.forEach(function(p){now[p[0]]=q[p[0]].last;prev[p[0]]=q[p[0]].prev;});
+  var vn=fxUsdVals(now),vp=fxUsdVals(prev),m={};
+  FX_CCY.forEach(function(a){m[a]={};FX_CCY.forEach(function(b){
+    if(a===b) return;
+    var n=vn[a]/vn[b],p=vp[a]/vp[b];m[a][b]={rate:n,pct:(n/p-1)*100};
+  });});
+  return m;
+}
 function fxTok(){
   var t="";try{t=ls("oanda_token","")||"";}catch(e){}
   if(!t){try{t=JSON.parse(localStorage.getItem("edge_oanda_token")||'""')||"";}catch(e){}}
   return String(t).trim();
 }
 function fxLoad(force){
-  if(!force&&_fxCache.d&&Date.now()-_fxCache.t<30000) return Promise.resolve(_fxCache.d);
+  if(!force&&_fxCache.q&&Date.now()-_fxCache.t<30000) return Promise.resolve(_fxCache.q);
   var tok=fxTok();
   if(!tok) return Promise.reject(new Error("no OANDA token set"));
   var q={};
   return Promise.all(FX_PAIRS.map(function(p){return fxFetchPair(p[0],tok).then(function(v){q[p[0]]=v;});})).then(function(){
-    var d=fxStrength(q);_fxCache={t:Date.now(),d:d};return d;
+    _fxCache={t:Date.now(),q:q};return q;
   });
 }
+function fxStreamFresh(inst){
+  return typeof _oFeed!=="undefined"&&_oFeed.mids&&_oFeed.mids[inst]!=null&&_fxTick[inst]&&Date.now()-_fxTick[inst]<60000;
+}
+// REST snapshot with the stream's latest mid laid over every pair that is ticking.
+function fxLiveQ(q){
+  var o={};
+  FX_PAIRS.forEach(function(p){var b=q[p[0]];o[p[0]]={prev:b.prev,last:fxStreamFresh(p[0])?_oFeed.mids[p[0]]:b.last};});
+  return o;
+}
+function fxRateTxt(r){return r<0.05?r.toFixed(5):r>=50?r.toFixed(2):r.toFixed(4);}
 function edgeFxStripPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,gen=0,m=isMobile();
+  var wrap=document.createElement("div"),dead=false,timer=0,gen=0,m=isMobile(),base=null,paintT=0,sub=null;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="flex:1;min-width:0;";ht.textContent="Currency Strength";
@@ -3467,10 +3497,10 @@ function edgeFxStripPanel(embed){
   head.appendChild(ht);head.appendChild(rb);if(!embed)wrap.appendChild(head);
   var body=document.createElement("div");body.style.cssText="margin-bottom:6px;";wrap.appendChild(body);
   function msg(t,c){body.innerHTML="";var e=document.createElement("div");e.style.cssText="font-size:12px;padding:8px 0;color:"+(c||"var(--text3)")+";";e.textContent=t;body.appendChild(e);}
-  function paint(d){
-    body.innerHTML="";
+  var G="#00b862",R="#ff4444";
+  function sec(t){var e=document.createElement("div");e.style.cssText="font-size:11px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;margin:16px 0 8px;";e.textContent=t;return e;}
+  function paintStrip(d){
     var ks=Object.keys(d).sort(function(a,b){return d[b]-d[a];}),mx=Math.max.apply(null,ks.map(function(c){return Math.abs(d[c]);}).concat([0.01]));
-    var G="#00b862",R="#ff4444";
     var g=document.createElement("div");g.style.cssText="display:grid;grid-template-columns:repeat("+(m?4:8)+",1fr);gap:6px;";
     ks.forEach(function(c,i){
       var v=d[c],p=v>=0;
@@ -3491,18 +3521,67 @@ function edgeFxStripPanel(embed){
     var w=document.createElement("span");w.textContent=why;
     row.appendChild(bd);row.appendChild(w);body.appendChild(row);
   }
+  function paintGrid(x){
+    body.appendChild(sec("Cross rates · row currency priced in column currency"));
+    var t=document.createElement("div");t.style.cssText="display:grid;grid-template-columns:"+(m?"34px ":"52px ")+"repeat(8,minmax(0,1fr));gap:3px;";
+    function cell(txt,css){var e=document.createElement("div");e.style.cssText=css;if(txt!=null)e.textContent=txt;t.appendChild(e);return e;}
+    var hc="font-size:11px;letter-spacing:1px;font-weight:700;color:var(--accent);text-align:center;padding:4px 0;";
+    cell("",hc);FX_CCY.forEach(function(c){cell(c,hc);});
+    FX_CCY.forEach(function(a){
+      cell(a,"font-size:12px;font-weight:700;letter-spacing:1px;color:var(--accent);display:flex;align-items:center;");
+      FX_CCY.forEach(function(b){
+        if(a===b){cell("",  "background:var(--panel2);border-radius:3px;min-height:"+(m?"30px":"44px")+";opacity:.5;");return;}
+        var v=x[a][b],p=v.pct,al=0.1+0.5*Math.min(1,Math.abs(p)/0.8),rgb=p>=0?"0,184,98":"255,68,68";
+        var e=cell(null,"background:rgba("+rgb+","+al.toFixed(2)+");border-radius:3px;min-height:"+(m?"30px":"44px")+";display:flex;flex-direction:column;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;line-height:1.25;overflow:hidden;");
+        if(!m){var r1=document.createElement("div");r1.style.cssText="font-size:13px;";r1.textContent=fxRateTxt(v.rate);e.appendChild(r1);}
+        var r2=document.createElement("div");r2.style.cssText="font-size:"+(m?"10px":"11px")+";color:"+(p>=0?"#baffd9":"#ffc2c2")+";";r2.textContent=(p>=0?"+":"")+p.toFixed(m?1:2)+"%";e.appendChild(r2);
+      });
+    });
+    body.appendChild(t);
+  }
+  function status(){
+    var n=FX_PAIRS.filter(function(p){return fxStreamFresh(p[0]);}).length,e=document.createElement("div");
+    e.style.cssText="display:flex;align-items:center;gap:6px;font-size:11px;letter-spacing:2px;margin:0 0 10px;color:"+(n===7?G:n?"#c9a84c":"var(--text3)")+";";
+    var d=document.createElement("span");d.style.cssText="width:7px;height:7px;border-radius:50%;background:currentColor;";
+    var s=document.createElement("span");s.textContent=n===7?"LIVE":n?"LIVE "+n+"/7 · REST FOR THE REST":"POLLING EVERY 60 S · NO STREAM TICKS";
+    e.appendChild(d);e.appendChild(s);return e;
+  }
+  function paint(){
+    if(!base||dead) return;
+    var q=fxLiveQ(base);
+    body.innerHTML="";
+    body.appendChild(status());
+    paintStrip(fxStrength(q));
+    paintGrid(fxCross(q));
+  }
   function load(force){
     clearTimeout(timer);
     var my=++gen; // a newer load (refresh click) supersedes this one, so only one timer loop ever runs
-    fxLoad(force).then(function(d){if(!dead&&my===gen)paint(d);}).catch(function(e){
+    fxLoad(force).then(function(q){if(!dead&&my===gen){base=q;paint();}}).catch(function(e){
       if(dead||my!==gen) return;
-      msg(/no OANDA token/.test(e&&e.message||"")?"Set your OANDA token in Settings → Live Data to show currency strength.":"Currency strength failed: "+(e&&e.message||e),"#ff6b6b");
+      if(!base) msg(/no OANDA token/.test(e&&e.message||"")?"Set your OANDA token in Settings → Live Data to show currency strength.":"Currency strength failed: "+(e&&e.message||e),"#ff6b6b");
     }).then(function(){
       if(dead||my!==gen) return;
       // no token yet (still syncing, or just saved in Settings): look again in 3 s instead of waiting a minute
-      timer=setTimeout(function(){if(!wrap.isConnected){dead=true;return;}if(document.hidden){load(false);return;}load(true);},fxTok()?60000:3000);
+      timer=setTimeout(function(){if(!wrap.isConnected){dead=true;unsub();return;}if(document.hidden){load(false);return;}load(true);},fxTok()?60000:3000);
     });
   }
+  function unsub(){if(sub&&typeof _oFeed!=="undefined"){var i=_oFeed.subs.indexOf(sub);if(i>-1)_oFeed.subs.splice(i,1);}sub=null;clearTimeout(paintT);paintT=0;}
+  try{
+    if(typeof _oFeed!=="undefined"&&_oFeed.subs){
+      sub=function(msg){
+        if(dead||!wrap.isConnected){dead=true;unsub();return;}
+        if(!msg||msg.type!=="PRICE"||msg.tradeable===false) return;
+        for(var i=0;i<FX_PAIRS.length;i++) if(FX_PAIRS[i][0]===msg.instrument){
+          _fxTick[msg.instrument]=Date.now();
+          if(!paintT) paintT=setTimeout(function(){paintT=0;paint();},400); // at most ~2 repaints/sec
+          break;
+        }
+      };
+      _oFeed.subs.push(sub);
+      if(typeof oandaFeedOpen==="function") oandaFeedOpen();
+    }
+  }catch(e){}
   rb.onclick=function(){load(true);};wrap._refresh=function(){load(true);};
   msg("Loading…");load(false);
   return wrap;
@@ -3519,7 +3598,7 @@ function edgeFxPopup(){
   var bx=document.createElement("div");
   bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;"+(m?"width:100%;height:100%;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"width:min(980px,92vw);max-height:92vh;");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
-  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent="Currency Strength";
+  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent="FX — Strength & Cross Rates";
   var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
   var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
   hd.appendChild(ttl);hd.appendChild(rb);hd.appendChild(xb);
@@ -8167,7 +8246,7 @@ function btcCacheTick(px,ms){
 // One pricing stream for every charted OANDA instrument (+ the six DXY legs), opened by the first OANDA chart view and kept for the
 // whole app session. Each tick updates the newest candle of every cached timeframe of that instrument (DXY: recombined from the legs),
 // so switching timeframes paints live candles instead of an old snapshot that is re-fetched and redrawn. Chart views subscribe via _oFeed.subs.
-var OANDA_FEED_INSTS=["SPX500_USD","NAS100_USD","WTICO_USD","XAU_USD","NATGAS_USD","EUR_USD","USD_JPY","GBP_USD","USD_CAD","USD_SEK","USD_CHF"];
+var OANDA_FEED_INSTS=["SPX500_USD","NAS100_USD","WTICO_USD","XAU_USD","NATGAS_USD","EUR_USD","USD_JPY","GBP_USD","USD_CAD","USD_SEK","USD_CHF","AUD_USD","NZD_USD"];
 var OANDA_PER={M2:120,M5:300,M30:1800,H1:3600,H4:14400,H8:28800,D:86400,W:604800};
 var OANDA_FLOOR={M2:1,M5:1,M30:1,H1:1}; // bars aligned to plain epoch multiples; H4 and up sit on the 17/18:00 ET anchor, so a new bar is fetched, not guessed
 var _oFeed={ac:null,subs:[],lastMsg:0,fail:0,proxy:null,got:false,wd:null,savedAt:0,mids:{},fixAt:{},fixing:{},prov:{}};
