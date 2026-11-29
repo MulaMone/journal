@@ -2696,9 +2696,7 @@ function alCss(){
   ".al-pill .x:hover{background:rgba(255,92,108,.28);color:#ff8f9b}"+
   ".al-menu{position:absolute;z-index:20;min-width:220px;padding:5px;border-radius:12px;background:rgba(9,20,42,.95);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 14px 34px rgba(0,0,0,.6);font:13px system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;color:#e8f0ff;animation:alIn .16s ease}"+
   ".al-menu .row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;white-space:nowrap}"+
-  ".al-menu .row:hover{background:rgba(34,211,238,.13)}.al-menu .row svg{flex:none;color:#22d3ee}"+
-  ".al-bell{position:absolute;right:86px;top:8px;z-index:8;width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:rgba(9,20,42,.84);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.12);color:#22d3ee;cursor:pointer;transition:border-color .15s,box-shadow .15s}"+
-  ".al-bell:hover{border-color:rgba(34,211,238,.6);box-shadow:0 0 14px rgba(34,211,238,.25)}";
+  ".al-menu .row:hover{background:rgba(34,211,238,.13)}.al-menu .row svg{flex:none;color:#22d3ee}";
   document.head.appendChild(st);
 }
 function alTime(){try{return new Date().toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"})+" ET";}catch(e){return "";}}
@@ -2754,7 +2752,7 @@ function edgeAlertTick(inst,px){
     if((x.dir>0&&px>=x.px)||(x.dir<0&&px<=x.px)){x.done=Date.now();x.hit=px;x.seen=!document.hidden&&document.hasFocus();hit.push(x);}
   });
   if(!hit.length) return;
-  alSave(a);
+  alSave(a);clearTimeout(_alTimer);alCloudSync();
   hit.forEach(alFire);
   if(_al.att) try{_al.att.sync();}catch(e){_dbg(e);}
 }
@@ -2773,7 +2771,7 @@ function alDel(id){
 function alMove(id,px,last){
   px=Math.round(px*100)/100;
   var a=alList();
-  a.forEach(function(x){if(x.id===id&&!x.done){x.px=px;if(isFinite(last)&&px!==last)x.dir=px>last?1:-1;}});
+  a.forEach(function(x){if(x.id===id&&!x.done){x.px=px;x.t=Date.now();if(isFinite(last)&&px!==last)x.dir=px>last?1:-1;}});
   alSave(a);
 }
 // ── cloud: alerts live in their own edge_data row (<syncId>__alerts) so the cron function can read them with Edge closed ──
@@ -2815,7 +2813,7 @@ function alCloudSync(){
     var before=JSON.stringify(local),merged=alMerge(local,cs.alerts||[],del);
     var wasDone={};local.forEach(function(x){if(x.done)wasDone[x.id]=1;});
     merged.forEach(function(x){ // fired by the server while we weren't looking
-      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen&&!document.hidden){x.seen=true;alToast("Fired while Edge was closed \u00B7 now "+alFmt(x.hit),x.dir>0?"up":"down",x.sym+(x.dir>0?" \u25B2 ":" \u25BC ")+alFmt(x.px));}
+      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen&&!document.hidden){x.seen=true;if(Date.now()-x.done<1800000)alToast("Fired while Edge was closed \u00B7 now "+alFmt(x.hit),x.dir>0?"up":"down",x.sym+(x.dir>0?" \u25B2 ":" \u25BC ")+alFmt(x.px));}
     });
     var after=JSON.stringify(merged);
     if(after!==before){alSave(merged,true);if(_al.att)try{_al.att.sync();}catch(e){_dbg(e);}alBadge();}
@@ -2886,7 +2884,7 @@ document.addEventListener("visibilitychange",function(){
 // Called from the web chart each time a chart is built.
 function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
-  var lines=[],lineBy={},pills={},xp=null,xpT=0,dead=false,menu=null;
+  var lines=[],lineBy={},pills={},dead=false,menu=null;
   function lastPx(){var v=_al.last[inst];if(isFinite(v))return v;v=getLast&&getLast();return isFinite(v)?v:NaN;}
   function mine(){return alList().filter(function(a){return a.inst===inst&&!a.done;});}
   function clearUI(){
@@ -2958,7 +2956,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
       }
     });
     if(!hit.length) return;
-    alSave(a);hit.forEach(alFire);sync();
+    alSave(a);clearTimeout(_alTimer);alCloudSync();hit.forEach(alFire);sync();
   }
   var scanT=setInterval(barScan,2000);
   function loop(){
@@ -2966,7 +2964,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     if(!chartDiv.isConnected||(typeof _chartLive!=="undefined"&&_chartLive&&_chartLive.chart!==chart)){stop();return;}
     place();requestAnimationFrame(loop);
   }
-  function stop(){dead=true;clearInterval(scanT);hideMenu();clearUI();if(bell.parentNode)bell.parentNode.removeChild(bell);if(_al.att&&_al.att.chart===chart)_al.att=null;}
+  function stop(){dead=true;clearInterval(scanT);hideMenu();clearUI();if(_al.att&&_al.att.chart===chart)_al.att=null;}
   function hideMenu(){if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
   function addAt(p){
     var l=lastPx();
@@ -2998,20 +2996,6 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     var off=function(e){if(menu&&!menu.contains(e.target)){hideMenu();}document.removeEventListener("pointerdown",off,true);};
     setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);
   }
-  var bell=document.createElement("div");
-  alCss();bell.className="al-bell";bell.innerHTML=AL_BELL;bell.title="Alerts: add one at the crosshair price, enable push";
-  ["pointerdown","mousedown","touchstart"].forEach(function(ev){bell.addEventListener(ev,function(e){e.stopPropagation();});});
-  bell.addEventListener("click",function(e){
-    e.stopPropagation();
-    var okp=xp!=null&&Date.now()-xpT<15000;
-    showMenu(Math.max(4,chartDiv.clientWidth-300),48,okp?xp:null);
-  });
-  chartDiv.appendChild(bell);
-  chart.subscribeCrosshairMove(function(pm){
-    if(!pm||!pm.point) return;
-    var v=null;try{v=series.coordinateToPrice(pm.point.y);}catch(e){}
-    if(v!=null){xp=v;xpT=Date.now();}
-  });
   chartDiv.addEventListener("contextmenu",function(e){
     e.preventDefault();
     var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
