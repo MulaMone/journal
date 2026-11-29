@@ -2738,6 +2738,10 @@ function alFire(a){
       else new Notification(title,o);
     }
   }catch(e){_dbg(e);}
+  try{ // inside the Windows desktop app the browser notification API is blocked, so ask the app for a native Windows notification
+    var TI=window.__TAURI_INTERNALS__;
+    if(TI&&TI.invoke) Promise.resolve(TI.invoke("plugin:notification|notify",{options:{title:title,body:body}})).catch(function(e){_dbg(e);});
+  }catch(e){_dbg(e);}
   alBadge();
 }
 // every tick from the chart feeds

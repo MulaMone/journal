@@ -272,6 +272,7 @@ fn main() {
             }
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             // check for a newer signed release on startup; if there is one, install it and restart
