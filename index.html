@@ -3599,14 +3599,13 @@ function edgeFxPopup(){
   bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;"+(m?"width:100%;height:100%;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"width:min(980px,92vw);max-height:92vh;");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
   var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent="FX — Strength & Cross Rates";
-  var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
   var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
-  hd.appendChild(ttl);hd.appendChild(rb);hd.appendChild(xb);
+  hd.appendChild(ttl);hd.appendChild(xb);
   var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:4px 14px 14px;";
   var el=edgeFxStripPanel(true);body.appendChild(el);
   function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
   function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
-  ov._close=close;rb.onclick=function(){if(el._refresh)el._refresh();};xb.onclick=close;
+  ov._close=close;xb.onclick=close;
   ov.addEventListener("click",function(e){if(e.target===ov)close();});
   document.addEventListener("keydown",onKey,true);
   bx.appendChild(hd);bx.appendChild(body);ov.appendChild(bx);document.body.appendChild(ov);
