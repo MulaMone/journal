@@ -1652,48 +1652,7 @@ var QI=Math.floor(Math.random()*QUOTES.length);
 var MACRO_NEWS_NAMES=["ADP Non-Farm Employment","ISM Manufacturing PMI","ISM Services PMI","PPI (Producer Price Index)","JOLTS Job Openings","Consumer Confidence","Durable Goods Orders","10-Yr Treasury Auction","Michigan Consumer Sentiment","Unemployment Rate"];
 function isMacroNews(name){return MACRO_NEWS_NAMES.indexOf(name)>-1;}
 
-// CME Globex equity-index futures (ES/NQ) schedule — date key "MM/DD/YY". Full closures: New Year's, Good Friday, Christmas.
-// Other holidays trade but halt early at 12:00 CT (1:00 PM ET); Thanksgiving, day after and Xmas Eve halt 12:15 CT (1:15 PM ET).
-var MARKET_HOLIDAYS={
-  "01/01/26":{type:"closed",name:"New Year's"},
-  "01/19/26":{type:"early",name:"MLK Day"},
-  "02/16/26":{type:"early",name:"Presidents'"},
-  "04/03/26":{type:"closed",name:"Good Friday"},
-  "05/25/26":{type:"early",name:"Memorial"},
-  "06/19/26":{type:"early",name:"Juneteenth"},
-  "07/03/26":{type:"early",name:"Independence"},
-  "09/07/26":{type:"early",name:"Labor Day"},
-  "11/26/26":{type:"early",name:"Thanksgiving",t:"1:15PM"},
-  "11/27/26":{type:"early",name:"Black Friday",t:"1:15PM"},
-  "12/24/26":{type:"early",name:"Xmas Eve",t:"1:15PM"},
-  "12/25/26":{type:"closed",name:"Christmas"},
-  "01/01/27":{type:"closed",name:"New Year's"},
-  "01/18/27":{type:"early",name:"MLK Day"},
-  "02/15/27":{type:"early",name:"Presidents'"},
-  "03/26/27":{type:"closed",name:"Good Friday"},
-  "05/31/27":{type:"early",name:"Memorial"},
-  "06/18/27":{type:"early",name:"Juneteenth"},
-  "07/05/27":{type:"early",name:"Independence"},
-  "09/06/27":{type:"early",name:"Labor Day"},
-  "11/25/27":{type:"early",name:"Thanksgiving",t:"1:15PM"},
-  "11/26/27":{type:"early",name:"Black Friday",t:"1:15PM"},
-  "12/24/27":{type:"closed",name:"Christmas"},
-  "01/17/28":{type:"early",name:"MLK Day"},
-  "02/21/28":{type:"early",name:"Presidents'"},
-  "04/14/28":{type:"closed",name:"Good Friday"},
-  "05/29/28":{type:"early",name:"Memorial"},
-  "06/19/28":{type:"early",name:"Juneteenth"},
-  "07/03/28":{type:"early",name:"Independence Eve"},
-  "07/04/28":{type:"early",name:"Independence"},
-  "09/04/28":{type:"early",name:"Labor Day"},
-  "11/23/28":{type:"early",name:"Thanksgiving",t:"1:15PM"},
-  "11/24/28":{type:"early",name:"Black Friday",t:"1:15PM"},
-  "12/25/28":{type:"closed",name:"Christmas"}
-};
-function getMarketHoliday(mo,day,yr){
-  var key=pad(mo+1)+"/"+pad(day)+"/"+String(yr).slice(2);
-  return MARKET_HOLIDAYS[key]||null;
-}
+// Holidays and early closes: see MARKET SCHEDULE (getMarketHoliday).
 
 var DEFAULT_TRADES=[
   {id:1,date:"05/28/26",time:"09:42",inst:"ES",dir:"Long",entry:"5280.50",exit:"5291.25",ctr:"2",setup:"Trend Continuation",sess:"RTH Open",conf:"Gap fill above VWAP, strong buyer activity at POC",post:"Clean entry, held through retest, exited at target",ex:"A",ru:"A",emo:5,right:"Patient on entry, trusted the level",wrong:"Could have held longer",pts:10.75,d:1075,hl:true},
@@ -2612,7 +2571,7 @@ function rangeImportSection(){
 }
 
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
-// Day margins are NinjaTrader's published rates as of 2026-08-31 (per contract). Update by hand.
+// Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";
 var MARGS_DAY={ES:500,MES:50,NES:10,NQ:1000,MNQ:100,NNQ:20,GC:2000,QO:500,MGC:200,"1OZ":50,CL:1000,QM:500,MCL:100,NG:1000,QG:500,MNG:100};
 var MARGS_GROUPS=[["ES — S&P 500",["ES","MES","NES"]],["NQ — Nasdaq 100",["NQ","MNQ","NNQ"]],["GC — Gold",["GC","QO","MGC","1OZ"]],["CL — Crude oil",["CL","QM","MCL"]],["NG — Nat gas",["NG","QG","MNG"]]];
@@ -2996,31 +2955,21 @@ function renderTopbar(){
 
 // ─── SETTINGS MODAL (desktop only) ───────────────────────────────────
 function openSettings(){
-  if(isMobile()) return;
   if(document.getElementById("settings-modal")) return;
   var overlay=document.createElement("div");
   overlay.id="settings-modal";
   overlay.style.cssText="position:fixed;inset:0;background:#00000080;z-index:9999;display:flex;align-items:center;justify-content:center;";
   overlay.addEventListener("click",function(e){if(e.target===overlay) closeSettings();});
   var box=document.createElement("div");
-  box.style.cssText="background:var(--panel);border:1px solid var(--border2);border-radius:5px;width:460px;max-width:94vw;font-family:'Courier New',monospace;display:flex;flex-direction:column;height:85vh;";
-  // Header
-  var hdr=document.createElement("div");
-  hdr.style.cssText="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0;";
-  var title=document.createElement("div");
-  title.style.cssText="font-size:11px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;";
-  title.textContent="\u2699  Settings";
-  var closeBtn=document.createElement("button");
-  closeBtn.textContent="\u2715";
-  closeBtn.style.cssText="background:none;border:none;color:var(--text3);font-size:14px;cursor:pointer;padding:0 2px;line-height:1;";
-  closeBtn.onmouseover=function(){this.style.color="var(--red)";};
-  closeBtn.onmouseout=function(){this.style.color="var(--text3)";};
-  closeBtn.onclick=closeSettings;
-  hdr.appendChild(title);hdr.appendChild(closeBtn);
-  box.appendChild(hdr);
-  // Scrollable body
-  var body=document.createElement("div");
-  body.style.cssText="padding:20px 18px;display:flex;flex-direction:column;gap:16px;overflow-y:scroll;flex:1;min-height:0;-webkit-overflow-scrolling:touch;";
+  box.style.cssText="background:var(--panel);border:1px solid var(--border2);border-radius:5px;width:"+(window.innerWidth>=720?"780px":"460px")+";max-width:94vw;font-family:'Courier New',monospace;display:flex;flex-direction:column;height:85vh;";
+  settingsUI(box,closeSettings);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+}
+// Settings: two panes on a wide screen (page list left, page right); on a narrow one a list that opens each page. Used by the gear modal and the settings tab.
+function settingsUI(host,onClose){
+  host.innerHTML="";
+  if(!onClose) host.style.cssText="background:var(--panel);border:1px solid var(--border);border-radius:5px;font-family:'Courier New',monospace;display:flex;flex-direction:column;min-height:70vh;";
   function sectionLabel(txt){
     var el=document.createElement("div");
     el.style.cssText="font-size:10px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;margin-bottom:-8px;padding-top:4px;";
@@ -3068,6 +3017,9 @@ function openSettings(){
     return row;
   }
 
+
+  var PAGES=[
+    {id:"acct",name:"Accounts & sync",desc:"Trading accounts, auto-sync",build:function(body){
   // ── ACCOUNTS ──
   body.appendChild(sectionLabel("Accounts"));
   body.appendChild(actionRow("Trading Accounts","Manage accounts & set active","→ MANAGE","var(--accent)",function(){
@@ -3078,8 +3030,43 @@ function openSettings(){
   body.appendChild(sectionLabel("Sync"));
   body.appendChild(toggleRow("Auto-Sync to Cloud","Push data to Supabase automatically","edge_autosync",true));
 
+}},
+    {id:"disp",name:"Display & risk",desc:"Trade cards, session labels, max daily loss",build:function(body){
+  // ── DISPLAY ──
+  body.appendChild(sectionLabel("Display"));
+  body.appendChild(toggleRow("Compact Trade Cards","Smaller rows in the Trade Log","edge_compact_cards",false));
+  body.appendChild(toggleRow("Show Session Labels","Display session tag on each trade row","edge_show_session",true));
+  body.appendChild(toggleRow("Include Overnight Trades","Count overnight trades in daily P&L & stats","edge_show_overnight",true));
+
+  // ── RISK ──
+  body.appendChild(sectionLabel("Risk"));
+  var dmlRow=document.createElement("div");
+  dmlRow.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
+  var dmlInfo=document.createElement("div");dmlInfo.style.cssText="min-width:0;";
+  var dmlLbl=document.createElement("div");dmlLbl.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";dmlLbl.textContent="Max Daily Loss ($)";
+  var dmlDesc=document.createElement("div");dmlDesc.style.cssText="font-size:10px;color:var(--text3);";dmlDesc.textContent="Displays remaining amount next to CONSOLE in header";
+  dmlInfo.appendChild(dmlLbl);dmlInfo.appendChild(dmlDesc);
+  var dmlRight=document.createElement("div");dmlRight.style.cssText="display:flex;align-items:center;gap:6px;flex-shrink:0;";
+  var dmlInp=document.createElement("input");
+  dmlInp.type="text";dmlInp.placeholder="e.g. 500";
+  dmlInp.value=localStorage.getItem("edge_max_loss")||"";
+  dmlInp.style.cssText="width:80px;background:var(--panel3);border:1px solid var(--border2);color:var(--text);font-family:'Courier New',monospace;font-size:12px;padding:5px 8px;border-radius:3px;text-align:right;";
+  var dmlSave=document.createElement("button");
+  dmlSave.textContent="SET";
+  dmlSave.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 8px;border-radius:3px;cursor:pointer;";
+  dmlSave.onclick=function(){
+    var v=parseFloat(dmlInp.value);
+    if(!isNaN(v)&&v>0){localStorage.setItem("edge_max_loss",v.toFixed(0));renderTopbar();syncToCloud();}
+    else{localStorage.removeItem("edge_max_loss");renderTopbar();syncToCloud();}
+    dmlSave.textContent="\u2713";setTimeout(function(){dmlSave.textContent="SET";},1200);
+  };
+  dmlRight.appendChild(dmlInp);dmlRight.appendChild(dmlSave);
+  dmlRow.appendChild(dmlInfo);dmlRow.appendChild(dmlRight);
+  body.appendChild(dmlRow);
+
+}},
+    {id:"live",name:"Live data",desc:"Tokens and data updates",build:function(body){
   // ── LIVE DATA (TNX) ──
-  body.appendChild(sectionLabel("Live Data"));
   var tnxTokRow=document.createElement("div");
   tnxTokRow.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
   var tnxTokInfo=document.createElement("div");tnxTokInfo.style.cssText="min-width:0;";
@@ -3138,40 +3125,52 @@ function openSettings(){
   allTrigRow.appendChild(allTrigInfo);allTrigRow.appendChild(allTrigBtn);
   body.appendChild(allTrigRow);
 
-  // ── DISPLAY ──
-  body.appendChild(sectionLabel("Display"));
-  body.appendChild(toggleRow("Compact Trade Cards","Smaller rows in the Trade Log","edge_compact_cards",false));
-  body.appendChild(toggleRow("Show Session Labels","Display session tag on each trade row","edge_show_session",true));
-  body.appendChild(toggleRow("Include Overnight Trades","Count overnight trades in daily P&L & stats","edge_show_overnight",true));
-
-  // ── RISK ──
-  body.appendChild(sectionLabel("Risk"));
-  var dmlRow=document.createElement("div");
-  dmlRow.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
-  var dmlInfo=document.createElement("div");dmlInfo.style.cssText="min-width:0;";
-  var dmlLbl=document.createElement("div");dmlLbl.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";dmlLbl.textContent="Max Daily Loss ($)";
-  var dmlDesc=document.createElement("div");dmlDesc.style.cssText="font-size:10px;color:var(--text3);";dmlDesc.textContent="Displays remaining amount next to CONSOLE in header";
-  dmlInfo.appendChild(dmlLbl);dmlInfo.appendChild(dmlDesc);
-  var dmlRight=document.createElement("div");dmlRight.style.cssText="display:flex;align-items:center;gap:6px;flex-shrink:0;";
-  var dmlInp=document.createElement("input");
-  dmlInp.type="text";dmlInp.placeholder="e.g. 500";
-  dmlInp.value=localStorage.getItem("edge_max_loss")||"";
-  dmlInp.style.cssText="width:80px;background:var(--panel3);border:1px solid var(--border2);color:var(--text);font-family:'Courier New',monospace;font-size:12px;padding:5px 8px;border-radius:3px;text-align:right;";
-  var dmlSave=document.createElement("button");
-  dmlSave.textContent="SET";
-  dmlSave.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 8px;border-radius:3px;cursor:pointer;";
-  dmlSave.onclick=function(){
-    var v=parseFloat(dmlInp.value);
-    if(!isNaN(v)&&v>0){localStorage.setItem("edge_max_loss",v.toFixed(0));renderTopbar();syncToCloud();}
-    else{localStorage.removeItem("edge_max_loss");renderTopbar();syncToCloud();}
-    dmlSave.textContent="\u2713";setTimeout(function(){dmlSave.textContent="SET";},1200);
-  };
-  dmlRight.appendChild(dmlInp);dmlRight.appendChild(dmlSave);
-  dmlRow.appendChild(dmlInfo);dmlRow.appendChild(dmlRight);
-  body.appendChild(dmlRow);
-
+}},
+    {id:"mkt",name:"Market schedule",desc:"Holidays, opex, FOMC, expiry, margins",build:function(body){
+  body.appendChild((function(){
+    var wrap=document.createElement("div");wrap.style.cssText="display:flex;flex-direction:column;gap:16px;";
+    function row(){var r=document.createElement("div");r.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";return r;}
+    function paint(){
+      wrap.innerHTML="";
+      var st=MS.status||{},srvAt=st.at?Date.parse(st.at):0,stale=!srvAt||Date.now()-srvAt>MS_STALE_MS,failed=st.ok&&(st.ok.fomc===false||st.ok.expiry===false||st.ok.margins===false);
+      var top=row(),ti=document.createElement("div");ti.style.cssText="min-width:0;";
+      var tl=document.createElement("div");tl.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";tl.textContent="Last updated "+(srvAt?msAgo(srvAt):"never");
+      var td=document.createElement("div");td.style.cssText="font-size:10px;";
+      if(MS.busy){td.style.color="var(--text3)";td.textContent="Updating\u2026";}
+      else if(MS.err){td.style.color="var(--red)";td.textContent=MS.err;}
+      else if(stale){td.style.color="var(--amber)";td.textContent="Stale \u2014 the server hasn't updated in over a day";}
+      else if(failed){td.style.color="var(--amber)";td.textContent="A source failed on the last run \u2014 showing the previous data";}
+      else{td.style.color="var(--green)";td.textContent="Up to date";}
+      ti.appendChild(tl);ti.appendChild(td);
+      var rb=document.createElement("button");rb.textContent=MS.busy?"\u2026":"REFRESH";rb.disabled=!!MS.busy;
+      rb.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 10px;border-radius:3px;cursor:pointer;flex-shrink:0;";
+      rb.onclick=function(){msRefresh(true);};
+      top.appendChild(ti);top.appendChild(rb);wrap.appendChild(top);
+      var ek=st.err?Object.keys(st.err):[];
+      if(ek.length&&!stale){var ed=document.createElement("div");ed.style.cssText="font-size:10px;color:var(--amber);line-height:1.5;word-break:break-word;";ed.textContent=ek.map(function(k){return k+": "+st.err[k];}).join("  \u00b7  ");wrap.appendChild(ed);}
+      var colr={ok:"var(--green)",warn:"var(--amber)",bad:"var(--red)"};
+      msRows().forEach(function(x){
+        var r=row(),i=document.createElement("div");i.style.cssText="min-width:0;";
+        var l=document.createElement("div");l.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";l.textContent=x.label;
+        var n=document.createElement("div");n.style.cssText="font-size:10px;color:var(--text3);";n.textContent=x.note;
+        i.appendChild(l);i.appendChild(n);
+        var rt=document.createElement("div");rt.style.cssText="display:flex;align-items:center;gap:8px;flex-shrink:0;font-size:11px;color:var(--text);text-align:right;";
+        var dot=document.createElement("span");dot.style.cssText="width:7px;height:7px;border-radius:50%;background:"+colr[x.state]+";";
+        var tx=document.createElement("span");tx.textContent=x.through;
+        rt.appendChild(tx);rt.appendChild(dot);r.appendChild(i);r.appendChild(rt);wrap.appendChild(r);
+      });
+      var ft=document.createElement("div");ft.style.cssText="font-size:10px;color:var(--text3);line-height:1.5;";
+      ft.textContent="Updates itself \u2014 nothing to enter. Holidays, early closes and opex follow the exchange rules; FOMC dates, expiry dates and margins are pulled from the Fed, CME and NinjaTrader.";
+      wrap.appendChild(ft);
+    }
+    paint();
+    var h=function(){if(!document.body.contains(wrap)){window.removeEventListener("edge-market-schedule",h);return;}paint();};
+    window.addEventListener("edge-market-schedule",h);
+    return wrap;
+  })());
+}},
+    {id:"data",name:"Data",desc:"Import, export, debug log, cache",build:function(body){
   // ── DATA ──
-  body.appendChild(sectionLabel("Data"));
   if(window._edgeDesktop) body.appendChild(ntAutoRow());
   body.appendChild(rangeImportSection());
   body.appendChild(toggleRow("Debug log","Record errors that are normally hidden (this device only)","edge_debug",false));
@@ -3255,13 +3254,9 @@ function openSettings(){
       closeSettings();window.location.reload();
     }
   }));
-  body.appendChild(actionRow("Sign Out","Remove this device's saved sign-in","SIGN OUT","var(--red)",function(){
-    if(confirm("Sign out of this device? You'll need your password to sign back in.")) edgeSignOut();
-  }));
-
-
+}},
+    {id:"sec",name:"Security",desc:"PIN, lock timeout, this device, sign out",build:function(body){
   // ── SECURITY ──
-  body.appendChild(sectionLabel("Security"));
 
   // Change PIN row
   var pinRow=document.createElement("div");
@@ -3342,14 +3337,79 @@ function openSettings(){
   trustRow.appendChild(trustInfo);trustRow.appendChild(trustBtn);
   body.appendChild(trustRow);
 
+  body.appendChild(actionRow("Sign Out","Remove this device's saved sign-in","SIGN OUT","var(--red)",function(){
+    if(confirm("Sign out of this device? You'll need your password to sign back in.")) edgeSignOut();
+  }));
+
+
+
   // Version
   var ver=document.createElement("div");
   ver.style.cssText="font-size:10px;color:var(--border2);text-align:right;padding-top:4px;";
   ver.textContent="EDGE CONSOLE \u00b7 v1.0";
   body.appendChild(ver);
-  box.appendChild(body);
-  overlay.appendChild(box);
-  document.body.appendChild(overlay);
+}}
+  ];
+  var hdr=document.createElement("div");
+  hdr.style.cssText="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0;";
+  var title=document.createElement("div");
+  title.style.cssText="font-size:11px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;";
+  title.textContent="\u2699  Settings";
+  hdr.appendChild(title);
+  if(onClose){
+    var closeBtn=document.createElement("button");
+    closeBtn.textContent="\u2715";
+    closeBtn.style.cssText="background:none;border:none;color:var(--text3);font-size:14px;cursor:pointer;padding:0 2px;line-height:1;";
+    closeBtn.onmouseover=function(){this.style.color="var(--red)";};
+    closeBtn.onmouseout=function(){this.style.color="var(--text3)";};
+    closeBtn.onclick=onClose;
+    hdr.appendChild(closeBtn);
+  }
+  host.appendChild(hdr);
+  var main=document.createElement("div");main.style.cssText="flex:1;min-height:0;display:flex;";
+  host.appendChild(main);
+  var cur=null,wasWide=null;
+  function page(id){for(var i=0;i<PAGES.length;i++) if(PAGES[i].id===id) return PAGES[i];return PAGES[0];}
+  function pageBody(p){var b=document.createElement("div");b.style.cssText="padding:20px 18px;display:flex;flex-direction:column;gap:16px;";p.build(b);return b;}
+  function draw(){
+    var wide=window.innerWidth>=720;wasWide=wide;
+    main.innerHTML="";
+    var pane=document.createElement("div");pane.style.cssText="flex:1;min-width:0;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;";
+    if(wide){
+      if(!cur) cur="acct";
+      var nav=document.createElement("div");nav.style.cssText="width:190px;flex-shrink:0;border-right:1px solid var(--border);overflow-y:auto;padding:8px 0;";
+      PAGES.forEach(function(p){
+        var it=document.createElement("div"),on=p.id===cur;
+        it.style.cssText="padding:11px 16px;font-size:12px;cursor:pointer;border-left:2px solid "+(on?"var(--accent)":"transparent")+";color:"+(on?"var(--accent)":"var(--text)")+";background:"+(on?"var(--panel2)":"none")+";";
+        it.textContent=p.name;it.onclick=function(){cur=p.id;draw();};
+        nav.appendChild(it);
+      });
+      main.appendChild(nav);pane.appendChild(pageBody(page(cur)));
+    } else if(!cur){
+      var list=document.createElement("div");list.style.cssText="padding:12px 14px;display:flex;flex-direction:column;gap:8px;";
+      PAGES.forEach(function(p){
+        var it=document.createElement("div");
+        it.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 14px;background:var(--panel2);border:1px solid var(--border);border-radius:5px;cursor:pointer;";
+        var i=document.createElement("div");i.style.cssText="min-width:0;";
+        var a=document.createElement("div");a.style.cssText="font-size:13px;color:var(--text);margin-bottom:2px;";a.textContent=p.name;
+        var b=document.createElement("div");b.style.cssText="font-size:10px;color:var(--text3);";b.textContent=p.desc;
+        i.appendChild(a);i.appendChild(b);
+        var ch=document.createElement("div");ch.style.cssText="color:var(--text3);font-size:16px;flex-shrink:0;";ch.textContent="\u203a";
+        it.appendChild(i);it.appendChild(ch);it.onclick=function(){cur=p.id;draw();};
+        list.appendChild(it);
+      });
+      pane.appendChild(list);
+    } else {
+      var back=document.createElement("div");
+      back.style.cssText="display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12px;color:var(--accent);position:sticky;top:0;background:var(--panel);z-index:1;";
+      back.textContent="\u2039  "+page(cur).name;back.onclick=function(){cur=null;draw();};
+      pane.appendChild(back);pane.appendChild(pageBody(page(cur)));
+    }
+    main.appendChild(pane);
+  }
+  draw();
+  var rz=function(){if(!host.isConnected){window.removeEventListener("resize",rz);return;}if((window.innerWidth>=720)!==wasWide) draw();};
+  window.addEventListener("resize",rz);
 }
 function closeSettings(){var m=document.getElementById("settings-modal");if(m)m.remove();}
 
@@ -3484,11 +3544,9 @@ function syncTodayNews(){
   if(changed&&State.tab==="home") setTimeout(render,0);
 }
 // ─── OPEX SCHEDULE ───────────────────────────────────────────────────
-// Monthly options expiration: third Friday, shifted to Thursday on an exchange holiday.
-// Hardcoded; add the next year when it rolls over. Mar/Jun/Sep/Dec are quarterly.
-var OPEX_DATES=["2026-01-16","2026-02-20","2026-03-20","2026-04-17","2026-05-15","2026-06-18","2026-07-17","2026-08-21","2026-09-18","2026-10-16","2026-11-20","2026-12-18",
-"2027-01-15","2027-02-19","2027-03-19","2027-04-16","2027-05-21","2027-06-17","2027-07-16","2027-08-20","2027-09-17","2027-10-15","2027-11-19","2027-12-17"];
-var OPEX_MOVED={"2026-06-18":"Juneteenth","2027-06-17":"Juneteenth"};
+// Monthly options expiration: third Friday, shifted to Thursday on an exchange holiday. Built by msBuildOpex (MARKET SCHEDULE). Mar/Jun/Sep/Dec are quarterly.
+var OPEX_DATES=[];
+var OPEX_MOVED={};
 var OPEX_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 function opexLocalISO(){var d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());}
 function opexIsQuarterly(iso){var m=parseInt(iso.slice(5,7),10);return m%3===0;}
@@ -4033,7 +4091,7 @@ var FOMC_DECISION_DATES_2026=["2026-01-28","2026-03-18","2026-04-29","2026-06-17
 // the second day of each two-day meeting. Extends coverage past 2026-12-09
 // so monthHasAnyFomcMeeting/nextFomcMeetingISO/decidedMeetingIsoInMonth don't
 // silently go blind on 2027 meetings.
-var FOMC_DECISION_DATES_2027=["2027-01-27","2027-03-17","2027-04-28","2027-06-09","2027-07-28","2027-09-15","2027-10-27","2027-12-08"];
+var FOMC_DECISION_DATES_2027=["2027-01-27","2027-03-17","2027-04-28","2027-06-09","2027-07-28","2027-09-15","2027-10-27","2027-11-17"];
 // Fed's tentative Jan 2028 meeting (same 2025-09-05 release). The Fed adds the
 // next year's full schedule each September — append it here when it's out.
 var FOMC_DECISION_DATES_2028=["2028-01-26"];
@@ -10261,20 +10319,8 @@ function chartTab(){
 //EXP-CALC-START
 var MN=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"],DW=["SUN","MON","TUE","WED","THU","FRI","SAT"];
 function xDow(y,m,d){return new Date(Date.UTC(y,m,d)).getUTCDay();}
-var xHolC={};
-function xHol(y){
-  if(xHolC[y]) return xHolC[y];
-  var h={};
-  function add(m,d){h[m+"-"+d]=1;}
-  function obs(m,d){var w=xDow(y,m,d);if(w===6){var a1=new Date(Date.UTC(y,m,d-1));add(a1.getUTCMonth(),a1.getUTCDate());}else if(w===0){var a2=new Date(Date.UTC(y,m,d+1));add(a2.getUTCMonth(),a2.getUTCDate());}else add(m,d);}
-  function nth(m,wd,n){return 1+((wd-xDow(y,m,1)+7)%7)+(n-1)*7;}
-  function lastWd(m,wd){var ld=new Date(Date.UTC(y,m+1,0)).getUTCDate();return ld-((xDow(y,m,ld)-wd+7)%7);}
-  var a=y%19,b=Math.floor(y/100),c=y%100,d2=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),hh=(19*a+b-d2-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-hh-k)%7,m2=Math.floor((a+11*hh+22*l)/451),mo=Math.floor((hh+l-7*m2+114)/31)-1,da=((hh+l-7*m2+114)%31)+1,gf=new Date(Date.UTC(y,mo,da-2));
-  add(0,1);add(0,nth(0,1,3));add(1,nth(1,1,3));add(gf.getUTCMonth(),gf.getUTCDate());add(4,lastWd(4,1));if(y>=2022) obs(5,19);obs(6,4);add(8,nth(8,1,1));add(10,nth(10,4,4));obs(11,25);
-  xHolC[y]=h;return h;
-}
-var xNtH=null; // NinjaTrader's own holiday list for this contract (used for the years it covers), else the built-in table
-function xIsBD(t){var w=t.getUTCDay();if(w===0||w===6) return false;var y=t.getUTCFullYear();if(xNtH&&y>=xNtH.a&&y<=xNtH.b) return !xNtH.s[y+"-"+(t.getUTCMonth()+1)+"-"+t.getUTCDate()];return !xHol(y)[t.getUTCMonth()+"-"+t.getUTCDate()];}
+function xHol(y){var o={},s=msStockHol(y);for(var k in s)o[k]=1;return o;}
+function xIsBD(t){var w=t.getUTCDay();if(w===0||w===6) return false;return !msStockHol(t.getUTCFullYear())[t.getUTCMonth()+"-"+t.getUTCDate()];}
 function xAddBD(t,n){var s=n<0?-1:1,r=new Date(t.getTime());while(n!==0){r=new Date(r.getTime()+s*86400000);if(xIsBD(r)) n-=s;}return r;}
 function xPrevBD(t){var r=new Date(t.getTime());while(!xIsBD(r)) r=new Date(r.getTime()-86400000);return r;}
 function xLastBD(y,m){return xPrevBD(new Date(Date.UTC(y,m+1,0)));}
@@ -10289,8 +10335,8 @@ function xTz(dt,hh,mm,tz){
 // when each futures contract stops trading (the roll / expiry day), from the exchange rules; [{s: epoch seconds, l: label}]
 function expiryEvents(sym){
   var out=[],Q=[2,5,8,11];
-  function put(dt,hh,mm,tz,mon,yy){out.push({s:xTz(dt,hh,mm,tz),l:MN[mon]+" EXPIRES  "+DW[dt.getUTCDay()]+" "+MN[dt.getUTCMonth()]+" "+dt.getUTCDate(),k:yy%100*100+mon+1,h:hh,mi:mm,z:tz,mon:mon});}
-  for(var y=2022;y<=2028;y++){
+  function put(dt,hh,mm,tz,mon,yy){out.push({s:xTz(dt,hh,mm,tz),l:MN[mon]+" EXPIRES  "+DW[dt.getUTCDay()]+" "+MN[dt.getUTCMonth()]+" "+dt.getUTCDate(),k:yy%100*100+mon+1,h:hh,mi:mm,z:tz,mon:mon,ym:yy+"-"+pad(mon+1)});}
+  for(var y=2022;y<=MS_LAST;y++){
     for(var m=0;m<12;m++){
       if(sym==="ES"||sym==="NQ"){if(Q.indexOf(m)<0) continue;var xf=xPrevBD(xNth(y,m,5,3)),xr=new Date(xNth(y,m,5,3).getTime()-4*86400000);put(xf,9,30,"America/New_York",m,y);out[out.length-1].c="#c9985a";put(xr,9,30,"America/New_York",m,y);out[out.length-1].l=MN[m]+" ROLL  "+DW[xr.getUTCDay()]+" "+MN[xr.getUTCMonth()]+" "+xr.getUTCDate();}
       else if(sym==="DXY"){if(Q.indexOf(m)<0) continue;put(xAddBD(xNth(y,m,3,3),-2),10,16,"America/New_York",m,y);}
@@ -10301,35 +10347,21 @@ function expiryEvents(sym){
       else if(sym==="GC"){if(m%2!==1) continue;put(xAddBD(xLastBD(y,m),-2),13,30,"America/New_York",m,y);}
     }
   }
+  // CME's own last-trade dates replace the calculated ones; a date more than 5 days from the calculated one is ignored
+  var ov=MS.expiry&&MS.expiry[sym];
+  if(ov) out.forEach(function(e){
+    var q=ov[e.ym];if(!q||!msIso(q)||/ROLL/.test(e.l)) return;
+    var p=q.split("-"),dt=new Date(Date.UTC(+p[0],+p[1]-1,+p[2]));
+    if(Math.abs(dt.getTime()/1000-e.s)>5*86400) return;
+    e.s=xTz(dt,e.h,e.mi,e.z);e.l=MN[e.mon]+" EXPIRES  "+DW[dt.getUTCDay()]+" "+MN[dt.getUTCMonth()]+" "+dt.getUTCDate();
+  });
   return out;
 }
 //EXP-CALC-END
 
-            var NTR=({DXY:"DX",US10Y:"ZN"})[sym]||sym;
-            function loadHol(){
-              try{var sp=ntSpecs()[NTR];xNtH=null;
-                if(sp&&sp.hol&&sp.hol.length){var s={},a=9999,b=0;sp.hol.forEach(function(d){var q=d.split("-"),y=+q[0];s[y+"-"+(+q[1])+"-"+(+q[2])]=1;if(y<a)a=y;if(y>b)b=y;});
-                  // only years inside the list's own span, and only when it covers more than one year (a one-year list could just be this year so far)
-                  if(b>a) xNtH={s:s,a:a+0,b:b-0};}
-              }catch(e){xNtH=null;}
-            }
-            loadHol();
             var evs=expiryEvents(sym),cvX=document.createElement("canvas"),sigX="";
-            // NinjaTrader's own expiry dates replace the calculated ones. They are saved in this browser, so they stay when NinjaTrader is closed.
-            function applyNt(list){
-              if(!list||!list.length) return;
-              var byK={};list.forEach(function(q){var d=String(q[0]).split("-"),c=String(q[1]).split("-");if(d.length===3&&c.length===2) byK[(+c[1])*100+(+c[0])]=[+d[0],+d[1]-1,+d[2]];});
-              evs.forEach(function(e){
-                var d=byK[e.k];if(!d) return;
-                var dt=new Date(Date.UTC(d[0],d[1],d[2]));
-                // NinjaTrader's "expiry" can be just the contract month's first day; only a date within a few days of the calculated one is trusted (a holiday shift)
-                if(Math.abs(dt.getTime()/1000-e.s)>5*86400) return;
-                e.s=xTz(dt,e.h,e.mi,e.z);e.l=MN[e.mon]+" EXPIRES  "+DW[dt.getUTCDay()]+" "+MN[dt.getUTCMonth()]+" "+dt.getUTCDate();
-              });
-              sigX="";
-            }
-            function rebuild(){loadHol();evs=expiryEvents(sym);sigX="";}
-            window.addEventListener("edge-nt-specs",function(){if(!cvX.isConnected) return;rebuild();});
+            function rebuild(){evs=expiryEvents(sym);sigX="";}
+            window.addEventListener("edge-market-schedule",function(){if(!cvX.isConnected) return;rebuild();});
 
             cvX.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:4;";
             chartDiv.appendChild(cvX);
@@ -17363,126 +17395,8 @@ function accountsTab(){
 }
 
 // ─── MOBILE SETTINGS ──────────────────────────────────────────────────
-// Desktop settings live in a gear-icon modal (openSettings, desktop-only).
-// Mobile had no equivalent access point at all — this is the minimal
-// mobile counterpart: just Auto-Sync and Clear Local Cache, reached via
-// the "More" drawer, not the full desktop settings surface.
-function settingsTab(){
-  var el=div();
-  var sh=div("m-sh");sh.textContent="Settings";el.appendChild(sh);
-
-  function mSection(label){var s=document.createElement("div");s.style.cssText="font-size:9px;letter-spacing:2px;color:#c9a84c;text-transform:uppercase;margin:14px 0 6px;";s.textContent=label;return s;}
-  function mRow(){var r=document.createElement("div");r.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;background:#112444;border:1px solid #1a3260;border-radius:6px;padding:12px 14px;margin-bottom:8px;";return r;}
-
-  el.appendChild(mSection("Sync"));
-  var syncRow=mRow();
-  var syncInfo=document.createElement("div");
-  syncInfo.innerHTML="<div style='font-size:13px;color:#e8f0ff;'>Auto-sync to cloud</div><div style='font-size:10px;color:#c9a84c;margin-top:2px;'>Push data automatically</div>";
-  var syncOn=localStorage.getItem("edge_autosync")!=="0";
-  var syncTog=document.createElement("div");
-  syncTog.style.cssText="width:36px;height:20px;border-radius:10px;flex-shrink:0;position:relative;cursor:pointer;background:"+(syncOn?"var(--accent)":"var(--border2)")+";border:1px solid "+(syncOn?"var(--accent)":"var(--border)")+";";
-  var syncKnob=document.createElement("div");
-  syncKnob.style.cssText="position:absolute;top:2px;"+(syncOn?"right:2px":"left:2px")+";width:14px;height:14px;border-radius:50%;background:#fff;";
-  syncTog.appendChild(syncKnob);
-  syncTog.addEventListener("click",function(){
-    var nowOn=localStorage.getItem("edge_autosync")==="0";
-    localStorage.setItem("edge_autosync",nowOn?"1":"0");
-    syncTog.style.background=nowOn?"var(--accent)":"var(--border2)";
-    syncTog.style.borderColor=nowOn?"var(--accent)":"var(--border)";
-    syncKnob.style.left=nowOn?"":"2px";syncKnob.style.right=nowOn?"2px":"";
-    syncToCloud();
-  });
-  syncRow.appendChild(syncInfo);syncRow.appendChild(syncTog);
-  el.appendChild(syncRow);
-
-  el.appendChild(mSection("Data"));
-  (function(){
-    var r=mRow(),info=document.createElement("div");
-    info.innerHTML="<div style='font-size:13px;color:#e8f0ff;'>Debug log</div><div style='font-size:10px;color:#c9a84c;margin-top:2px;'>Record hidden errors on this device</div>";
-    var wrap=document.createElement("div");wrap.style.cssText="display:flex;gap:6px;flex-shrink:0;";
-    var bs="background:none;font-family:'Courier New',monospace;font-size:11px;letter-spacing:1px;padding:7px 12px;border-radius:4px;border:1px solid ";
-    var tg=document.createElement("button"),vw=document.createElement("button");
-    function paint(){var on=localStorage.getItem("edge_debug")==="1";tg.textContent=on?"ON":"OFF";tg.style.cssText=bs+(on?"var(--accent);color:var(--accent);":"var(--border2);color:var(--text3);");}
-    tg.addEventListener("click",function(){localStorage.setItem("edge_debug",localStorage.getItem("edge_debug")==="1"?"0":"1");paint();});
-    vw.textContent="View";vw.style.cssText=bs+"var(--border2);color:#e8f0ff;";vw.addEventListener("click",_dbgShow);
-    paint();wrap.appendChild(tg);wrap.appendChild(vw);r.appendChild(info);r.appendChild(wrap);el.appendChild(r);
-  })();
-  var clearRow=mRow();clearRow.style.borderColor="#ff444440";
-  var clearInfo=document.createElement("div");
-  clearInfo.innerHTML="<div style='font-size:13px;color:#e8f0ff;'>Clear local cache</div><div style='font-size:10px;color:#c9a84c;margin-top:2px;'>Reload fresh from cloud</div>";
-  var clearBtn=document.createElement("button");
-  clearBtn.textContent="Clear";
-  clearBtn.style.cssText="background:none;border:1px solid var(--red);color:var(--red);font-family:'Courier New',monospace;font-size:11px;letter-spacing:1px;padding:7px 14px;border-radius:4px;flex-shrink:0;";
-  clearBtn.addEventListener("click",function(){
-    if(confirm("Clear all local cache? Data will reload from Supabase.")){
-      var keep=["edge_mobile_mode","edge_max_loss","edge_lk_pin","edge_lk_timeout","edge_lk_trust","edge_lk_trust_exp","edge_logPageSize","edge_fedprob_hist_v1","edge_sb_session"];
-      Object.keys(localStorage).forEach(function(k){if(!keep.some(function(p){return k.startsWith(p)||k===p;}))localStorage.removeItem(k);});
-      localStorage.setItem("edge_tab",JSON.stringify("home"));
-      window.location.reload();
-    }
-  });
-  clearRow.appendChild(clearInfo);clearRow.appendChild(clearBtn);
-  el.appendChild(clearRow);
-
-  el.appendChild(mSection("Live Data"));
-  var tokRow=mRow();
-  var tokInfo=document.createElement("div");
-  tokInfo.innerHTML="<div style='font-size:13px;color:#e8f0ff;'>GitHub token</div><div style='font-size:10px;color:#c9a84c;margin-top:2px;'>Repo-scoped, Actions: write</div>";
-  var tokInp=document.createElement("input");
-  tokInp.type="password";tokInp.placeholder="github_pat_...";
-  tokInp.value=ls("gh_token","");
-  tokInp.style.cssText="width:100%;background:#0a1a32;border:1px solid #1e3d73;color:#e8f0ff;font-family:'Courier New',monospace;font-size:12px;padding:8px 10px;border-radius:4px;margin-top:8px;";
-  var tokSave=document.createElement("button");
-  tokSave.textContent="Save token";
-  tokSave.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:11px;letter-spacing:1px;padding:7px 14px;border-radius:4px;margin-top:8px;width:100%;";
-  tokSave.addEventListener("click",function(){
-    ss("gh_token",tokInp.value.trim());
-    tokSave.textContent="✓ Saved";setTimeout(function(){tokSave.textContent="Save token";},1200);
-  });
-  var tokWrap=document.createElement("div");tokWrap.style.cssText="width:100%;";
-  tokWrap.appendChild(tokInfo);tokWrap.appendChild(tokInp);tokWrap.appendChild(tokSave);
-  tokRow.style.flexDirection="column";tokRow.style.alignItems="stretch";
-  tokRow.appendChild(tokWrap);
-  el.appendChild(tokRow);
-
-  var oaRow=mRow();
-  var oaInfo=document.createElement("div");
-  oaInfo.innerHTML="<div style='font-size:13px;color:#e8f0ff;'>OANDA token (chart)</div><div style='font-size:10px;color:#c9a84c;margin-top:2px;'>Practice-account token for chart prices. Clear and save to remove.</div>";
-  var oaInp=document.createElement("input");
-  oaInp.type="password";oaInp.placeholder="OANDA practice token";
-  oaInp.value=ls("oanda_token","");
-  oaInp.style.cssText="width:100%;background:#0a1a32;border:1px solid #1e3d73;color:#e8f0ff;font-family:'Courier New',monospace;font-size:12px;padding:8px 10px;border-radius:4px;margin-top:8px;";
-  var oaSave=document.createElement("button");
-  oaSave.textContent="Save token";
-  oaSave.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:11px;letter-spacing:1px;padding:7px 14px;border-radius:4px;margin-top:8px;width:100%;";
-  oaSave.addEventListener("click",function(){
-    ss("oanda_token",oaInp.value.trim());
-    oaSave.textContent="✓ Saved";setTimeout(function(){oaSave.textContent="Save token";},1200);
-  });
-  var oaWrap=document.createElement("div");oaWrap.style.cssText="width:100%;";
-  oaWrap.appendChild(oaInfo);oaWrap.appendChild(oaInp);oaWrap.appendChild(oaSave);
-  oaRow.style.flexDirection="column";oaRow.style.alignItems="stretch";
-  oaRow.appendChild(oaWrap);
-  el.appendChild(oaRow);
-
-  var trigRow=mRow();
-  var trigInfo=document.createElement("div");
-  trigInfo.innerHTML="<div style='font-size:13px;color:#e8f0ff;'>Trigger all data updates</div><div style='font-size:10px;color:#c9a84c;margin-top:2px;' id='m-trigger-all-status'>TNX, liquidity, yields, calendar, COT</div>";
-  var trigBtn=document.createElement("button");
-  trigBtn.textContent="⚡ DATA 💾";
-  trigBtn.style.cssText="background:none;border:1px solid var(--ca);color:var(--ca);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 10px;border-radius:3px;cursor:pointer;white-space:nowrap;flex-shrink:0;";
-  trigBtn.addEventListener("click",function(){triggerAllWorkflows("m-trigger-all-status");});
-  trigRow.appendChild(trigInfo);trigRow.appendChild(trigBtn);
-  el.appendChild(trigRow);
-
-  el.appendChild(mSection("About"));
-  var ver=document.createElement("div");
-  ver.style.cssText="font-size:10px;color:#8fadd4;text-align:right;";
-  ver.textContent="EDGE Console · v1.0";
-  el.appendChild(ver);
-
-  return el;
-}
+// The same settings (settingsUI) as a tab: the gear opens it as a modal on desktop, the More drawer opens this on phone / PWA.
+function settingsTab(){var el=div();settingsUI(el,null);return el;}
 
 
 // ─── NEWS FEED TAB ────────────────────────────────────────────────
@@ -18500,6 +18414,114 @@ scrollLockCheck();
     localStorage.setItem("edge_mobile_mode", (phone||isPWA)?"1":"0");
   }
 })();
+// ─── MARKET SCHEDULE (holidays, opex, FOMC, expiry, margins) ─────────
+// Holidays, early closes and opex are computed from exchange rules through MS_LAST. FOMC dates, contract expiry dates and
+// NinjaTrader margins are pulled by the market-calendar edge function into the market_calendar table and merged in here.
+// Nothing is typed in by hand; every device reads the same table.
+var MS_FIRST=2026,MS_LAST=2030,MS_CK="edge_ms_cache",MS_STALE_MS=36*3600000;
+var MS={fomc:null,expiry:null,margins:null,status:null,at:0,busy:false,err:""};
+function msDow(y,m,d){return new Date(Date.UTC(y,m,d)).getUTCDay();}
+function msNth(y,m,wd,n){return 1+((wd-msDow(y,m,1)+7)%7)+(n-1)*7;}
+function msLastWd(y,m,wd){var ld=new Date(Date.UTC(y,m+1,0)).getUTCDate();return ld-((msDow(y,m,ld)-wd+7)%7);}
+function msGoodFriday(y){
+  var a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31)-1,da=((h+l-7*m+114)%31)+1,gf=new Date(Date.UTC(y,mo,da-2));
+  return [gf.getUTCMonth(),gf.getUTCDate()];
+}
+var msHolC={};
+// one year of exchange holidays: {m (0-11), d, type "closed"|"early", name, s (1 = stock exchanges closed too), t (early-halt time when not the usual noon CT)}
+function msHolYear(y){
+  if(msHolC[y]) return msHolC[y];
+  var L=[];
+  function add(m,d,type,name,s,t){var o={m:m,d:d,type:type,name:name,s:s?1:0};if(t)o.t=t;L.push(o);return o;}
+  function obs(m,d,type,name,s){var w=msDow(y,m,d),x=new Date(Date.UTC(y,m,d));if(w===6)x=new Date(Date.UTC(y,m,d-1));else if(w===0)x=new Date(Date.UTC(y,m,d+1));return add(x.getUTCMonth(),x.getUTCDate(),type,name,s);}
+  if(msDow(y,0,1)!==6) obs(0,1,"closed","New Year's",1);
+  add(0,msNth(y,0,1,3),"early","MLK Day",1);
+  add(1,msNth(y,1,1,3),"early","Presidents'",1);
+  var gf=msGoodFriday(y);add(gf[0],gf[1],"closed","Good Friday",1);
+  add(4,msLastWd(y,4,1),"early","Memorial",1);
+  if(y>=2022) obs(5,19,"early","Juneteenth",1);
+  obs(6,4,"early","Independence",1);
+  if(msDow(y,6,4)===2) add(6,3,"early","Independence Eve",0);
+  add(8,msNth(y,8,1,1),"early","Labor Day",1);
+  var tg=msNth(y,10,4,4);add(10,tg,"early","Thanksgiving",1,"1:15PM");add(10,tg+1,"early","Black Friday",0,"1:15PM");
+  var xm=obs(11,25,"closed","Christmas",1),xw=msDow(y,11,24);
+  if(xw>=1&&xw<=5&&!(xm.m===11&&xm.d===24)) add(11,24,"early","Xmas Eve",0,"1:15PM");
+  return (msHolC[y]=L);
+}
+function msStockHol(y){var o={};msHolYear(y).forEach(function(h){if(h.s) o[h.m+"-"+h.d]=1;});return o;}
+function getMarketHoliday(mo,day,yr){
+  var L=msHolYear(yr);
+  for(var i=0;i<L.length;i++) if(L[i].m===mo&&L[i].d===day){var r={type:L[i].type,name:L[i].name};if(L[i].t) r.t=L[i].t;return r;}
+  return null;
+}
+// monthly options expiry: third Friday, Thursday before when that Friday is an exchange holiday
+function msBuildOpex(){
+  OPEX_DATES.length=0;Object.keys(OPEX_MOVED).forEach(function(k){delete OPEX_MOVED[k];});
+  for(var y=MS_FIRST;y<=MS_LAST;y++){
+    var sh=msStockHol(y);
+    for(var m=0;m<12;m++){
+      var d=msNth(y,m,5,3),moved="";
+      if(sh[m+"-"+d]){msHolYear(y).forEach(function(h){if(h.m===m&&h.d===d) moved=h.name;});d-=1;}
+      var iso=y+"-"+pad(m+1)+"-"+pad(d);OPEX_DATES.push(iso);if(moved) OPEX_MOVED[iso]=moved;
+    }
+  }
+}
+function msIso(s){return typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(Date.parse(s+"T00:00:00Z"));}
+function msApply(){
+  var f=MS.fomc;
+  if(f&&f.length>=8&&f.every(msIso)){var s=f.slice().sort().filter(function(x,i,a){return !i||x!==a[i-1];});FOMC_DECISION_DATES_ALL.length=0;s.forEach(function(x){FOMC_DECISION_DATES_ALL.push(x);});}
+  var g=MS.margins;
+  if(g&&msIso(g.asof)&&g.day){
+    var ok=true,k;
+    for(k in MARGS_DAY){var v=g.day[k];if(v==null) continue;if(!(v>0)||!(v/MARGS_DAY[k]>0.2&&v/MARGS_DAY[k]<5)){ok=false;break;}}
+    if(ok){for(k in MARGS_DAY){if(g.day[k]>0) MARGS_DAY[k]=g.day[k];}MARGS_ASOF=g.asof;}
+  }
+}
+function msSave(){try{localStorage.setItem(MS_CK,JSON.stringify({fomc:MS.fomc,expiry:MS.expiry,margins:MS.margins,status:MS.status,at:MS.at}));}catch(e){_dbg(e);}}
+function msFromRows(rows){
+  var m={};rows.forEach(function(r){m[r.key]=r;});
+  if(m.fomc&&m.fomc.value&&m.fomc.value.dates) MS.fomc=m.fomc.value.dates;
+  if(m.expiry&&m.expiry.value) MS.expiry=m.expiry.value;
+  if(m.margins&&m.margins.value) MS.margins=m.margins.value;
+  if(m.status&&m.status.value) MS.status=m.status.value;
+}
+// read what the server holds; with force, ask the edge function to re-pull the sources first
+function msRefresh(force){
+  if(MS.busy) return Promise.resolve();
+  MS.busy=true;MS.err="";window.dispatchEvent(new Event("edge-market-schedule"));
+  var pre=force?fetch(SUPA_URL+"/functions/v1/market-schedule",{method:"POST",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY,"Content-Type":"application/json"},body:"{}"}).catch(function(e){_dbg(e);}):Promise.resolve();
+  return pre.then(function(){return supaFetch("GET","market_calendar?select=key,value,updated_at");})
+    .then(function(r){if(!r.ok) throw new Error("HTTP "+r.status);return r.json();})
+    .then(function(rows){msFromRows(rows);MS.at=Date.now();msApply();msSave();})
+    .catch(function(e){_dbg(e);MS.err="Could not reach the server — showing saved data";})
+    .then(function(){MS.busy=false;window.dispatchEvent(new Event("edge-market-schedule"));});
+}
+function msInit(){
+  msBuildOpex();
+  try{var c=JSON.parse(localStorage.getItem(MS_CK)||"null");if(c){MS.fomc=c.fomc;MS.expiry=c.expiry;MS.margins=c.margins;MS.status=c.status;MS.at=c.at||0;}}catch(e){_dbg(e);}
+  msApply();
+  if(Date.now()-MS.at>6*3600000) msRefresh(false);
+  document.addEventListener("visibilitychange",function(){if(!document.hidden&&Date.now()-MS.at>6*3600000) msRefresh(false);});
+}
+function msAgo(t){if(!t) return "never";var s=Math.max(0,Math.round((Date.now()-t)/1000));if(s<90) return "just now";var m=Math.round(s/60);if(m<90) return m+" min ago";var h=Math.round(m/60);if(h<48) return h+" h ago";return Math.round(h/24)+" d ago";}
+var MS_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+// rows for the Market schedule page: [{label, through, state "ok"|"warn"|"bad", note}]
+function msRows(){
+  var st=MS.status||{},okf=st.ok||{},srvAt=st.at?Date.parse(st.at):0,old=!srvAt||Date.now()-srvAt>MS_STALE_MS;
+  function mon(iso){return iso?MS_MON[+iso.slice(5,7)-1]+" "+iso.slice(0,4):"—";}
+  function srv(k){return old?"warn":(okf[k]===false?"warn":"ok");}
+  var lastF=FOMC_DECISION_DATES_ALL[FOMC_DECISION_DATES_ALL.length-1],ex=0,exMax="";
+  if(MS.expiry) Object.keys(MS.expiry).forEach(function(s){Object.keys(MS.expiry[s]).forEach(function(k){if(k>exMax) exMax=k;ex++;});});
+  var m=MS.margins;
+  return [
+    {label:"Holidays and early closes",through:"Through "+MS_LAST,state:"ok",note:"Exchange rules"},
+    {label:"FOMC meeting dates",through:"Through "+mon(lastF),state:srv("fomc"),note:"Federal Reserve"},
+    {label:"Opex dates",through:"Through "+MS_LAST,state:"ok",note:"Exchange rules"},
+    {label:"Contract expiry and roll",through:"Through "+MS_LAST,state:srv("expiry"),note:ex?"CME confirmed to "+mon(exMax+"-01"):"Exchange rules"},
+    {label:"Margins",through:m&&m.asof?"As of "+m.asof:"As of "+MARGS_ASOF,state:srv("margins"),note:"NinjaTrader"}
+  ];
+}
+msInit();
 initAutoSync();
 
 // On load: show a loading screen, fetch cloud data, THEN render.
