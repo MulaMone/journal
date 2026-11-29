@@ -32,9 +32,15 @@ jobs:
       - name: Copy native chart into app bundle
         shell: bash
         run: cp desktop/edge-chart/target/release/edge-chart.exe desktop/src-tauri/edge-chart.exe
+      - name: Set version from run number
+        shell: bash
+        run: |
+          node -e "const f='desktop/src-tauri/tauri.conf.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f,'utf8'));c.version='1.0.'+process.env.GITHUB_RUN_NUMBER;fs.writeFileSync(f,JSON.stringify(c,null,2));console.log('version',c.version)"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: desktop
           tagName: edge-desktop-v__VERSION__
