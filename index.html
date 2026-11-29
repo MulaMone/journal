@@ -2694,7 +2694,7 @@ function alBadge(){
 function alFire(a){
   var title="🔔 "+a.sym+" alert",body=a.sym+(a.dir>0?" reached ":" fell to ")+alFmt(a.px)+" · now "+alFmt(a.hit);
   alToast(title+"  —  "+body);
-  alFn({action:"notify",title:title,body:body,tag:"al-"+a.id}).catch(function(){});
+  alFn({action:"notify",title:title,body:body,tag:"al-"+a.id}).then(function(j){if(j&&(!j.sent)&&j.devices)alToast(alPushSay(j));}).catch(function(e){alToast("Couldn't reach the push server: "+(e&&e.message||e));});
   try{
     if(ls("push_on","")!=="1"&&"Notification" in window&&Notification.permission==="granted"){
       var o={body:body,tag:"al-"+a.id,renotify:true,data:{url:"./"}};
@@ -2788,6 +2788,14 @@ function alFn(body){
     return fetch(SUPA_URL+"/functions/v1/alert-push",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+tok},body:JSON.stringify(body)});
   }).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||("push "+r.status));return j;});});
 }
+// plain-words summary of what the push service said
+function alPushSay(j){
+  if(!j||!j.devices) return "No device is saved for push yet. Use \"Enable push on this device\" on your phone.";
+  var bad=(j.results||[]).filter(function(r){return r.status<200||r.status>=300;});
+  if(j.sent&&!bad.length) return "Push accepted by the push service ("+j.sent+" device"+(j.sent>1?"s":"")+"). If nothing shows on the phone, it's the phone's settings.";
+  var r=bad[0]||{};
+  return "Push NOT accepted: "+(r.host||"")+" answered "+r.status+(r.text?" - "+r.text:"")+".";
+}
 function alU8(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var r=atob(s),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++)o[i]=r.charCodeAt(i);return o;}
 function alEnablePush(){
   if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){alToast("Push isn't available here. On iPhone, add Edge to the Home Screen and open it from there.");return;}
@@ -2801,7 +2809,7 @@ function alEnablePush(){
   }).then(function(j){
     try{localStorage.setItem("edge_push_on",JSON.stringify("1"));}catch(e){_dbg(e);}
     alToast("🔔 Push enabled on this device ("+j.devices+" saved). Sending a test…");
-    return alFn({action:"test"});
+    return alFn({action:"test"}).then(function(r){alToast(alPushSay(r));});
   }).catch(function(e){alToast("Couldn't enable push: "+(e&&e.message||e));});
 }
 // re-send this device's subscription once per session (browsers rotate them)
@@ -2912,7 +2920,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
     b2.style.cssText="padding:8px 12px;cursor:pointer;white-space:nowrap;border-top:1px solid #23406f;color:#9ec5ff;";
     var on=ls("push_on","")==="1";
     b2.textContent=on?"\uD83D\uDCF2 Send test push":"\uD83D\uDCF2 Enable push on this device";
-    b2.addEventListener("click",function(e){e.stopPropagation();hideMenu();if(on)alFn({action:"test"}).catch(function(er){alToast("Test failed: "+er.message);});else alEnablePush();});
+    b2.addEventListener("click",function(e){e.stopPropagation();hideMenu();if(on)alFn({action:"test"}).then(function(r){alToast(alPushSay(r));}).catch(function(er){alToast("Test failed: "+er.message);});else alEnablePush();});
     m.appendChild(b2);chartDiv.appendChild(m);menu=m;
     var off=function(e){if(menu&&!menu.contains(e.target)){hideMenu();}document.removeEventListener("pointerdown",off,true);};
     setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);

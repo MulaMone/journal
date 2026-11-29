@@ -38,7 +38,7 @@ self.addEventListener('notificationclick',function(e){
 self.addEventListener('push',function(e){
   var d={};
   try{d=e.data?e.data.json():{};}catch(x){d={body:e.data?e.data.text():''};}
-  e.waitUntil(self.registration.showNotification(d.title||'Edge alert',{body:d.body||'',tag:d.tag,renotify:true,data:{url:'./'}}).then(function(){
+  e.waitUntil(self.registration.showNotification(d.title||'Edge alert',{body:d.body||'',tag:d.tag||'edge-alert',renotify:true,data:{url:'./'}}).then(function(){
     return self.registration.getNotifications().then(function(n){try{if(self.navigator.setAppBadge)return self.navigator.setAppBadge(n.length);}catch(x){}});
   }));
 });
