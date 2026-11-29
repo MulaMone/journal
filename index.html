@@ -2804,6 +2804,13 @@ function alCloudSync(){
   }).then(function(rows){
     if(!Array.isArray(rows)) throw new Error("bad alerts read");
     var cs=(rows.length&&rows[0].settings)||{},local=alList(),ldel=ls("price_alerts_del",[]);
+    try{ // the phone check runs on the server: tell the user when it has gone quiet
+      var live=local.some(function(x){return !x.done;}),age=Date.now()-(cs.chk||0);
+      if(live&&cs.chk&&age>150000&&!document.hidden&&Date.now()-(_al.staleAt||0)>600000){
+        _al.staleAt=Date.now();
+        alToast("The server hasn't checked your alerts since "+new Date(cs.chk).toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"})+" ET. Alerts still fire while Edge is open.","warn","Phone alerts may be late");
+      }
+    }catch(e){_dbg(e);}
     var del=(cs.del||[]).concat(ldel).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(-200);
     var before=JSON.stringify(local),merged=alMerge(local,cs.alerts||[],del);
     var wasDone={};local.forEach(function(x){if(x.done)wasDone[x.id]=1;});
@@ -2877,7 +2884,7 @@ document.addEventListener("visibilitychange",function(){
   }catch(e){_dbg(e);}
 });
 // Called from the web chart each time a chart is built.
-function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
+function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
   var lines=[],pills={},xp=null,xpT=0,dead=false,menu=null;
   function lastPx(){var v=_al.last[inst];if(isFinite(v))return v;v=getLast&&getLast();return isFinite(v)?v:NaN;}
@@ -2937,12 +2944,29 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast){
     });
     place();
   }
+  // backstop: a missed live price update can't hide a wick, because the chart's own candles show it
+  function barScan(){
+    if(dead) return;
+    var bars=getBars&&getBars();if(!bars||!bars.length) return;
+    var a=alList(),hit=[],l=lastPx();
+    a.forEach(function(x){
+      if(x.inst!==inst||x.done) return;
+      var t0=x.t/1000;
+      for(var i=bars.length-1;i>=0;i--){
+        var b=bars[i],bt=typeof b.u==="number"?b.u:b.time;if(typeof bt!=="number"||bt<=t0) break; // bars that opened after the alert was set only
+        if((x.dir>0&&b.high>=x.px)||(x.dir<0&&b.low<=x.px)){x.done=Date.now();x.hit=isFinite(l)?l:x.px;x.seen=!document.hidden&&document.hasFocus();hit.push(x);break;}
+      }
+    });
+    if(!hit.length) return;
+    alSave(a);hit.forEach(alFire);sync();
+  }
+  var scanT=setInterval(barScan,2000);
   function loop(){
     if(dead) return;
     if(!chartDiv.isConnected||(typeof _chartLive!=="undefined"&&_chartLive&&_chartLive.chart!==chart)){stop();return;}
     place();requestAnimationFrame(loop);
   }
-  function stop(){dead=true;hideMenu();clearUI();if(bell.parentNode)bell.parentNode.removeChild(bell);if(_al.att&&_al.att.chart===chart)_al.att=null;}
+  function stop(){dead=true;clearInterval(scanT);hideMenu();clearUI();if(bell.parentNode)bell.parentNode.removeChild(bell);if(_al.att&&_al.att.chart===chart)_al.att=null;}
   function hideMenu(){if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
   function addAt(p){
     var l=lastPx();
@@ -9593,7 +9617,7 @@ function chartTab(){
         wickUpColor:"#00e676",wickDownColor:"#ff4444",
       });
       series.setData(candles);
-      try{edgeAlertsAttach(chart,series,chartDiv,sym,oandaInst,function(){var c=candles[candles.length-1];return c?c.close:NaN;});}catch(e){_dbg(e);}
+      try{edgeAlertsAttach(chart,series,chartDiv,sym,oandaInst,function(){var c=candles[candles.length-1];return c?c.close:NaN;},function(){return candles;});}catch(e){_dbg(e);}
 
       // ── Measure tool: Shift+drag. Points/ticks, futures $ (≈ on CFD feeds), bars + time. BTC: price move only. ──
       try{(function(){
