@@ -3155,7 +3155,6 @@ function secFetch(force){
 }
 function edgeSectorsPanel(embed){
   var wrap=document.createElement("div"),dead=false,timer=0,last=null;
-  var NOTE="Ranked by the day's move. VS SPY = sector minus SPY, so sectors above the SPY row are beating the index.";
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
@@ -3213,9 +3212,6 @@ function edgeSectorsPanel(embed){
       else{var g=r.v-spy.dp,gc=g>=0?G:R,al=Math.min(1,Math.abs(g)/2)*0.28;vs.style.cssText="text-align:right;color:"+gc+";background:"+(g>=0?"rgba(0,184,98,":"rgba(255,68,68,")+al.toFixed(2)+");border-radius:3px;padding:2px 4px;font-variant-numeric:tabular-nums;";vs.textContent=f(g);}
       row.appendChild(nm);if(!mob)row.appendChild(pr);row.appendChild(bw);row.appendChild(dv);row.appendChild(vs);body.appendChild(row);
     });
-    var age=spy.age,nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:8px;flex:none;";
-    nt.textContent=NOTE+" "+(age!=null&&age<120?"Live (last trade "+Math.max(0,age)+"s ago).":"Market closed or quiet: last trade "+etTime(spy.t)+".")+" Free Finnhub quotes.";
-    body.appendChild(nt);
   }
   function alFmtS(p){return (+p).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
   function load(force){
