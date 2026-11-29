@@ -453,14 +453,26 @@ fn rb_rows(query: &str) -> Result<Vec<(i64, Candle)>, String> {
 }
 
 /// Whole history, newest page first (Supabase returns at most 1000 rows per request), up to 6000 bars, oldest first.
+/// The pages are requested at the same time (six sequential round trips made the first 400R open take seconds).
 fn rb_load() -> Result<Vec<(i64, Candle)>, String> {
+    let hs: Vec<_> = (0..6usize)
+        .map(|page| std::thread::spawn(move || rb_rows(&format!("order=id.desc&limit=1000&offset={}", page * 1000))))
+        .collect();
     let mut acc: Vec<(i64, Candle)> = vec![];
-    for page in 0..6 {
-        let p = rb_rows(&format!("order=id.desc&limit=1000&offset={}", page * 1000))?;
-        let n = p.len();
-        acc.extend(p);
-        if n < 1000 {
-            break;
+    for (i, h) in hs.into_iter().enumerate() {
+        match h.join() {
+            Ok(Ok(p)) => {
+                let n = p.len();
+                acc.extend(p);
+                if n < 1000 {
+                    break;
+                }
+            }
+            Ok(Err(e)) => {
+                if i == 0 { return Err(e); } // the newest page is the one that matters; older pages missing just means less history
+                break;
+            }
+            Err(_) => break,
         }
     }
     acc.sort_by_key(|r| r.0);
@@ -1232,7 +1244,10 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 shared.lock().unwrap().src = "OANDA".into();
                 let is_range = gran == "RANGE";
                 // paint from the memory / disk cache straight away, then catch up with a small request
-                let seed_main = if is_range { vec![] } else { cached_get(&cache, &sym, gran) };
+                // 400R: the bars kept from the last visit show at once (then a small request catches up), like every other timeframe
+                let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let rb_warm = is_range && sym == "NQ" && rb.last().map_or(false, |r| now_s - r.1.t < 3600);
+                let seed_main = if rb_warm { rb.iter().map(|r| r.1).collect() } else if is_range { vec![] } else { cached_get(&cache, &sym, gran) };
                 let shown = !seed_main.is_empty();
                 if shown {
                     {
@@ -1244,6 +1259,9 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                     cur = Some((sym.clone(), gran.to_string()));
                     ctx.request_repaint();
                 } else {
+                    // nothing saved for this view: no old symbol / timeframe candles under the new label while it loads
+                    shared.lock().unwrap().main.clear();
+                    cur = None;
                     set_status("loading…");
                 }
                 if !same_sym {
@@ -1272,7 +1290,9 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 } else {
                     None
                 };
-                let res = if is_range && sym == "NQ" {
+                let res = if is_range && sym == "NQ" && rb_warm {
+                    rb_poll(&mut rb).map(|_| rb.iter().map(|r| r.1).collect::<Vec<Candle>>())
+                } else if is_range && sym == "NQ" {
                     set_status("loading 400R bars…");
                     rb_load().map(|rows| {
                         let bars: Vec<Candle> = rows.iter().map(|r| r.1).collect();
@@ -2569,7 +2589,7 @@ impl eframe::App for App {
             if self.sym == "BTC" {
                 let go = {
                     let mut s = self.shared.lock().unwrap();
-                    let due = !s.btc_ema_busy && s.btc_ema_at.map_or(true, |t| t.elapsed().as_secs() > 300);
+                    let due = !cs.is_empty() && !ds.is_empty() && !s.btc_ema_busy && s.btc_ema_at.map_or(true, |t| t.elapsed().as_secs() > 300); // after the chart itself has loaded: Coinbase paging is shared and the candles come first
                     if due { s.btc_ema_busy = true; }
                     due
                 };
