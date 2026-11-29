@@ -8057,6 +8057,24 @@ function rangeChartTab(){
     ovRefresh();ovUi();
     var n=bars.length;try{chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-(isMobile()?35:60)),to:n+8});}catch(e){_dbg(e);}
     try{new ResizeObserver(function(){chart.applyOptions({width:chartDiv.clientWidth,height:chartDiv.clientHeight});}).observe(chartDiv);}catch(e){_dbg(e);}
+    // GPU chart button (desktop app): opens this NQ 400R chart in the native GPU chart window - same corner button as the other charts
+    if(window._edgeDesktop&&!window._edgeDetached&&!isMobile()) (function(){
+      var gb=h("button",{className:"btn",title:"Open this chart in the native GPU chart window","aria-label":"Native GPU chart"});
+      gb.textContent="GPU";
+      gb.style.cssText="position:absolute;right:1px;bottom:1px;z-index:6;padding:0;font-size:10px;font-weight:700;letter-spacing:1px;line-height:1;background:#040d1a;border-color:var(--border2);color:var(--text);touch-action:manipulation;";
+      gb.addEventListener("click",function(e){e.stopPropagation();window.open(location.href.split("?")[0].split("#")[0]+"?native=chart&sym=NQ&tf=400R#t="+encodeURIComponent(ls("oanda_token","")),"_blank");});
+      ["pointerdown","touchstart","dblclick"].forEach(function(ev){gb.addEventListener(ev,function(e){e.stopPropagation();});});
+      function fit(){
+        try{
+          var w=chart.priceScale("right").width()||76,ht=(chart.timeScale().height&&chart.timeScale().height())||26;
+          gb.style.width=Math.max(40,w-2)+"px";gb.style.height=Math.max(18,ht-2)+"px";
+        }catch(e){_dbg(e);}
+      }
+      chartDiv.appendChild(gb);
+      fit();
+      [150,600,1500].forEach(function(ms){setTimeout(function(){if(gb.isConnected)fit();},ms);});
+      try{new ResizeObserver(fit).observe(chartDiv);}catch(e){}
+    })();
     lastId=rows.length?rows[rows.length-1].id:0;
     status(rows[rows.length-1],n);
   }

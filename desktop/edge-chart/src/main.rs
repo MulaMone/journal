@@ -53,7 +53,7 @@ const SYMS: [(&str, &str); 7] = [
     ("CL", "WTICO_USD"),
     ("NG", "NATGAS_USD"),
     ("DXY", ""), // NinjaTrader only (no OANDA feed): shown while EdgeFeed is connected for it
-    ("BTC", ""),
+    ("BTC", "BTC-USD"), // Coinbase BTC-USD spot (public, no key); NinjaTrader's BTC futures take over while EdgeFeed is connected for it
 ];
 const TFS: [(&str, &str, i64); 9] = [
     ("2m", "M2", 120),
@@ -174,7 +174,10 @@ fn fetch(base: &str, tok: &str, inst: &str, gran: &str, count: u32, align: i64) 
 
 fn fetch_ex(base: &str, tok: &str, inst: &str, gran: &str, count: u32, align: i64, to: Option<i64>) -> Result<Vec<Candle>, String> {
     if inst.is_empty() {
-        return Err("DXY and BTC only work while NinjaTrader is live (EdgeFeed on a DX / BTC chart)".into());
+        return Err("DXY only works while NinjaTrader is live (EdgeFeed on a DX chart)".into());
+    }
+    if inst == "BTC-USD" {
+        return fetch_cb(gran, count, to);
     }
     let to_q = to
         .and_then(|t| DateTime::from_timestamp(t, 0))
@@ -207,6 +210,118 @@ fn fetch_ex(base: &str, tok: &str, inst: &str, gran: &str, count: u32, align: i6
         }
     }
     Ok(out)
+}
+
+// ───────────────────────── BTC from Coinbase (BTC-USD spot, public, no key) ─────────────────────────
+static CB_GATE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// Coinbase's public API allows about 10 requests a second per IP: every request takes a slot here (about 7 a second in total, all threads together).
+fn cb_gate() {
+    let wait = {
+        let mut g = CB_GATE.lock().unwrap();
+        let now = std::time::Instant::now();
+        let at = match *g {
+            Some(t) if t > now => t,
+            _ => now,
+        };
+        *g = Some(at + Duration::from_millis(140));
+        at.saturating_duration_since(now)
+    };
+    if !wait.is_zero() {
+        std::thread::sleep(wait);
+    }
+}
+/// Coinbase granularity (seconds) a chart granularity is built from; bigger ones are rolled up from it.
+fn cb_base(g: &str) -> i64 {
+    match g {
+        "M1" | "M2" => 60,
+        "M5" => 300,
+        "M30" => 900,
+        "H1" | "H4" | "H8" => 3600,
+        _ => 86400,
+    }
+}
+/// Start of the bucket a time falls in: UTC aligned (4h / 8h / day from 00:00 UTC, week from Monday 00:00 UTC), like the web chart's BTC.
+fn cb_bucket(g: &str, t: i64) -> i64 {
+    if g == "W" {
+        (t + 259200).div_euclid(604800) * 604800 - 259200
+    } else {
+        let s = gran_secs(g);
+        t.div_euclid(s) * s
+    }
+}
+/// The most bars one load can pull (40 pages of 300 rows).
+fn cb_max_bars(g: &str) -> u32 {
+    let per = (gran_secs(g) / cb_base(g)).max(1);
+    (12000 / per) as u32
+}
+/// Rows (time, open, high, low, close), any order -> chart candles of granularity `g`, oldest first. The oldest bucket may be partial: dropped.
+fn cb_roll(mut rows: Vec<(i64, f64, f64, f64, f64)>, g: &str, now: i64, count: usize) -> Vec<Candle> {
+    rows.sort_by_key(|r| r.0);
+    rows.dedup_by_key(|r| r.0);
+    let span = gran_secs(g);
+    let mut out: Vec<Candle> = vec![];
+    let mut last_b = i64::MIN;
+    for (t, o, h, l, c) in rows {
+        let b = cb_bucket(g, t);
+        if b == last_b {
+            let k = out.last_mut().unwrap();
+            k.h = k.h.max(h);
+            k.l = k.l.min(l);
+            k.c = c;
+        } else {
+            out.push(Candle { t: b, e: b + off(b), o, h, l, c, done: b + span <= now });
+            last_b = b;
+        }
+    }
+    if out.len() > 1 {
+        out.remove(0);
+    }
+    if out.len() > count {
+        let cut = out.len() - count;
+        out.drain(..cut);
+    }
+    out
+}
+fn fetch_cb(gran: &str, count: u32, to: Option<i64>) -> Result<Vec<Candle>, String> {
+    let base = cb_base(gran);
+    let per = (gran_secs(gran) / base).max(1);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let want = ((count as i64 + 1) * per).min(12000);
+    let fmt = |t: i64| DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
+    let mut rows: Vec<(i64, f64, f64, f64, f64)> = vec![];
+    let mut end = to.unwrap_or(now);
+    let mut pages = 0;
+    while (rows.len() as i64) < want && pages < 40 {
+        pages += 1;
+        let start = end - 300 * base;
+        let url = format!("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity={base}&start={}&end={}", fmt(start), fmt(end));
+        cb_gate();
+        let resp = ureq::get(&url)
+            .set("User-Agent", "EDGE")
+            .timeout(Duration::from_secs(15))
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => format!("Coinbase returned HTTP {code}"),
+                other => format!("network error: {other}"),
+            })?;
+        let v: serde_json::Value = resp.into_json().map_err(|e| format!("bad JSON: {e}"))?;
+        let arr = v.as_array().ok_or("no candles in the Coinbase response")?;
+        if arr.is_empty() {
+            break; // start of history
+        }
+        for r in arr {
+            // [time, low, high, open, close, volume]
+            let f = |i: usize| r.get(i).and_then(|x| x.as_f64());
+            if let (Some(t), Some(l), Some(h), Some(o), Some(c)) = (f(0), f(1), f(2), f(3), f(4)) {
+                rows.push((t as i64, o, h, l, c));
+            }
+        }
+        end = start;
+    }
+    if rows.is_empty() {
+        return Err("no BTC candles from Coinbase".into());
+    }
+    Ok(cb_roll(rows, gran, now, count as usize))
 }
 
 fn merge(dst: &mut Vec<Candle>, new: Vec<Candle>) {
@@ -979,6 +1094,7 @@ fn cached_get(cache: &Cache, sym: &str, g: &str) -> Vec<Candle> {
 /// (one small request) and appended; otherwise a full fetch. The result is saved to disk.
 fn load_series(base: &str, tok: &str, sym: &str, g: &str, full_n: u32, al: i64, seed: Vec<Candle>) -> Result<Vec<Candle>, String> {
     let inst = inst_for(sym);
+    let full_n = if sym == "BTC" { full_n.min(cb_max_bars(g)) } else { full_n }; // Coinbase page cap
     let mut cs = seed;
     if cs.len() as u32 >= full_n * 9 / 10 && cs.len() >= 50 {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -1180,7 +1296,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 }
                 data_sym = sym.clone();
                 ctx.request_repaint();
-                if !pf_done.contains(&sym) {
+                if !pf_done.contains(&sym) && sym != "BTC" {
                     pf_done.insert(sym.clone());
                     prefetch(&base, &tok, &sym, gran, &cache, &pf_gen, pf_gen.load(Ordering::SeqCst));
                 }
@@ -2219,6 +2335,10 @@ impl eframe::App for App {
             let n = cs.len();
             // INTRADAY mode opens close up on the latest candles, like the web chart (desktop counts), with a ~150px gap for the price tags
             let default_view = |tf: &str, intra: bool, sym: &str| -> (f32, f32) {
+                if tf == "400R" {
+                    // the web 400R chart's opening view: the last 60 bars plus 8 free slots on the right
+                    return ((plot.width() / 68.0).clamp(3.0, 140.0), 9.0);
+                }
                 if intra {
                     let base = match tf { "2m" => 54.0f32, "5m" => 43.0, "30m" => 30.0, "1h" => 32.0, _ => 0.0 }; // exactly the web chart's intraday counts
                     if base > 0.0 {
