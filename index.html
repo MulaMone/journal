@@ -3019,7 +3019,7 @@ function settingsUI(host,onClose){
 
 
   var PAGES=[
-    {id:"acct",name:"Accounts & sync",desc:"Trading accounts, auto-sync",build:function(body){
+    {id:"acct",ic:"\u21c4",name:"Accounts & sync",desc:"Trading accounts, auto-sync",build:function(body){
   // ── ACCOUNTS ──
   body.appendChild(sectionLabel("Accounts"));
   body.appendChild(actionRow("Trading Accounts","Manage accounts & set active","→ MANAGE","var(--accent)",function(){
@@ -3031,7 +3031,7 @@ function settingsUI(host,onClose){
   body.appendChild(toggleRow("Auto-Sync to Cloud","Push data to Supabase automatically","edge_autosync",true));
 
 }},
-    {id:"disp",name:"Display & risk",desc:"Trade cards, session labels, max daily loss",build:function(body){
+    {id:"disp",ic:"\u25a4",name:"Display & risk",desc:"Trade cards, session labels, max daily loss",build:function(body){
   // ── DISPLAY ──
   body.appendChild(sectionLabel("Display"));
   body.appendChild(toggleRow("Compact Trade Cards","Smaller rows in the Trade Log","edge_compact_cards",false));
@@ -3065,7 +3065,7 @@ function settingsUI(host,onClose){
   body.appendChild(dmlRow);
 
 }},
-    {id:"live",name:"Live data",desc:"Tokens and data updates",build:function(body){
+    {id:"live",ic:"\u26a1",name:"Live data",desc:"Tokens and data updates",build:function(body){
   // ── LIVE DATA (TNX) ──
   var tnxTokRow=document.createElement("div");
   tnxTokRow.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
@@ -3126,7 +3126,7 @@ function settingsUI(host,onClose){
   body.appendChild(allTrigRow);
 
 }},
-    {id:"mkt",name:"Market schedule",desc:"Holidays, opex, FOMC, expiry, margins",build:function(body){
+    {id:"mkt",ic:"\ud83d\udcc5",name:"Market schedule",desc:"Holidays, opex, FOMC, expiry, margins",build:function(body){
   body.appendChild((function(){
     var wrap=document.createElement("div");wrap.style.cssText="display:flex;flex-direction:column;gap:16px;";
     function row(){var r=document.createElement("div");r.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";return r;}
@@ -3169,7 +3169,7 @@ function settingsUI(host,onClose){
     return wrap;
   })());
 }},
-    {id:"data",name:"Data",desc:"Import, export, debug log, cache",build:function(body){
+    {id:"data",ic:"\ud83d\udcbe",name:"Data",desc:"Import, export, debug log, cache",build:function(body){
   // ── DATA ──
   if(window._edgeDesktop) body.appendChild(ntAutoRow());
   body.appendChild(rangeImportSection());
@@ -3255,7 +3255,7 @@ function settingsUI(host,onClose){
     }
   }));
 }},
-    {id:"sec",name:"Security",desc:"PIN, lock timeout, this device, sign out",build:function(body){
+    {id:"sec",ic:"\ud83d\udd12",name:"Security",desc:"PIN, lock timeout, this device, sign out",build:function(body){
   // ── SECURITY ──
 
   // Change PIN row
@@ -3381,7 +3381,7 @@ function settingsUI(host,onClose){
       PAGES.forEach(function(p){
         var it=document.createElement("div"),on=p.id===cur;
         it.style.cssText="padding:11px 16px;font-size:12px;cursor:pointer;border-left:2px solid "+(on?"var(--accent)":"transparent")+";color:"+(on?"var(--accent)":"var(--text)")+";background:"+(on?"var(--panel2)":"none")+";";
-        it.textContent=p.name;it.onclick=function(){cur=p.id;draw();};
+        var ni=document.createElement("span");ni.style.cssText="display:inline-block;width:22px;";ni.textContent=p.ic;it.appendChild(ni);it.appendChild(document.createTextNode(p.name));it.onclick=function(){cur=p.id;draw();};
         nav.appendChild(it);
       });
       main.appendChild(nav);pane.appendChild(pageBody(page(cur)));
@@ -3390,7 +3390,8 @@ function settingsUI(host,onClose){
       PAGES.forEach(function(p){
         var it=document.createElement("div");
         it.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 14px;background:var(--panel2);border:1px solid var(--border);border-radius:5px;cursor:pointer;";
-        var i=document.createElement("div");i.style.cssText="min-width:0;";
+        var lic=document.createElement("div");lic.style.cssText="font-size:18px;width:28px;flex-shrink:0;text-align:center;";lic.textContent=p.ic;it.appendChild(lic);
+        var i=document.createElement("div");i.style.cssText="min-width:0;flex:1;";
         var a=document.createElement("div");a.style.cssText="font-size:13px;color:var(--text);margin-bottom:2px;";a.textContent=p.name;
         var b=document.createElement("div");b.style.cssText="font-size:10px;color:var(--text3);";b.textContent=p.desc;
         i.appendChild(a);i.appendChild(b);
