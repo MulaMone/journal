@@ -297,6 +297,75 @@ fn fetch_m1(base: &str, tok: &str, inst: &str, align: i64) -> Result<Vec<Candle>
     if all.is_empty() { Err("no 1-minute data".into()) } else { Ok(all) }
 }
 
+// ───────────────────────── 400R from Supabase (the same NQ futures bars the web chart shows) ─────────────────────────
+const SUPA_URL: &str = "https://uljrymfrvqosqtkevvwp.supabase.co";
+const SUPA_KEY: &str = "sb_publishable_iT3naKNfVfmGAii0LGgMHA_qfV9LR6P"; // the public (publishable) key the web page already ships
+
+fn jnum(v: &serde_json::Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
+}
+
+/// Rows of public.range_bars (NQ, 400 ticks) as (id, candle).
+fn rb_rows(query: &str) -> Result<Vec<(i64, Candle)>, String> {
+    let url = format!("{SUPA_URL}/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done&{query}");
+    let resp = ureq::get(&url)
+        .set("apikey", SUPA_KEY)
+        .set("Authorization", &format!("Bearer {SUPA_KEY}"))
+        .timeout(Duration::from_secs(15))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("Supabase returned HTTP {code} for the 400R bars"),
+            other => format!("network error: {other}"),
+        })?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| format!("bad JSON: {e}"))?;
+    let arr = v.as_array().ok_or("no 400R rows in the response")?;
+    let mut out = Vec::with_capacity(arr.len());
+    for r in arr {
+        if let (Some(id), Some(t), Some(o), Some(h), Some(l), Some(c)) = (r["id"].as_i64(), jnum(&r["t"]), jnum(&r["o"]), jnum(&r["h"]), jnum(&r["l"]), jnum(&r["c"])) {
+            let t = t as i64;
+            out.push((id, Candle { t, e: t + off(t), o, h, l, c, done: r["done"].as_bool().unwrap_or(false) }));
+        }
+    }
+    Ok(out)
+}
+
+/// Whole history, newest page first (Supabase returns at most 1000 rows per request), up to 6000 bars, oldest first.
+fn rb_load() -> Result<Vec<(i64, Candle)>, String> {
+    let mut acc: Vec<(i64, Candle)> = vec![];
+    for page in 0..6 {
+        let p = rb_rows(&format!("order=id.desc&limit=1000&offset={}", page * 1000))?;
+        let n = p.len();
+        acc.extend(p);
+        if n < 1000 {
+            break;
+        }
+    }
+    acc.sort_by_key(|r| r.0);
+    acc.dedup_by_key(|r| r.0);
+    if acc.is_empty() { Err("no 400R bars in Supabase yet".into()) } else { Ok(acc) }
+}
+
+/// New rows since the last one we hold (the last row itself is re-read: it is the forming bar). True when something changed.
+fn rb_poll(rows: &mut Vec<(i64, Candle)>) -> Result<bool, String> {
+    let last_id = rows.last().map(|r| r.0);
+    let new = rb_rows(&format!("id=gte.{}&order=id.asc&limit=200", last_id.unwrap_or(0)))?;
+    let mut changed = false;
+    for (id, c) in new {
+        let last_id = rows.last().map(|r| r.0);
+        if Some(id) == last_id {
+            let l = rows.last().unwrap().1;
+            if l.c != c.c || l.h != c.h || l.l != c.l || l.done != c.done {
+                *rows.last_mut().unwrap() = (id, c);
+                changed = true;
+            }
+        } else if last_id.map_or(true, |l| id > l) {
+            rows.push((id, c));
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 // ───────────────────────── NinjaTrader feed ─────────────────────────
 /// Bucket 1-minute bars into `secs` buckets aligned to the session start (align hour ET); weekly buckets start Sunday.
 fn agg_m1(m1: &[Candle], secs: i64, align: i64, weekly: bool) -> Vec<Candle> {
@@ -344,6 +413,9 @@ fn htf_secs(gran: &str) -> i64 {
 fn nt_apply(shared: &Arc<Mutex<Shared>>, sym: &str, tf: &str, htf_gran: Option<&str>) -> bool {
     if !nt_ready(shared, sym) {
         return false;
+    }
+    if tf == "400R" && shared.lock().unwrap().nt_r.get(sym).map_or(0, |v| v.len()) < 2 {
+        return false; // NinjaTrader has sent no 400R bars of its own: the 400R chart uses the Supabase futures bars
     }
     let m1 = shared.lock().unwrap().nt.get(sym).cloned().unwrap_or_default();
     let al = align_for(sym);
@@ -964,6 +1036,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     let pf_gen = Arc::new(AtomicU64::new(0));
     let mut pf_done: HashSet<String> = HashSet::new();
     let mut m1raw: Vec<Candle> = vec![];
+    let mut rb: Vec<(i64, Candle)> = vec![]; // NQ 400R rows from Supabase (id, bar)
     let set_status = |s: &str| {
         shared.lock().unwrap().status = s.to_string();
         ctx.request_repaint();
@@ -1049,7 +1122,14 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 } else {
                     None
                 };
-                let res = if is_range {
+                let res = if is_range && sym == "NQ" {
+                    set_status("loading 400R bars…");
+                    rb_load().map(|rows| {
+                        let bars: Vec<Candle> = rows.iter().map(|r| r.1).collect();
+                        rb = rows;
+                        bars
+                    })
+                } else if is_range {
                     set_status("building range bars…");
                     fetch_m1(&base, &tok, inst_for(&sym), al).map(|m| {
                         let bars = range_bars(&m, RANGE_TICKS * tick_size(&sym));
@@ -1163,7 +1243,11 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 tick += 1;
                 if let Some((sym, gran)) = &cur {
                     let al = align_for(sym);
-                    if gran == "RANGE" {
+                    if gran == "RANGE" && sym == "NQ" {
+                        if let Ok(true) = rb_poll(&mut rb) {
+                            shared.lock().unwrap().main = rb.iter().map(|r| r.1).collect();
+                        }
+                    } else if gran == "RANGE" {
                         if let Ok(cs) = fetch(&base, &tok, inst_for(sym), "M1", 3, al) {
                             merge(&mut m1raw, cs);
                             let bars = range_bars(&m1raw, RANGE_TICKS * tick_size(sym));
