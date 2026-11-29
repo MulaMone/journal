@@ -3286,24 +3286,27 @@ function edgeSectorsPopup(){
   var bx=document.createElement("div");
   bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"92vw")+";height:"+(m?"100%":"92vh")+";"+(m?"box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
-  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"S&P 500":"S&P 500 — Sectors & Heatmap";
-  var tabs=[["SECTORS"],["HEATMAP"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
+  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"MARKETS":"Markets — Sectors, Heatmap & FX";
+  var tabs=[["SECTORS"],["HEATMAP"],["FX"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
   var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
   var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
   hd.appendChild(ttl);tabs.forEach(function(b){hd.appendChild(b);});hd.appendChild(rb);hd.appendChild(xb);
   var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;";
   var secEl=edgeSectorsPanel(true),hmEl=null,hmHost=document.createElement("div");hmHost.style.display="none";
-  body.appendChild(secEl);body.appendChild(hmHost);
+  var fxEl=null,fxHost=document.createElement("div");fxHost.style.display="none";
+  body.appendChild(secEl);body.appendChild(hmHost);body.appendChild(fxHost);
+  var cur=0;
   function show(i){
     tabs.forEach(function(b,k){b.style.cssText=(m?"padding:6px 9px;":"")+(k===i?"border-color:var(--accent);color:var(--accent);font-weight:700;":"");});
-    secEl.style.display=i===0?"flex":"none";hmHost.style.display=i===1?"":"none";
+    secEl.style.display=i===0?"flex":"none";hmHost.style.display=i===1?"":"none";fxHost.style.display=i===2?"":"none";cur=i;
     if(i===1&&!hmEl){hmEl=edgeHeatmapPanel(true);hmHost.appendChild(hmEl);}
-    rb.style.visibility=i===0?"visible":"hidden";
+    if(i===2&&!fxEl){try{fxEl=edgeFxStripPanel(true);fxHost.appendChild(fxEl);}catch(e){fxHost.textContent="FX failed to load";}}
+    rb.style.visibility=i===1?"hidden":"visible";
   }
   function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
   function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
   ov._close=close;
-  rb.onclick=function(){if(secEl._refresh)secEl._refresh();};
+  rb.onclick=function(){var t=cur===2?fxEl:secEl;if(t&&t._refresh)t._refresh();};
   xb.onclick=close;
   ov.addEventListener("click",function(e){if(e.target===ov)close();});
   document.addEventListener("keydown",onKey,true);
@@ -3333,7 +3336,19 @@ function hfPlace(){
     var r=document.createRange();r.selectNodeContents(st);var rc=r.getBoundingClientRect(),tr=tb.getBoundingClientRect();
     if(rc.width>0) right=Math.max(14,Math.round(tr.right-rc.left+14));
   }catch(e){}
-  b.style.right=right+"px";
+  b.style.left="auto";b.style.right=right+"px";
+  // Guard: if the icon would sit on top of BILLION$ (narrow window), move it to the left side of the header instead.
+  try{
+    var br=document.querySelector("#topbar .brand-name"),bb=b.getBoundingClientRect();
+    if(br){
+      var brc=br.getBoundingClientRect();
+      if(bb.width>0&&bb.left<brc.right+10&&bb.right>brc.left-10){
+        var lf=document.getElementById("topbar-left"),lr=document.createRange();lr.selectNodeContents(lf);
+        var lc=lr.getBoundingClientRect(),trr=tb.getBoundingClientRect();
+        b.style.right="auto";b.style.left=Math.round(Math.max(lc.right,lf.getBoundingClientRect().left)-trr.left+14)+"px";
+      }
+    }
+  }catch(e){}
 }
 function hfRefresh(){
   var b=_hf.btn;if(!b) return;
@@ -3408,6 +3423,92 @@ function hfInit(){
   document.addEventListener("visibilitychange",function(){if(!document.hidden)hfPoll();});
 }
 window.addEventListener("load",function(){setTimeout(hfInit,1500);});
+// ─── CURRENCY STRENGTH STRIP (Analyst tab, under Fed Rate Probabilities) ───
+// 8 majors ranked by the day's move against the other seven. Built from OANDA daily candles (same practice token the DXY block uses).
+var FX_PAIRS=[["EUR_USD","EUR",1],["GBP_USD","GBP",1],["AUD_USD","AUD",1],["NZD_USD","NZD",1],["USD_JPY","JPY",-1],["USD_CAD","CAD",-1],["USD_CHF","CHF",-1]];
+var _fxCache={t:0,d:null};
+function fxFetchPair(inst,tok){
+  var url=OANDA_ENV_BASE+"/v3/instruments/"+inst+"/candles?granularity=D&price=M&count=3";
+  return fetchWithTimeout(url,{headers:{Authorization:"Bearer "+tok}},8000).then(function(r){
+    if(!r.ok) throw new Error(inst+" HTTP "+r.status);
+    return r.json();
+  }).then(function(j){
+    var c=(j.candles||[]).map(function(x){return parseFloat(x.mid&&x.mid.c);}).filter(function(v){return isFinite(v);});
+    if(c.length<2) throw new Error(inst+" no candles");
+    return {last:c[c.length-1],prev:c[c.length-2]};
+  });
+}
+// Day move of each currency's value in USD (USD itself = 0), then strength = own move minus the average move of the other seven.
+function fxStrength(q){
+  var r={USD:0};
+  FX_PAIRS.forEach(function(p){var x=q[p[0]];r[p[1]]=p[2]===1?(x.last/x.prev-1)*100:(x.prev/x.last-1)*100;});
+  var ks=Object.keys(r),out={};
+  ks.forEach(function(c){var o=ks.filter(function(k){return k!==c;});out[c]=r[c]-o.reduce(function(a,k){return a+r[k];},0)/o.length;});
+  return out;
+}
+// Same token the DXY block uses (Settings → Live Data); falls back to the raw stored copy if ls() has nothing yet.
+function fxTok(){
+  var t="";try{t=ls("oanda_token","")||"";}catch(e){}
+  if(!t){try{t=JSON.parse(localStorage.getItem("edge_oanda_token")||'""')||"";}catch(e){}}
+  return String(t).trim();
+}
+function fxLoad(force){
+  if(!force&&_fxCache.d&&Date.now()-_fxCache.t<30000) return Promise.resolve(_fxCache.d);
+  var tok=fxTok();
+  if(!tok) return Promise.reject(new Error("no OANDA token set"));
+  var q={};
+  return Promise.all(FX_PAIRS.map(function(p){return fxFetchPair(p[0],tok).then(function(v){q[p[0]]=v;});})).then(function(){
+    var d=fxStrength(q);_fxCache={t:Date.now(),d:d};return d;
+  });
+}
+function edgeFxStripPanel(embed){
+  var wrap=document.createElement("div"),dead=false,timer=0,m=isMobile();
+  var head=document.createElement("div");
+  head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
+  var ht=document.createElement("div");ht.style.cssText="flex:1;min-width:0;";ht.textContent="Currency Strength";
+  var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText=m?"flex-shrink:0;width:26px;height:26px;padding:0;font-size:13px;display:flex;align-items:center;justify-content:center;line-height:1;":"flex-shrink:0;width:34px;height:34px;padding:0;font-size:16px;display:flex;align-items:center;justify-content:center;line-height:1;";
+  head.appendChild(ht);head.appendChild(rb);if(!embed)wrap.appendChild(head);
+  var body=document.createElement("div");body.style.cssText="margin-bottom:6px;";wrap.appendChild(body);
+  function msg(t,c){body.innerHTML="";var e=document.createElement("div");e.style.cssText="font-size:12px;padding:8px 0;color:"+(c||"var(--text3)")+";";e.textContent=t;body.appendChild(e);}
+  function paint(d){
+    body.innerHTML="";
+    var ks=Object.keys(d).sort(function(a,b){return d[b]-d[a];}),mx=Math.max.apply(null,ks.map(function(c){return Math.abs(d[c]);}).concat([0.01]));
+    var G="#00b862",R="#ff4444";
+    var g=document.createElement("div");g.style.cssText="display:grid;grid-template-columns:repeat("+(m?4:8)+",1fr);gap:6px;";
+    ks.forEach(function(c,i){
+      var v=d[c],p=v>=0;
+      var t=document.createElement("div");t.style.cssText="background:var(--panel2);border:1px solid var(--border);border-radius:4px;padding:8px 4px;text-align:center;";
+      var a=document.createElement("div");a.style.cssText="font-size:14px;font-weight:700;letter-spacing:1px;";a.textContent=c;
+      var b=document.createElement("div");b.style.cssText="font-size:12px;margin:3px 0 6px;font-variant-numeric:tabular-nums;color:"+(p?G:R)+";";b.textContent=(p?"+":"")+v.toFixed(2)+"%";
+      var br=document.createElement("div");br.style.cssText="height:5px;border-radius:2px;margin:0 auto;width:"+Math.max(8,Math.abs(v)/mx*100)+"%;background:"+(p?G:R)+";";
+      var r=document.createElement("div");r.style.cssText="font-size:8px;letter-spacing:1px;color:var(--text3);margin-top:5px;";r.textContent="#"+(i+1)+(i===0?" STRONGEST":i===ks.length-1?" WEAKEST":"");
+      t.appendChild(a);t.appendChild(b);t.appendChild(br);t.appendChild(r);g.appendChild(t);
+    });
+    body.appendChild(g);
+    var hav=(d.JPY+d.CHF)/2,risk=(d.AUD+d.NZD)/2,lab,col,why;
+    if(hav>0.3&&risk<-0.3){lab="RISK-OFF";col="#ff6b6b";why="JPY and CHF up, AUD and NZD down: money moving to safety.";}
+    else if(hav<-0.1&&risk>0.1){lab="RISK-ON";col="#00b862";why="JPY and CHF soft, AUD and NZD firm: appetite for risk.";}
+    else{lab="MIXED";col="#c9a84c";why="No clear safe-haven or risk-currency pattern today.";}
+    var row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;font-size:11px;color:var(--text3);";
+    var bd=document.createElement("span");bd.textContent=lab;bd.style.cssText="padding:2px 10px;border-radius:3px;font-size:11px;letter-spacing:2px;font-weight:700;color:"+col+";background:"+col+"33;";
+    var w=document.createElement("span");w.textContent=why;
+    row.appendChild(bd);row.appendChild(w);body.appendChild(row);
+  }
+  function load(force){
+    clearTimeout(timer);
+    fxLoad(force).then(function(d){if(!dead)paint(d);}).catch(function(e){
+      if(dead) return;
+      msg(/no OANDA token/.test(e&&e.message||"")?"Set your OANDA token in Settings → Live Data to show currency strength.":"Currency strength failed: "+(e&&e.message||e),"#ff6b6b");
+    }).then(function(){
+      if(dead) return;
+      // no token yet (still syncing, or just saved in Settings): look again in 3 s instead of waiting a minute
+      timer=setTimeout(function(){if(!wrap.isConnected){dead=true;return;}if(document.hidden){load(false);return;}load(true);},fxTok()?60000:3000);
+    });
+  }
+  rb.onclick=function(){load(true);};wrap._refresh=function(){load(true);};
+  msg("Loading…");load(false);
+  return wrap;
+}
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";
