@@ -3286,27 +3286,24 @@ function edgeSectorsPopup(){
   var bx=document.createElement("div");
   bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"92vw")+";height:"+(m?"100%":"92vh")+";"+(m?"box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
-  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"MARKETS":"Markets — Sectors, Heatmap & FX";
-  var tabs=[["SECTORS"],["HEATMAP"],["FX"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
+  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"S&P 500":"S&P 500 — Sectors & Heatmap";
+  var tabs=[["SECTORS"],["HEATMAP"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
   var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
   var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
   hd.appendChild(ttl);tabs.forEach(function(b){hd.appendChild(b);});hd.appendChild(rb);hd.appendChild(xb);
   var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;";
   var secEl=edgeSectorsPanel(true),hmEl=null,hmHost=document.createElement("div");hmHost.style.display="none";
-  var fxEl=null,fxHost=document.createElement("div");fxHost.style.display="none";
-  body.appendChild(secEl);body.appendChild(hmHost);body.appendChild(fxHost);
-  var cur=0;
+  body.appendChild(secEl);body.appendChild(hmHost);
   function show(i){
     tabs.forEach(function(b,k){b.style.cssText=(m?"padding:6px 9px;":"")+(k===i?"border-color:var(--accent);color:var(--accent);font-weight:700;":"");});
-    secEl.style.display=i===0?"flex":"none";hmHost.style.display=i===1?"":"none";fxHost.style.display=i===2?"":"none";cur=i;
+    secEl.style.display=i===0?"flex":"none";hmHost.style.display=i===1?"":"none";
     if(i===1&&!hmEl){hmEl=edgeHeatmapPanel(true);hmHost.appendChild(hmEl);}
-    if(i===2&&!fxEl){try{fxEl=edgeFxStripPanel(true);fxHost.appendChild(fxEl);}catch(e){fxHost.textContent="FX failed to load";}}
-    rb.style.visibility=i===1?"hidden":"visible";
+    rb.style.visibility=i===0?"visible":"hidden";
   }
   function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
   function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
   ov._close=close;
-  rb.onclick=function(){var t=cur===2?fxEl:secEl;if(t&&t._refresh)t._refresh();};
+  rb.onclick=function(){if(secEl._refresh)secEl._refresh();};
   xb.onclick=close;
   ov.addEventListener("click",function(e){if(e.target===ov)close();});
   document.addEventListener("keydown",onKey,true);
@@ -3462,7 +3459,7 @@ function fxLoad(force){
   });
 }
 function edgeFxStripPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,m=isMobile();
+  var wrap=document.createElement("div"),dead=false,timer=0,gen=0,m=isMobile();
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="flex:1;min-width:0;";ht.textContent="Currency Strength";
@@ -3496,11 +3493,12 @@ function edgeFxStripPanel(embed){
   }
   function load(force){
     clearTimeout(timer);
-    fxLoad(force).then(function(d){if(!dead)paint(d);}).catch(function(e){
-      if(dead) return;
+    var my=++gen; // a newer load (refresh click) supersedes this one, so only one timer loop ever runs
+    fxLoad(force).then(function(d){if(!dead&&my===gen)paint(d);}).catch(function(e){
+      if(dead||my!==gen) return;
       msg(/no OANDA token/.test(e&&e.message||"")?"Set your OANDA token in Settings → Live Data to show currency strength.":"Currency strength failed: "+(e&&e.message||e),"#ff6b6b");
     }).then(function(){
-      if(dead) return;
+      if(dead||my!==gen) return;
       // no token yet (still syncing, or just saved in Settings): look again in 3 s instead of waiting a minute
       timer=setTimeout(function(){if(!wrap.isConnected){dead=true;return;}if(document.hidden){load(false);return;}load(true);},fxTok()?60000:3000);
     });
@@ -3508,6 +3506,30 @@ function edgeFxStripPanel(embed){
   rb.onclick=function(){load(true);};wrap._refresh=function(){load(true);};
   msg("Loading…");load(false);
   return wrap;
+}
+function edgeFxIcon(){
+  return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="display:block"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3c-2.6 2.6-3.8 5.6-3.8 9s1.2 6.4 3.8 9M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9" opacity=".5"/><text x="12" y="15.4" text-anchor="middle" font-size="9" font-weight="700" fill="#22d3ee" stroke="none" font-family="monospace">$</text></svg>';
+}
+function edgeFxPopup(){
+  var old=document.getElementById("fx-pop");if(old&&old._close)old._close();else if(old)old.remove();
+  var m=isMobile();
+  var ov=document.createElement("div");ov.id="fx-pop";
+  ov.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(2,5,13,.82);display:flex;align-items:center;justify-content:center;";
+  var bx=document.createElement("div");
+  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;"+(m?"width:100%;height:100%;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"width:min(980px,92vw);max-height:92vh;");
+  var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
+  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent="Currency Strength";
+  var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
+  var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
+  hd.appendChild(ttl);hd.appendChild(rb);hd.appendChild(xb);
+  var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:4px 14px 14px;";
+  var el=edgeFxStripPanel(true);body.appendChild(el);
+  function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
+  function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
+  ov._close=close;rb.onclick=function(){if(el._refresh)el._refresh();};xb.onclick=close;
+  ov.addEventListener("click",function(e){if(e.target===ov)close();});
+  document.addEventListener("keydown",onKey,true);
+  bx.appendChild(hd);bx.appendChild(body);ov.appendChild(bx);document.body.appendChild(ov);
 }
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
@@ -16970,7 +16992,7 @@ function analystTab(){
   var dxyHead=div();dxyHead.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";
   dxyHead.textContent="Intermarket & Cross-Asset Correlations";
   dxyHeadRow.appendChild(dxyHead);
-  try{var hmBtn=h("button",{className:"btn"});hmBtn.title="S&P 500 sectors & heatmap";hmBtn.innerHTML=edgeHeatmapIcon();hmBtn.style.cssText=(isM?"flex-shrink:0;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;":"flex-shrink:0;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;")+"border-color:var(--accent);";hmBtn.onclick=function(){try{edgeSectorsPopup();}catch(e){_dbg(e);}};dxyHeadRow.appendChild(hmBtn);}catch(e){_dbg(e);}
+  try{var hmBtn=h("button",{className:"btn"});hmBtn.title="S&P 500 sectors & heatmap";hmBtn.innerHTML=edgeHeatmapIcon();hmBtn.style.cssText=(isM?"flex-shrink:0;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;":"flex-shrink:0;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;")+"border-color:var(--accent);";hmBtn.onclick=function(){try{edgeSectorsPopup();}catch(e){_dbg(e);}};dxyHeadRow.appendChild(hmBtn);}catch(e){_dbg(e);}try{var fxBtn=h("button",{className:"btn"});fxBtn.title="Currency strength";fxBtn.innerHTML=edgeFxIcon();fxBtn.style.cssText=(isM?"flex-shrink:0;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;":"flex-shrink:0;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;")+"border-color:var(--accent);";fxBtn.onclick=function(){try{edgeFxPopup();}catch(e){_dbg(e);}};dxyHeadRow.appendChild(fxBtn);}catch(e){_dbg(e);}
   var rbtn=h("button",{className:"btn"});
   rbtn.textContent="↻";
   rbtn.title="Refresh";
