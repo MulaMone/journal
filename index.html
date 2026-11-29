@@ -3310,6 +3310,104 @@ function edgeSectorsPopup(){
   bx.appendChild(hd);bx.appendChild(body);ov.appendChild(bx);document.body.appendChild(ov);
   show(0);
 }
+// ─── HIGH-IMPACT HEADLINE ICON (header) ───────────────────────────────
+// Shows a 📰 in the header only when the existing news feed (_nf, from the market-news function) has a new HIGH (tier 1) headline.
+// Click opens a short list of the HIGH headlines; opening marks them seen and the icon disappears.
+var _hf={seen:0,btn:null,pop:null,timer:0,placeT:0};
+function hfSeenLoad(){try{_hf.seen=+(localStorage.getItem("edge_hf_seen")||0)||0;}catch(e){}}
+function hfSeenSave(){try{localStorage.setItem("edge_hf_seen",String(_hf.seen));}catch(e){}}
+function hfHigh(){
+  var cut=Date.now()-12*3600*1000;
+  return (_nf.items||[]).filter(function(i){return i.tier===1&&i.ts>cut;}).sort(function(a,b){return b.ts-a.ts;});
+}
+function hfNew(){
+  var s=Math.max(_hf.seen,Date.now()-3*3600*1000);
+  return hfHigh().filter(function(i){return i.ts>s;});
+}
+function hfAgo(ts){var m=Math.max(0,Math.round((Date.now()-ts)/60000));if(m<1)return "now";if(m<60)return m+"m";var h=Math.floor(m/60);return h<24?h+"h":Math.floor(h/24)+"d";}
+function hfPlace(){
+  var b=_hf.btn,tb=document.getElementById("topbar"),st=document.getElementById("topbar-stats");
+  if(!b||!tb||b.style.display==="none") return;
+  var right=18;
+  try{
+    var r=document.createRange();r.selectNodeContents(st);var rc=r.getBoundingClientRect(),tr=tb.getBoundingClientRect();
+    if(rc.width>0) right=Math.max(14,Math.round(tr.right-rc.left+14));
+  }catch(e){}
+  b.style.right=right+"px";
+}
+function hfRefresh(){
+  var b=_hf.btn;if(!b) return;
+  var n=hfNew().length;
+  if(n>0||_hf.pop){
+    b.style.display="flex";
+    b.querySelector("i").textContent=n>0?String(n):"";
+    b.querySelector("i").style.display=n>0?"":"none";
+    hfPlace();
+  } else b.style.display="none";
+}
+function hfClose(){
+  if(_hf.pop){_hf.pop.remove();_hf.pop=null;}
+  document.removeEventListener("keydown",hfKey,true);
+  document.removeEventListener("mousedown",hfOutside,true);
+  document.removeEventListener("touchstart",hfOutside,true);
+  hfRefresh();
+}
+function hfKey(e){if(e.key==="Escape"){e.stopPropagation();hfClose();}}
+function hfOutside(e){if(_hf.pop&&!_hf.pop.contains(e.target)&&!(_hf.btn&&_hf.btn.contains(e.target)))hfClose();}
+function hfOpen(){
+  if(_hf.pop){hfClose();return;}
+  var items=hfHigh().slice(0,8),prevSeen=_hf.seen;
+  var m=isMobile();
+  var p=document.createElement("div");
+  p.style.cssText="position:fixed;z-index:300;right:"+(m?"8px":"10px")+";top:calc("+(m?52:54)+"px + env(safe-area-inset-top,0px) + 4px);width:"+(m?"calc(100vw - 16px)":"420px")+";max-height:70vh;overflow:auto;background:var(--panel,#0d1e38);border:1px solid #ff4444;border-radius:4px;box-shadow:0 8px 24px #000a;font-family:'Courier New',monospace;";
+  var h=document.createElement("div");h.style.cssText="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);font-size:10px;letter-spacing:2px;color:#ff6b6b;";
+  var ht=document.createElement("span");ht.textContent="📰 HIGH IMPACT";var hx=document.createElement("span");hx.textContent="✕";hx.style.cssText="cursor:pointer;padding:2px 6px;";hx.onclick=hfClose;
+  h.appendChild(ht);h.appendChild(hx);p.appendChild(h);
+  var TAGC={FED:"#00d4d4",MACRO:"#ffcc44",GEOPOL:"#ff6b6b",OIL:"#ff8c00",EARNINGS:"#7ddc7d"};
+  if(!items.length){var e=document.createElement("div");e.style.cssText="padding:14px 12px;font-size:12px;color:var(--text3);";e.textContent="No high-impact headlines in the last 12 hours.";p.appendChild(e);}
+  items.forEach(function(it){
+    var row=document.createElement("div");row.style.cssText="display:block;padding:9px 12px;border-bottom:1px solid var(--border);border-left:3px solid #ff4444;cursor:"+(it.url?"pointer":"default")+";"+(it.ts>prevSeen?"background:#1a0f14;":"");
+    row.onclick=function(){if(it.url)window.open(it.url,"_blank","noopener,noreferrer");};
+    var top=document.createElement("div");top.style.cssText="display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:10px;letter-spacing:1px;";
+    var tg=document.createElement("span");tg.textContent=it.tag||"MACRO";tg.style.cssText="color:"+(TAGC[it.tag]||"#ffcc44")+";border:1px solid currentColor;border-radius:3px;padding:0 4px;font-size:9px;";
+    var sr=document.createElement("span");sr.textContent=(it.official?"★ ":"")+(it.src||"");sr.style.cssText="color:var(--text3);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    var ag=document.createElement("span");ag.textContent=hfAgo(it.ts);ag.style.cssText="color:var(--text3);";
+    top.appendChild(tg);top.appendChild(sr);top.appendChild(ag);
+    var tt=document.createElement("div");tt.textContent=it.title;tt.style.cssText="font-size:13px;line-height:1.4;color:var(--text);overflow-wrap:anywhere;";
+    row.appendChild(top);row.appendChild(tt);p.appendChild(row);
+  });
+  var ft=document.createElement("div");ft.textContent="OPEN FULL NEWS TAB →";ft.style.cssText="padding:9px 12px;text-align:center;color:var(--ca,#ff8c00);font-size:10px;letter-spacing:2px;cursor:pointer;background:#ff8c0012;";
+  ft.onclick=function(){hfClose();try{switchTab("news");}catch(e){}};
+  p.appendChild(ft);
+  document.body.appendChild(p);_hf.pop=p;
+  var mx=items.reduce(function(a,i){return i.ts>a?i.ts:a;},0);
+  if(mx>_hf.seen){_hf.seen=mx;hfSeenSave();}
+  hfRefresh();
+  document.addEventListener("keydown",hfKey,true);
+  setTimeout(function(){document.addEventListener("mousedown",hfOutside,true);document.addEventListener("touchstart",hfOutside,true);},0);
+}
+function hfPoll(){
+  if(document.hidden) return;
+  try{_nfInit();Promise.resolve(newsFeedFetch(false,true)).then(hfRefresh,hfRefresh);}catch(e){}
+}
+function hfInit(){
+  if(window._edgeDetached||_hf.btn) return;
+  var tb=document.getElementById("topbar");if(!tb) return;
+  hfSeenLoad();
+  var b=document.createElement("div");b.id="hf-btn";b.title="High-impact headlines";b.setAttribute("role","button");
+  b.style.cssText="position:absolute;display:none;align-items:center;top:calc(env(safe-area-inset-top,0px) + "+(isMobile()?26:27)+"px);transform:translateY(-50%);right:18px;font-size:18px;line-height:1;cursor:pointer;z-index:5;filter:drop-shadow(0 0 6px #ff4444);animation:pulse 1.6s infinite;-webkit-tap-highlight-color:transparent;";
+  b.innerHTML='📰<i style="position:absolute;top:-7px;right:-10px;background:#ff4444;color:#fff;border-radius:8px;font:700 9px \'Courier New\',monospace;padding:0 4px;font-style:normal;"></i>';
+  b.addEventListener("click",function(e){e.stopPropagation();hfOpen();});
+  tb.appendChild(b);_hf.btn=b;
+  try{_nfInit();}catch(e){}
+  hfRefresh();
+  setTimeout(hfPoll,2500);
+  _hf.timer=setInterval(hfPoll,150000);
+  _hf.placeT=setInterval(function(){if(_hf.btn&&_hf.btn.style.display!=="none")hfPlace();},3000);
+  window.addEventListener("resize",hfPlace);
+  document.addEventListener("visibilitychange",function(){if(!document.hidden)hfPoll();});
+}
+window.addEventListener("load",function(){setTimeout(hfInit,1500);});
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";
