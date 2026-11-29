@@ -3076,7 +3076,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
       r.appendChild(i);r.appendChild(t);
       ["pointerdown","mousedown","touchstart"].forEach(function(ev){r.addEventListener(ev,function(e){e.stopPropagation();});});
       var armed=false;
-      r.addEventListener("click",function(e){e.stopPropagation();if(danger&&!armed){armed=true;t.textContent="Tap again to confirm";return;}hideMenu();fn();});
+      r.addEventListener("click",function(e){e.stopPropagation();if(menuSrc==="touch"&&Date.now()-menuAt<450) return;if(danger&&!armed){armed=true;t.textContent="Tap again to confirm";return;}hideMenu();fn();});
       m.appendChild(r);
     }
     function lab(t){var d=document.createElement("div");d.className="lbl";d.textContent=t;m.appendChild(d);}
@@ -3090,7 +3090,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
         r.className="row lv";tg.className="tg";tg.textContent=e.t;tg.style.color=e.c;pv.className="pv";pv.textContent=alFmt(e.v);
         r.appendChild(tg);r.appendChild(pv);
         ["pointerdown","mousedown","touchstart"].forEach(function(ev){r.addEventListener(ev,function(x){x.stopPropagation();});});
-        r.addEventListener("click",function(x){x.stopPropagation();hideMenu();addAt(e.v);});
+        r.addEventListener("click",function(x){x.stopPropagation();if(menuSrc==="touch"&&Date.now()-menuAt<450) return;hideMenu();addAt(e.v);});
         sc.appendChild(r);
       });
     }
@@ -3105,12 +3105,37 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     var off=function(e){if(menu&&!menu.contains(e.target)){hideMenu();}document.removeEventListener("pointerdown",off,true);};
     setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);
   }
+  var menuAt=0;
+  var menuSrc="";
+  function openAt(cx,cy,src){
+    if(dead) return;
+    if(Date.now()-menuAt<900&&(src==="touch"||menuSrc==="touch")) return; // Android fires both; open once
+    var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(cy-r.top);
+    if(p==null) return;
+    menuAt=Date.now();menuSrc=src;showMenu(cx-r.left,cy-r.top,p);
+  }
   chartDiv.addEventListener("contextmenu",function(e){
     e.preventDefault();
-    var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
-    if(p==null) return;
-    showMenu(e.clientX-r.left,e.clientY-r.top,p);
+    openAt(e.clientX,e.clientY,"ctx");
   });
+  // iPhone never fires "contextmenu" on a long press, so do our own: hold ~0.5s without moving
+  (function(){
+    var tm=0,sx=0,sy=0,fired=false;
+    function cancel(){clearTimeout(tm);tm=0;}
+    chartDiv.addEventListener("touchstart",function(e){
+      cancel();fired=false;
+      if(e.touches.length!==1||dead) return;
+      var t=e.touches[0];sx=t.clientX;sy=t.clientY;
+      tm=setTimeout(function(){tm=0;fired=true;openAt(sx,sy,"touch");},500);
+    },{passive:true});
+    chartDiv.addEventListener("touchmove",function(e){
+      if(!tm) return;
+      var t=e.touches[0];if(!t||Math.abs(t.clientX-sx)>10||Math.abs(t.clientY-sy)>10) cancel();
+    },{passive:true});
+    chartDiv.addEventListener("touchend",function(e){cancel();if(fired&&e.cancelable){e.preventDefault();}fired=false;},{passive:false});
+    chartDiv.addEventListener("touchcancel",function(){cancel();fired=false;},{passive:true});
+    chartDiv.style.webkitTouchCallout="none";chartDiv.style.webkitUserSelect="none";chartDiv.style.userSelect="none";
+  })();
   _al.att={chart:chart,sync:sync,stop:stop};
   sync();requestAnimationFrame(loop);
 }
