@@ -3266,6 +3266,8 @@ function edgeHeatmapPanel(embed){
     sc.src="https://s3.tradingview.com/external-embedding/embed-widget-stock-heatmap.js";
     sc.text=JSON.stringify({exchanges:[],dataSource:"SPX500",grouping:"sector",blockSize:"market_cap_basic",blockColor:"change",locale:"en",symbolUrl:"",colorTheme:"dark",hasTopBar:false,isDataSetEnabled:false,isZoomEnabled:true,hasSymbolTooltip:true,isMonoSize:!!_hmState.mono,width:"100%",height:hpx});
     box.appendChild(sc);body.appendChild(box);
+    // Keep hover/zoom but stop the widget opening TradingView pages (logo, tiles, login): sandbox its iframe without popup/navigation rights.
+    try{new MutationObserver(function(ms,ob){var fr=box.querySelector("iframe");if(fr&&!fr.hasAttribute("sandbox")){ob.disconnect();var u=fr.src;fr.setAttribute("sandbox","allow-scripts allow-same-origin");if(u){fr.src="about:blank";setTimeout(function(){fr.src=u;},0);}}}).observe(box,{childList:true,subtree:true});}catch(e){}
     var nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:6px;";
     nt.textContent=(_hmState.mono?"Every stock gets the same tile, so small stocks stand out as much as the megacaps.":"Tile size follows market cap, like SPY.")+" TradingView widget, free data is about 15 minutes delayed.";
     body.appendChild(nt);
