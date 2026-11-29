@@ -3614,9 +3614,9 @@ function edgeFxStripPanel(embed){
     col.appendChild(g);
     // currency-only read: its own signal, separate from the combined gauge
     var hav=(d.JPY+d.CHF)/2,risk=(d.AUD+d.NZD)/2,lab,lc,why;
-    if(hav>0.3&&risk<-0.3){lab="RISK-OFF";lc="#ff6b6b";why="JPY and CHF up, AUD and NZD down: money moving to safety.";}
-    else if(hav<-0.1&&risk>0.1){lab="RISK-ON";lc=G;why="JPY and CHF soft, AUD and NZD firm: appetite for risk.";}
-    else{lab="MIXED";lc="#c9a84c";why="No clear safe-haven or risk-currency pattern today.";}
+    if(hav>0.3&&risk<-0.3){lab="RISK-OFF";lc="#ff6b6b";why="JPY and CHF up, AUD and NZD down: money moving to safety";}
+    else if(hav<-0.1&&risk>0.1){lab="RISK-ON";lc=G;why="JPY and CHF soft, AUD and NZD firm: appetite for risk";}
+    else{lab="MIXED";lc="#c9a84c";why="No clear safe-haven or risk-currency pattern today";}
     var row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;font-size:11px;";
     var bd=document.createElement("span");bd.textContent=lab;bd.style.cssText="padding:2px 10px;border-radius:3px;font-size:11px;letter-spacing:2px;font-weight:700;color:"+lc+";background:"+lc+"33;";
     var w=document.createElement("span");ccyText(w,why);w.style.color="#ffffff";
@@ -3640,10 +3640,12 @@ function edgeFxStripPanel(embed){
     col.appendChild(t);
   }
   function status(){
-    var n=FX_PAIRS.filter(function(p){return fxStreamFresh(p[0]);}).length,e=document.createElement("div");
+    var n=FX_PAIRS.filter(function(p){return fxStreamFresh(p[0]);}).length;
+    if(!n) return null; // not streaming (market closed, stream down): say nothing rather than a status line
+    var e=document.createElement("div");
     e.style.cssText="display:flex;align-items:center;gap:6px;font-size:11px;letter-spacing:2px;margin:0 0 10px;color:"+(n===7?G:n?"#c9a84c":"var(--text3)")+";";
     var d=document.createElement("span");d.style.cssText="width:7px;height:7px;border-radius:50%;background:currentColor;";
-    var s=document.createElement("span");s.textContent=n===7?"LIVE":n?"LIVE "+n+"/7 · REST FOR THE REST":"POLLING EVERY 60 S · NO STREAM TICKS";
+    var s=document.createElement("span");s.textContent=n===7?"LIVE":"LIVE "+n+"/7";
     e.appendChild(d);e.appendChild(s);return e;
   }
   function paint(){
@@ -3655,7 +3657,7 @@ function edgeFxStripPanel(embed){
     var left=document.createElement("div"),right=document.createElement("div");
     left.style.cssText=m?"margin-bottom:6px;":"padding-right:16px;border-right:1px solid var(--border);display:flex;flex-direction:column;";
     right.style.cssText=m?"":"padding-left:16px;display:flex;flex-direction:column;min-height:0;";
-    right.appendChild(status());
+    var st=status();if(st) right.appendChild(st);
     paintGauge(left,fxRisk(q,bp));
     paintStrip(right,fxStrength(q));
     paintGrid(right,fxCross(q));
