@@ -3266,7 +3266,7 @@ function edgeHeatmapPanel(embed){
     sc.src="https://s3.tradingview.com/external-embedding/embed-widget-stock-heatmap.js";
     sc.text=JSON.stringify({exchanges:[],dataSource:"SPX500",grouping:"sector",blockSize:"market_cap_basic",blockColor:"change",locale:"en",symbolUrl:"",colorTheme:"dark",hasTopBar:false,isDataSetEnabled:false,isZoomEnabled:true,hasSymbolTooltip:true,isMonoSize:!!_hmState.mono,width:"100%",height:hpx});
     box.appendChild(sc);
-    var bd=document.createElement("div");bd.textContent="EDGE";bd.style.cssText="position:absolute;left:4px;top:58px;width:44px;height:40px;z-index:5;background:#04101f;border:1px solid #00d4d4;border-radius:8px;display:flex;align-items:center;justify-content:center;font:900 11px Rye,'Courier New',serif;letter-spacing:1px;color:#baffff;text-shadow:0 0 6px #00d4d4;";box.appendChild(bd);
+    var bd=document.createElement("div");bd.textContent="EDGE";bd.style.cssText="position:absolute;left:0;top:37px;width:32px;height:28px;box-sizing:border-box;z-index:5;background:#04101f;border:1px solid #00d4d4;border-radius:6px;display:flex;align-items:center;justify-content:center;font:900 8px Rye,'Courier New',serif;letter-spacing:.5px;color:#baffff;text-shadow:0 0 6px #00d4d4;";box.appendChild(bd);
     body.appendChild(box);
     // Keep hover/zoom but stop the widget opening TradingView pages (logo, tiles, login): sandbox its iframe without popup/navigation rights.
     try{new MutationObserver(function(ms,ob){var fr=box.querySelector("iframe");if(fr&&!fr.hasAttribute("sandbox")){ob.disconnect();var u=fr.src;fr.setAttribute("sandbox","allow-scripts allow-same-origin");if(u){fr.src="about:blank";setTimeout(function(){fr.src=u;},0);}}}).observe(box,{childList:true,subtree:true});}catch(e){}
