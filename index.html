@@ -3195,9 +3195,9 @@ function edgeSectorsPanel(embed){
     all.push({t:"SPY",n:"S&P 500 · cap-weighted",c:spy.c,v:spy.dp,b:1});
     all.sort(function(a,b){return b.v-a.v;});
     var mx=Math.max.apply(null,all.map(function(r){return Math.abs(r.v);}).concat([0.01]));
-    var CC="#22d3ee",COLS="minmax(96px,1.3fr) 66px minmax(70px,1.6fr) 60px 60px";
+    var CC="#22d3ee",mob=isMobile(),COLS=mob?"minmax(84px,1.4fr) minmax(36px,1fr) 56px 56px":"minmax(96px,1.3fr) 66px minmax(70px,1.6fr) 60px 60px";
     var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:"+COLS+";gap:8px;font-size:10px;letter-spacing:1.2px;color:var(--text3);padding:0 4px 6px;border-bottom:1px solid var(--border);flex:none;";
-    ["SECTOR","PRICE","DAY %","DAY","VS SPY"].forEach(function(h,i){var d=document.createElement("div");d.textContent=h;if(i===1||i>=3)d.style.textAlign="right";hd.appendChild(d);});
+    ["SECTOR","PRICE","DAY %","DAY","VS SPY"].forEach(function(h,i){if(mob&&i===1)return;var d=document.createElement("div");d.textContent=h;if(i===1||i>=3)d.style.textAlign="right";hd.appendChild(d);});
     body.appendChild(hd);
     all.forEach(function(r){
       var row=document.createElement("div"),p=r.v>=0,w=Math.round(Math.abs(r.v)/mx*100),col=p?G:R;
@@ -3211,7 +3211,7 @@ function edgeSectorsPanel(embed){
       var vs=document.createElement("div");
       if(r.b){vs.style.cssText="text-align:right;color:var(--text3);";vs.textContent="—";}
       else{var g=r.v-spy.dp,gc=g>=0?G:R,al=Math.min(1,Math.abs(g)/2)*0.28;vs.style.cssText="text-align:right;color:"+gc+";background:"+(g>=0?"rgba(0,184,98,":"rgba(255,68,68,")+al.toFixed(2)+");border-radius:3px;padding:2px 4px;font-variant-numeric:tabular-nums;";vs.textContent=f(g);}
-      row.appendChild(nm);row.appendChild(pr);row.appendChild(bw);row.appendChild(dv);row.appendChild(vs);body.appendChild(row);
+      row.appendChild(nm);if(!mob)row.appendChild(pr);row.appendChild(bw);row.appendChild(dv);row.appendChild(vs);body.appendChild(row);
     });
     var age=spy.age,nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:8px;flex:none;";
     nt.textContent=NOTE+" "+(age!=null&&age<120?"Live (last trade "+Math.max(0,age)+"s ago).":"Market closed or quiet: last trade "+etTime(spy.t)+".")+" Free Finnhub quotes.";
@@ -3283,7 +3283,7 @@ function edgeHeatmapIcon(){
   return '<svg width="18" height="18" viewBox="0 0 18 18" style="display:block"><rect x="1" y="1" width="9" height="9" fill="#00b862"/><rect x="11" y="1" width="6" height="5" fill="#00b862" opacity=".6"/><rect x="11" y="7" width="6" height="3" fill="#ff4444"/><rect x="1" y="11" width="5" height="6" fill="#ff4444" opacity=".7"/><rect x="7" y="11" width="10" height="6" fill="#00b862" opacity=".8"/></svg>';
 }
 function edgeSectorsPopup(){
-  var old=document.getElementById("sec-pop");if(old)old.remove();
+  var old=document.getElementById("sec-pop");if(old&&old._close)old._close();else if(old)old.remove();
   var m=isMobile();
   var ov=document.createElement("div");ov.id="sec-pop";
   ov.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(2,5,13,.82);display:flex;align-items:center;justify-content:center;";
@@ -3306,6 +3306,7 @@ function edgeSectorsPopup(){
   }
   function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
   function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
+  ov._close=close;
   rb.onclick=function(){if(secEl._refresh)secEl._refresh();};
   xb.onclick=close;
   ov.addEventListener("click",function(e){if(e.target===ov)close();});
