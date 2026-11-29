@@ -3000,7 +3000,8 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     }
     if(pr!=null) row(AL_BELL,"Add alert at "+alFmt(pr),function(){addAt(pr);});
     var on=ls("push_on","")==="1";
-    row(AL_PHONE,on?"Send test push":"Enable push on this device",function(){
+    if(window.__TAURI_INTERNALS__) row(AL_PHONE,"Send test Windows notification",function(){alDesk("Edge","Test notification \u00B7 alerts will show up here");});
+    else row(AL_PHONE,on?"Send test push":"Enable push on this device",function(){
       if(on) alFn({action:"test"}).then(alPushWarn).catch(function(er){alToast(String(er&&er.message||er),"warn","Test push failed");});
       else alEnablePush();
     });
