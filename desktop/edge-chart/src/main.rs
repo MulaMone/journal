@@ -84,6 +84,9 @@ fn tick_size(sym: &str) -> f64 {
     }
 }
 fn align_for(sym: &str) -> i64 {
+    if sym == "BTC" {
+        return -1; // UTC buckets (00:00 UTC days, Monday 00:00 UTC weeks) - see agg_m1
+    }
     if FUTURES.contains(&sym) { 18 } else { 17 }
 }
 
@@ -159,6 +162,11 @@ struct Shared {
     toast: Option<(String, bool, std::time::Instant)>, // short message on the chart (text, ok, when)
     link_state: u8,                   // 2nd+ window: 1 = receiving NinjaTrader from the first window, 2 = first window is not sharing it
     force_cfd: bool,                  // the FUT | CFD switch is on CFD: ignore NinjaTrader and use the OANDA feed
+    btc_ema: Arc<HashMap<String, Vec<Candle>>>, // Coinbase bars behind the BTC EMA-50 lines, per grain (M5 / H1 / D / W / H8)
+    btc_ema_at: Option<std::time::Instant>,     // when they were last fetched (refreshed every 5 minutes)
+    btc_ema_busy: bool,
+    btc_tick: Option<(f64, i64)>, // latest Coinbase BTC-USD trade (price, unix seconds), from the websocket
+    btc_ws_started: bool,
 }
 
 enum Req {
@@ -484,6 +492,29 @@ fn rb_poll(rows: &mut Vec<(i64, Candle)>) -> Result<bool, String> {
 // ───────────────────────── NinjaTrader feed ─────────────────────────
 /// Bucket 1-minute bars into `secs` buckets aligned to the session start (align hour ET); weekly buckets start Sunday.
 fn agg_m1(m1: &[Candle], secs: i64, align: i64, weekly: bool) -> Vec<Candle> {
+    if align < 0 {
+        // UTC-aligned buckets (BTC): 4h / 8h / day from 00:00 UTC, week from Monday 00:00 UTC (epoch day 4)
+        let woff = if weekly { 4 * 86400 } else { 0 };
+        let mut out: Vec<Candle> = vec![];
+        let mut last_key = i64::MIN;
+        for k in m1 {
+            let key = (k.t - woff).div_euclid(secs);
+            if key == last_key {
+                let c = out.last_mut().unwrap();
+                c.h = c.h.max(k.h);
+                c.l = c.l.min(k.l);
+                c.c = k.c;
+            } else {
+                let t0 = key * secs + woff;
+                out.push(Candle { t: t0, e: t0 + off(t0), o: k.o, h: k.h, l: k.l, c: k.c, done: true });
+                last_key = key;
+            }
+        }
+        if let Some(l) = out.last_mut() {
+            l.done = false;
+        }
+        return out;
+    }
     let woff = if weekly { 3 * 86400 } else { 0 };
     let mut out: Vec<Candle> = vec![];
     let mut last_key = i64::MIN;
@@ -532,9 +563,12 @@ fn nt_apply(shared: &Arc<Mutex<Shared>>, sym: &str, tf: &str, htf_gran: Option<&
     if tf == "400R" && shared.lock().unwrap().nt_r.get(sym).map_or(0, |v| v.len()) < 2 {
         return false; // NinjaTrader has sent no 400R bars of its own: the 400R chart uses the Supabase futures bars
     }
+    if sym == "BTC" && (tf == "D" || tf == "W") {
+        return false; // NinjaTrader's daily series is on the 18:00 ET session: BTC D / W come from Coinbase (UTC days, years of history)
+    }
     let m1 = shared.lock().unwrap().nt.get(sym).cloned().unwrap_or_default();
     let al = align_for(sym);
-    let nd = shared.lock().unwrap().nt_d.get(sym).cloned().unwrap_or_default();
+    let nd = if sym == "BTC" { Vec::new() } else { shared.lock().unwrap().nt_d.get(sym).cloned().unwrap_or_default() };
     // daily / weekly come from NinjaTrader's daily series when it sent one (years of history), else from the 1-minute bars
     let daily_src: &[Candle] = if nd.len() >= 2 { &nd } else { &m1 };
     let nr = shared.lock().unwrap().nt_r.get(sym).cloned().unwrap_or_default();
@@ -1440,6 +1474,25 @@ fn dash_v(p: &egui::Painter, x: f32, y0: f32, y1: f32, on: f32, offl: f32, s: St
     }
 }
 /// Dashes laid out on the chart's own x axis, so they move with the candles instead of crawling while you pan.
+/// One line segment, optionally dashed (6 on / 4 off).
+fn dash_seg(p: &egui::Painter, a: Pos2, b: Pos2, st: Stroke, dashed: bool) {
+    if !dashed {
+        p.line_segment([a, b], st);
+        return;
+    }
+    let d = b - a;
+    let len = d.length();
+    if len < 0.5 {
+        return;
+    }
+    let u = d / len;
+    let mut t = 0.0;
+    while t < len {
+        let e = (t + 6.0).min(len);
+        p.line_segment([a + u * t, a + u * e], st);
+        t += 10.0;
+    }
+}
 fn dashed_by_x(p: &egui::Painter, pts: &[Pos2], anchor: f32, on: f32, offl: f32, st: Stroke) {
     let per = on + offl;
     for w in pts.windows(2) {
@@ -1682,6 +1735,12 @@ fn key_of(p: Per, e: i64, anchor: i64) -> i64 {
     }
 }
 
+/// Grouping time of a candle: BTC trades 24/7 and the web chart groups it on UTC days / weeks / months (00:00 UTC);
+/// every other symbol groups on the ET wall clock plus the session anchor.
+fn gt(c: &Candle, utc: bool) -> i64 {
+    if utc { c.t } else { c.e }
+}
+
 #[derive(Clone, Copy)]
 struct Hlc {
     h: f64,
@@ -1689,11 +1748,11 @@ struct Hlc {
     c: f64,
     first: i64,
 }
-fn agg(ds: &[Candle], p: Per, anchor: i64) -> BTreeMap<i64, Hlc> {
+fn agg(ds: &[Candle], p: Per, anchor: i64, utc: bool) -> BTreeMap<i64, Hlc> {
     let mut m: BTreeMap<i64, Hlc> = BTreeMap::new();
     for d in ds {
-        let k = key_of(p, d.e, anchor);
-        let x = m.entry(k).or_insert(Hlc { h: f64::MIN, l: f64::MAX, c: d.c, first: d.e });
+        let k = key_of(p, gt(d, utc), anchor);
+        let x = m.entry(k).or_insert(Hlc { h: f64::MIN, l: f64::MAX, c: d.c, first: gt(d, utc) });
         x.h = x.h.max(d.h);
         x.l = x.l.min(d.l);
         x.c = d.c;
@@ -1709,13 +1768,13 @@ struct Lv {
 }
 
 /// Intraday mode: previous day / week / month / quarter / year high, low and close.
-fn intraday_levels(ds: &[Candle], cur_e: i64, anchor: i64) -> Vec<Lv> {
+fn intraday_levels(ds: &[Candle], cur_e: i64, anchor: i64, utc: bool) -> Vec<Lv> {
     let mut lv = vec![];
     if ds.len() < 3 {
         return lv;
     }
     let mut di = ds.len() - 1;
-    while di > 0 && ds[di].e > cur_e {
+    while di > 0 && gt(&ds[di], utc) > cur_e {
         di -= 1;
     }
     const DAYC: [u32; 3] = [0x00b862, 0xff4444, 0xb8c4d9];
@@ -1728,10 +1787,10 @@ fn intraday_levels(ds: &[Candle], cur_e: i64, anchor: i64) -> Vec<Lv> {
         }
     };
     for (rank, pre, per, cols) in [(5, "PY", Per::Year, MONC), (4, "PQ", Per::Quarter, DAYC), (3, "PM", Per::Month, MONC), (2, "PW", Per::Week, DAYC)] {
-        let m = agg(ds, per, anchor);
-        let ck = key_of(per, ds[di].e, anchor);
+        let m = agg(ds, per, anchor, utc);
+        let ck = key_of(per, gt(&ds[di], utc), anchor);
         if let Some(x) = m.get(&(ck - 1)) {
-            if x.first > ds[0].e {
+            if x.first > gt(&ds[0], utc) {
                 add(rank, pre, x.h, x.l, x.c, cols);
             }
         }
@@ -1752,12 +1811,12 @@ struct Group {
     c: f64,
 }
 /// Normal mode: each period shows the prior period's high / low / close (day for <=30m, week for 1h/4h, month for D).
-fn period_groups(cs: &[Candle], ds: &[Candle], per: Per, anchor: i64, extra: i64) -> Vec<Group> {
-    let m = agg(ds, per, anchor);
+fn period_groups(cs: &[Candle], ds: &[Candle], per: Per, anchor: i64, extra: i64, utc: bool) -> Vec<Group> {
+    let m = agg(ds, per, anchor, utc);
     let mut out: Vec<Group> = vec![];
     let mut cur_k = i64::MIN;
     for (i, c) in cs.iter().enumerate() {
-        let k = key_of(per, c.e + extra, anchor);
+        let k = key_of(per, gt(c, utc) + extra, anchor);
         if k != cur_k {
             cur_k = k;
             if let Some((_, x)) = m.range(..k).next_back() {
@@ -1767,6 +1826,119 @@ fn period_groups(cs: &[Candle], ds: &[Candle], per: Per, anchor: i64, extra: i64
             }
         } else if let Some(g) = out.last_mut() {
             g.i1 = i;
+        }
+    }
+    out
+}
+
+/// Coinbase BTC-USD ticker websocket (24/7, public, no key) - the web chart's live BTC feed. Runs for the whole session once BTC is
+/// first shown; reconnects after 3 s when the socket drops or goes silent for 20 s (the heartbeat channel ticks every second).
+fn btc_ws(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
+    loop {
+        let run = || -> Result<(), String> {
+            let tcp = std::net::TcpStream::connect(("ws-feed.exchange.coinbase.com", 443)).map_err(|e| e.to_string())?;
+            tcp.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
+            let _ = tcp.set_nodelay(true);
+            let (mut ws, _) = tungstenite::client_tls("wss://ws-feed.exchange.coinbase.com", tcp).map_err(|e| e.to_string())?;
+            ws.send(tungstenite::Message::Text(
+                r#"{"type":"subscribe","product_ids":["BTC-USD"],"channels":["ticker","heartbeat"]}"#.into(),
+            ))
+            .map_err(|e| e.to_string())?;
+            let mut last_paint = std::time::Instant::now();
+            loop {
+                let m = ws.read().map_err(|e| e.to_string())?;
+                let tungstenite::Message::Text(txt) = m else { continue };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(txt.as_str()) else { continue };
+                if v["type"].as_str() != Some("ticker") {
+                    continue;
+                }
+                let Some(px) = v["price"].as_str().and_then(|x| x.parse::<f64>().ok()) else { continue };
+                let ts = v["time"]
+                    .as_str()
+                    .and_then(|x| DateTime::parse_from_rfc3339(x).ok())
+                    .map(|d| d.timestamp())
+                    .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
+                shared.lock().unwrap().btc_tick = Some((px, ts));
+                if last_paint.elapsed() > Duration::from_millis(40) {
+                    last_paint = std::time::Instant::now();
+                    ctx.request_repaint();
+                }
+            }
+        };
+        let _ = run();
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+/// BTC chart: EMA 50 of other timeframes (the web chart's lines): (tag, grain, bars to fetch, length, colour, green/red by direction, dashed, width)
+const BTC_EMAS: [(&str, &str, u32, usize, u32, bool, bool, f32); 6] = [
+    ("5m", "M5", 1200, 50, 0xfacc15, false, true, 1.0),
+    ("1h", "H1", 1200, 50, 0x22c55e, true, true, 2.0),
+    ("1d", "D", 700, 50, 0x38bdf8, false, false, 2.0),
+    ("1w", "W", 260, 50, 0xe879f9, false, false, 2.0),
+    ("8h", "H8", 600, 50, 0xfb923c, false, false, 2.0),
+    ("5m 200", "M5", 1200, 200, 0x3b82f6, false, false, 2.0),
+];
+
+/// (chart candle index, EMA value) points for one BTC EMA line - same placement rules as the web chart:
+/// a higher timeframe gives one point per COMPLETED bar (plus the live value at the last candle), a lower / equal one follows every candle.
+fn btc_ema_pts(b: &[Candle], len: usize, cs: &[Candle], secs: i64, per: i64) -> Vec<(usize, f64)> {
+    let n = cs.len();
+    let mut out: Vec<(usize, f64)> = vec![];
+    if b.len() < len + 1 || n == 0 {
+        return out;
+    }
+    let closes: Vec<f64> = b.iter().map(|c| c.c).collect();
+    let e = ema_of(&closes, len);
+    // last bar index with open time <= lim (or < lim)
+    let last_idx = |lim: i64, strict: bool| -> Option<usize> {
+        let k = b.partition_point(|x| if strict { x.t < lim } else { x.t <= lim });
+        if k == 0 { None } else { Some(k - 1) }
+    };
+    let pt_at = |t: i64| -> Option<f64> {
+        let j = if per > secs {
+            let k = last_idx(t, false)?;
+            if b[k].t + per <= t { k as i64 } else { k as i64 - 1 }
+        } else {
+            last_idx(t + secs, true)? as i64
+        };
+        if j < 0 { None } else { e[j as usize] }
+    };
+    if per > secs {
+        let c0 = cs[0].t;
+        let (mut seed, mut last_ci): (Option<f64>, i64) = (None, -1);
+        for j in 0..b.len() - 1 {
+            let Some(v) = e[j] else { continue };
+            let tc = b[j + 1].t;
+            if tc <= c0 {
+                seed = Some(v);
+                continue;
+            }
+            let ci = cs.partition_point(|c| c.t < tc);
+            if ci >= n {
+                break;
+            }
+            if let Some(sv) = seed.take() {
+                out.push((0, sv));
+                last_ci = 0;
+            }
+            if ci as i64 > last_ci {
+                out.push((ci, v));
+                last_ci = ci as i64;
+            }
+        }
+        if let Some(pe) = pt_at(cs[n - 1].t) {
+            if last_ci == n as i64 - 1 {
+                if let Some(l) = out.last_mut() { l.1 = pe; }
+            } else {
+                out.push((n - 1, pe));
+            }
+        }
+    } else {
+        for (i, c) in cs.iter().enumerate() {
+            if let Some(v) = pt_at(c.t) {
+                out.push((i, v));
+            }
         }
     }
     out
@@ -2255,7 +2427,7 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if self.sym == "NQ" && ui.selectable_label(!self.hide_nums, "#").clicked() {
+                if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
                     self.hide_nums = !self.hide_nums;
                 }
                 if self.shared.lock().unwrap().src == "NT" {
@@ -2327,6 +2499,80 @@ impl eframe::App for App {
                 let s = self.shared.lock().unwrap();
                 (s.main.clone(), s.daily.clone(), s.m5.clone(), s.htf.clone(), s.version)
             };
+            let mut cs = cs;
+            // BTC live price: the Coinbase websocket tick is laid over the polled candles (updates the last one, opens the next bar on time)
+            if self.sym == "BTC" {
+                let start = {
+                    let mut s = self.shared.lock().unwrap();
+                    let go = !s.btc_ws_started;
+                    s.btc_ws_started = true;
+                    go
+                };
+                if start {
+                    let (sh, cx) = (self.shared.clone(), ui.ctx().clone());
+                    std::thread::spawn(move || btc_ws(sh, cx));
+                }
+                if self.tf != "400R" && !cs.is_empty() {
+                    let (tick, nt) = {
+                        let s = self.shared.lock().unwrap();
+                        (s.btc_tick, s.src == "NT")
+                    };
+                    let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                    let secs0 = TFS.iter().find(|t| t.0 == self.tf).map(|t| t.2).unwrap_or(300);
+                    if let (Some((px, ts)), false) = (tick, nt) { // while NinjaTrader feeds BTC its own ticks drive the last bar (futures price, not spot)
+                        let n0 = cs.len();
+                        let l0 = cs[n0 - 1];
+                        if now_s - ts < 120 && ts >= l0.t && ts - l0.t < secs0 * 4 {
+                            while ts >= cs[cs.len() - 1].t + secs0 {
+                                let l = cs[cs.len() - 1];
+                                let t = l.t + secs0;
+                                let k = cs.len() - 1;
+                                cs[k].done = true;
+                                cs.push(Candle { t, e: t + off(t), o: l.c, h: l.c, l: l.c, c: l.c, done: false });
+                            }
+                            let k = cs.len() - 1;
+                            cs[k].c = px;
+                            cs[k].h = cs[k].h.max(px);
+                            cs[k].l = cs[k].l.min(px);
+                            let pushed = cs.len() - n0;
+                            if pushed > 0 && self.right_idx >= n0 as f32 - 1.0 {
+                                self.right_idx += pushed as f32; // at the live edge: keep following the newest bar
+                            }
+                        }
+                    }
+                }
+            }
+            // BTC: the EMA-50 lines need Coinbase bars of other timeframes - fetched in the background, refreshed every 5 minutes
+            if self.sym == "BTC" {
+                let go = {
+                    let mut s = self.shared.lock().unwrap();
+                    let due = !s.btc_ema_busy && s.btc_ema_at.map_or(true, |t| t.elapsed().as_secs() > 300);
+                    if due { s.btc_ema_busy = true; }
+                    due
+                };
+                if go {
+                    let (sh, cx) = (self.shared.clone(), ui.ctx().clone());
+                    std::thread::spawn(move || {
+                        let mut m: HashMap<String, Vec<Candle>> = HashMap::new();
+                        for sp in BTC_EMAS.iter() {
+                            let need = sp.2.min(cb_max_bars(sp.1));
+                            if m.get(sp.1).map_or(true, |v| (v.len() as u32) < need) {
+                                if let Ok(v) = fetch_cb(sp.1, need, None) {
+                                    m.insert(sp.1.to_string(), v);
+                                }
+                            }
+                        }
+                        let mut s = sh.lock().unwrap();
+                        let ok = !m.is_empty();
+                        if ok { s.btc_ema = Arc::new(m); }
+                        // a failed fetch retries in ~30 s instead of waiting the full 5 minutes
+                        s.btc_ema_at = Some(if ok { std::time::Instant::now() } else { std::time::Instant::now() - Duration::from_secs(270) });
+                        s.btc_ema_busy = false;
+                        drop(s);
+                        cx.request_repaint();
+                    });
+                }
+            }
             if cs.is_empty() {
                 let wait_nt = self.tf == "400R" && self.shared.lock().unwrap().src == "NT";
                 painter.text(plot.center(), Align2::CENTER_CENTER, if wait_nt { "waiting for NinjaTrader 400R bars…" } else { "loading…" }, FontId::proportional(16.0), AXIS_TXT);
@@ -2633,7 +2879,8 @@ impl eframe::App for App {
             clip.text(plot.center(), Align2::CENTER_CENTER, &self.sym, FontId::monospace(140.0), Color32::from_rgba_unmultiplied(255, 255, 255, 18));
 
             let align = align_for(&self.sym);
-            let anchor = (24 - align) * 3600;
+            let utc = self.sym == "BTC"; // BTC: UTC days / weeks / months, like the web chart
+            let anchor = if utc { 0 } else { (24 - align) * 3600 };
             let tf = self.tf.as_str();
             let intraday = self.intraday;
             let is_range = tf == "400R";
@@ -2653,15 +2900,15 @@ impl eframe::App for App {
                         y * 4 + m / 3
                     };
                     for i in 1..n {
-                        let (a, b) = (wq(cs[i].e), wq(cs[i - 1].e));
+                        let (a, b) = (wq(gt(&cs[i], utc)), wq(gt(&cs[i - 1], utc)));
                         if a != b {
                             if a.div_euclid(4) != b.div_euclid(4) { yb.push(i) } else { qb.push(i) }
                         }
                     }
                 } else {
                     for i in 1..n {
-                        let (ya, ma, _) = ymd(cs[i].e + anchor);
-                        let (yp, mp, _) = ymd(cs[i - 1].e + anchor);
+                        let (ya, ma, _) = ymd(gt(&cs[i], utc) + anchor);
+                        let (yp, mp, _) = ymd(gt(&cs[i - 1], utc) + anchor);
                         if ma != mp || ya != yp {
                             if tf == "D" && ya != yp {
                                 yb.push(i)
@@ -2681,10 +2928,16 @@ impl eframe::App for App {
                         if cs[i].t - cs[i - 1].t > 2 * 86400 { add(i, "WEEK", 0x2ec4b6, &mut marks); }
                     }
                 }
+                // BTC never closes, so there is no weekend gap to break on: WEEK at Monday 00:00 UTC (the web chart's rule)
+                if utc && tf != "D" && secs < 604800 {
+                    for i in 1..n {
+                        if key_of(Per::Week, cs[i].t, 0) != key_of(Per::Week, cs[i - 1].t, 0) { add(i, "WEEK", 0x2ec4b6, &mut marks); }
+                    }
+                }
                 // optional (buttons): D gets a line at the start of each week, W at the start of each month (same colours as the lines above)
                 if tf == "D" && self.show_wk_d {
                     for i in 1..n {
-                        if key_of(Per::Week, cs[i].e, anchor) != key_of(Per::Week, cs[i - 1].e, anchor) { add(i, "WEEK", 0x2ec4b6, &mut marks); }
+                        if key_of(Per::Week, gt(&cs[i], utc), anchor) != key_of(Per::Week, gt(&cs[i - 1], utc), anchor) { add(i, "WEEK", 0x2ec4b6, &mut marks); }
                     }
                 }
                 if tf == "W" && self.show_mo_w {
@@ -2693,7 +2946,7 @@ impl eframe::App for App {
                         y * 12 + m
                     };
                     for i in 1..n {
-                        if mk(cs[i].e) != mk(cs[i - 1].e) { add(i, "MONTH", 0xb06aff, &mut marks); }
+                        if mk(gt(&cs[i], utc)) != mk(gt(&cs[i - 1], utc)) { add(i, "MONTH", 0xb06aff, &mut marks); }
                     }
                 }
                 if secs < 3600 && FUTURES.contains(&self.sym.as_str()) {
@@ -2704,12 +2957,18 @@ impl eframe::App for App {
                         }
                     }
                 }
+                // BTC, 30m and below: a line at every UTC day start (00:00 UTC), weaker than the lines above
+                if utc && secs <= 1800 {
+                    for i in 1..n {
+                        if cs[i].t.div_euclid(86400) != cs[i - 1].t.div_euclid(86400) { add(i, "DAY", 0x6c8ebf, &mut marks); }
+                    }
+                }
             }
             // day groups (trading days; boundary = session anchor)
             let mut dg: Vec<(usize, usize, i64)> = vec![];
             if secs <= 1800 {
                 for i in 0..n {
-                    let dk = (cs[i].e + anchor).div_euclid(86400);
+                    let dk = (gt(&cs[i], utc) + anchor).div_euclid(86400);
                     match dg.last_mut() {
                         Some(g) if g.2 == dk => g.1 = i,
                         _ => dg.push((i, i, dk)),
@@ -2797,7 +3056,7 @@ impl eframe::App for App {
                 let mut bands: Vec<(usize, usize)> = vec![];
                 for i in first_vis..=last_vis.min(n - 1) {
                     let sod = cs[i].e.rem_euclid(86400);
-                    let dk = (cs[i].e + anchor).div_euclid(86400);
+                    let dk = (gt(&cs[i], utc) + anchor).div_euclid(86400);
                     let wed_done = tf == "30m" && weekday(dk) == 3 && dk != now_dk; // completed Wednesdays are amber: just a line at the open there
                     if wed_done && sod == 34200 {
                         dash_v(&clip, snapc(x_of(i as f32) - sp / 2.0), plot.top(), plot.bottom(), 2.0, 4.0, Stroke::new(hair, hexc(0x4aa3ff, 0.9)));
@@ -2824,7 +3083,7 @@ impl eframe::App for App {
             if tf == "1h" {
                 let mut days: Vec<(usize, usize, i64)> = vec![];
                 for i in 0..n {
-                    let dk = (cs[i].e + anchor).div_euclid(86400);
+                    let dk = (gt(&cs[i], utc) + anchor).div_euclid(86400);
                     match days.last_mut() {
                         Some(g) if g.2 == dk => g.1 = i,
                         _ => days.push((i, i, dk)),
@@ -2924,7 +3183,7 @@ impl eframe::App for App {
             let last = cs[n - 1];
             let lv_font = FontId::monospace(10.0);
             if intraday {
-                let lv = intraday_levels(&ds, last.e, anchor);
+                let lv = intraday_levels(&ds, gt(&last, utc), anchor, utc);
                 for l in &lv {
                     let y = y_of(l.price);
                     if y > plot.top() && y < plot.bottom() {
@@ -3004,7 +3263,7 @@ impl eframe::App for App {
                     }
                 }
                 for (per, _pre, cols, wmul, tags, extra) in sets {
-                    let gs = period_groups(&cs, &ds, per, anchor, extra);
+                    let gs = period_groups(&cs, &ds, per, anchor, extra, utc);
                     for (gi, g) in gs.iter().enumerate() {
                         let last_g = gi + 1 == gs.len();
                         let end = if last_g { g.i1 as f32 } else { gs[gi + 1].i0 as f32 };
@@ -3031,6 +3290,39 @@ impl eframe::App for App {
                                 pill(&painter, r, rgb(col), &format!("{tag} {}", fmt_price(v, step)), lum_text(col), FontId::monospace(11.0));
                             }
                         }
+                    }
+                }
+            }
+
+            // ═════════ BTC round numbers (the web chart's levels) ═════════
+            // every 5000 amber (1w: 10000, 1m: 20000); 1h and lower add the 2500s in orange; intraday mode draws a line at every level
+            // (solid 10000s) plus teal dotted 1250s. Outside intraday mode only the price-axis tags show.
+            if self.sym == "BTC" && !self.hide_nums {
+                let fine = secs <= 3600;
+                let stp: f64 = if secs >= 2_592_000 { 20000.0 } else if secs >= 604_800 { 10000.0 } else if fine { if intraday { 1250.0 } else { 2500.0 } } else { 5000.0 };
+                if (hi - lo) / stp < 160.0 {
+                    let mut p = (lo / stp).ceil() * stp;
+                    while p < hi {
+                        if p > 0.0 {
+                            let pi = p.round() as i64;
+                            let mid = fine && pi % 2500 != 0;
+                            let solid = fine && intraday && pi % 10000 == 0;
+                            let colr: u32 = if mid { 0x22e5ff } else if fine && pi % 5000 != 0 { 0xff9f1a } else { 0xffbf00 };
+                            let y = y_of(p);
+                            if intraday {
+                                let (yl, st) = (snapc(y), Stroke::new(if solid { 2.0 * hair } else { hair }, rgb(colr)));
+                                if solid {
+                                    clip.hline(plot.x_range(), yl, st);
+                                } else if mid {
+                                    dash_h(&clip, plot.left(), plot.right(), yl, 1.0, 3.0, st);
+                                } else {
+                                    dash_h(&clip, plot.left(), plot.right(), yl, 10.0, 4.0, st);
+                                }
+                            }
+                            let ar = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                            pill(&painter, ar, rgb(colr), &fmt_price(p, step), rgb(0x040d1a), FontId::monospace(11.0));
+                        }
+                        p += stp;
                     }
                 }
             }
@@ -3244,6 +3536,67 @@ impl eframe::App for App {
                             clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(tcol));
                         }
                     }
+                }
+            }
+
+            // ═════════ BTC: EMA 50 of 5m / 1h / 1d / 1w / 8h and the 5m EMA 200 (the web chart's lines) ═════════
+            if self.sym == "BTC" && !is_range {
+                let ema_src = self.shared.lock().unwrap().btc_ema.clone();
+                let (up, dn) = (0x22c55eu32, 0xef4444u32);
+                let (mut top_n, mut bot_n) = (0, 0);
+                let now_t = cs[n - 1].t;
+                let last_px = cs[n - 1].c;
+                for (tag, g, _cnt, len, colr, dir, dash, w) in BTC_EMAS.iter() {
+                    let Some(src) = ema_src.get(*g) else { continue };
+                    let per = gran_secs(g);
+                    let mut b = src.clone();
+                    if let Some(l) = b.last_mut() {
+                        if l.t + per > now_t { l.c = last_px; } // the open bar follows the live price
+                    }
+                    let pts = btc_ema_pts(&b, *len, &cs, secs, per);
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let pos: Vec<Pos2> = pts.iter().map(|&(i, v)| Pos2::new(x_of(i as f32), y_of(v))).collect();
+                    if *dir {
+                        let mut seg = up;
+                        for k in 1..pts.len() {
+                            if pts[k].1 != pts[k - 1].1 { seg = if pts[k].1 < pts[k - 1].1 { dn } else { up }; }
+                            dash_seg(&clip, pos[k - 1], pos[k], Stroke::new(*w, rgb(seg)), *dash);
+                        }
+                    } else if *dash {
+                        dashed_by_x(&clip, &pos, x_of(0.0), 6.0, 4.0, Stroke::new(*w, rgb(*colr)));
+                    } else {
+                        clip.add(egui::Shape::line(pos.clone(), Stroke::new(*w, rgb(*colr))));
+                    }
+                    let (li, lv) = *pts.last().unwrap();
+                    let mut col = *colr;
+                    if *dir {
+                        let mut pj = pts.len() - 2;
+                        while pj > 0 && pts[pj].1 == lv { pj -= 1; }
+                        col = if lv < pts[pj].1 { dn } else { up };
+                    }
+                    let (lx, mut ly) = (x_of(li as f32), y_of(lv));
+                    if per > secs && ly >= plot.top() && ly <= plot.bottom() {
+                        dash_h(&clip, plot.left(), plot.right(), ly, 2.0, 3.0, Stroke::new(hair, hexc(col, 0.55)));
+                    }
+                    let mut txt = tag.to_string();
+                    if ly < plot.top() + 8.0 {
+                        ly = plot.top() + 8.0 + 14.0 * top_n as f32;
+                        top_n += 1;
+                        txt = format!("↑{tag}");
+                    } else if ly > plot.bottom() - 8.0 {
+                        ly = plot.bottom() - 8.0 - 14.0 * bot_n as f32;
+                        bot_n += 1;
+                        txt = format!("↓{tag}");
+                    }
+                    let tw = text_w(&painter, &txt, &small);
+                    let mut tx = lx + 6.0;
+                    if tx + tw > plot.right() - 2.0 {
+                        tx = (plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                    }
+                    clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                    clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, &txt, small.clone(), rgb(col));
                 }
             }
 
@@ -3669,7 +4022,7 @@ impl eframe::App for App {
                 if let Some(cur) = ctx.input(|i| i.pointer.latest_pos()) {
                     let cur = Pos2::new(cur.x.clamp(plot.left(), plot.right()), cur.y.clamp(plot.top(), plot.bottom()));
                     let idx_of = |x: f32| ri - (plot.right() - x) / sp;
-                    let tk0 = tick_size(&self.sym);
+                    let tk0 = if self.sym == "BTC" { 0.01 } else { tick_size(&self.sym) }; // spot BTC measures on cents (web chart)
                     let snap = |p: f64| (p / tk0).round() * tk0; // like TradingView, measure from tick to tick
                     if self.meas.is_none() {
                         if let Some(p0) = self.meas_p0 {
