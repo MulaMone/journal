@@ -3139,6 +3139,175 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   _al.att={chart:chart,sync:sync,stop:stop};
   sync();requestAnimationFrame(loop);
 }
+// ─── SECTORS vs SPY (Analyst tab) ───────────────────────────────
+// Quotes come from the Supabase function "sector-quotes" (Finnhub free key held server-side as FINNHUB_KEY).
+var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
+var _secCache={t:0,d:null};
+function secFetch(force){
+  if(!force&&_secCache.d&&Date.now()-_secCache.t<20000) return Promise.resolve(_secCache.d);
+  return fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
+    return r.json().catch(function(){return {};}).then(function(j){
+      if(!r.ok) throw new Error(j&&(j.error||j.message)||("HTTP "+r.status));
+      if(!j||!j.quotes) throw new Error("no quotes in the response");
+      _secCache={t:Date.now(),d:j};return j;
+    });
+  });
+}
+function edgeSectorsPanel(embed){
+  var wrap=document.createElement("div"),dead=false,timer=0,last=null;
+  var NOTE="Ranked by the day's move. VS SPY = sector minus SPY, so sectors above the SPY row are beating the index.";
+  var head=document.createElement("div");
+  head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
+  var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
+  var ctl=document.createElement("div");ctl.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
+  var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.onclick=function(){load(true);};
+  ctl.appendChild(rb);head.appendChild(ht);head.appendChild(ctl);if(!embed)wrap.appendChild(head);wrap._refresh=function(){load(true);};
+  var body=document.createElement("div");body.style.cssText=embed?"":"margin-bottom:18px;";wrap.appendChild(body);
+  function f(v,d){return (v>0?"+":"")+v.toFixed(d===undefined?2:d)+"%";}
+  function etTime(ts){try{return new Date(ts*1000).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",hour:"numeric",minute:"2-digit"})+" ET";}catch(e){return "";}}
+  function tile(label,val,sub,color){
+    var t=document.createElement("div");t.style.cssText="background:var(--panel2);border:1px solid var(--border);border-radius:4px;padding:10px 12px;";
+    var a=document.createElement("div");a.style.cssText="font-size:10px;letter-spacing:1.5px;color:var(--text3);text-transform:uppercase;";a.textContent=label;
+    var b=document.createElement("div");b.style.cssText="font-size:20px;font-weight:700;margin-top:2px;"+(color?"color:"+color+";":"");b.textContent=val;
+    t.appendChild(a);t.appendChild(b);
+    if(sub){var c=document.createElement("div");c.style.cssText="font-size:11px;color:var(--text3);margin-top:2px;";c.textContent=sub;t.appendChild(c);}
+    return t;
+  }
+  function paint(){
+    body.innerHTML="";
+    if(!last) return;
+    var q=last.quotes,spy=q.SPY,rsp=q.RSP;
+    if(!spy||spy.error||!rsp||rsp.error){
+      var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
+      er.textContent="Sector quotes failed: "+((spy&&spy.error)||(rsp&&rsp.error)||"no SPY/RSP price")+".";body.appendChild(er);return;
+    }
+    var G="#00b862",R="#ff4444";
+    var rows=[];SEC_NAMES.forEach(function(s){var x=q[s[0]];if(x&&!x.error&&isFinite(x.dp))rows.push({t:s[0],n:s[1],v:x.dp});});
+    var gap=spy.dp-rsp.dp,up=rows.filter(function(r){return r.v>0;}).length;
+    var tiles=document.createElement("div");tiles.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;";
+    tiles.appendChild(tile("SPY (cap-weighted)",f(spy.dp),alFmtS(spy.c),spy.dp>=0?G:R));
+    tiles.appendChild(tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R));
+    tiles.appendChild(tile("SPY minus RSP",f(gap),gap>.25?"big names leading":gap<-.25?"most stocks leading":"about even",null));
+    var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
+    rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
+    body.appendChild(tiles);
+    var all=rows.map(function(r){return {t:r.t,n:r.n,c:q[r.t].c,v:r.v,b:0};});
+    all.push({t:"SPY",n:"S&P 500 · cap-weighted",c:spy.c,v:spy.dp,b:1});
+    all.sort(function(a,b){return b.v-a.v;});
+    var mx=Math.max.apply(null,all.map(function(r){return Math.abs(r.v);}).concat([0.01]));
+    var CC="#22d3ee",COLS="minmax(96px,1.3fr) 66px minmax(70px,1.6fr) 60px 60px";
+    var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:"+COLS+";gap:8px;font-size:10px;letter-spacing:1.2px;color:var(--text3);padding:0 4px 6px;border-bottom:1px solid var(--border);";
+    ["SECTOR","PRICE","DAY %","DAY","VS SPY"].forEach(function(h,i){var d=document.createElement("div");d.textContent=h;if(i===1||i>=3)d.style.textAlign="right";hd.appendChild(d);});
+    body.appendChild(hd);
+    all.forEach(function(r){
+      var row=document.createElement("div"),p=r.v>=0,w=Math.round(Math.abs(r.v)/mx*100),col=p?G:R;
+      row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;padding:5px 4px;font-size:12px;border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
+      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":"color:var(--text2,#9fb3d6);");nm.textContent=r.n+" ";
+      var tk=document.createElement("span");tk.style.cssText="color:var(--text3);font-size:10px;font-weight:400;";tk.textContent=r.t;nm.appendChild(tk);
+      var pr=document.createElement("div");pr.style.cssText="text-align:right;color:var(--text2,#9fb3d6);font-variant-numeric:tabular-nums;";pr.textContent=alFmtS(r.c);
+      var bw=document.createElement("div");bw.style.cssText="height:12px;";
+      var seg=document.createElement("div");seg.style.cssText="width:"+w+"%;height:100%;background:"+(r.b?CC:col)+";border-radius:0 3px 3px 0;";bw.appendChild(seg);
+      var dv=document.createElement("div");dv.style.cssText="text-align:right;font-weight:700;font-variant-numeric:tabular-nums;color:"+col+";";dv.textContent=f(r.v);
+      var vs=document.createElement("div");
+      if(r.b){vs.style.cssText="text-align:right;color:var(--text3);";vs.textContent="—";}
+      else{var g=r.v-spy.dp,gc=g>=0?G:R,al=Math.min(1,Math.abs(g)/2)*0.28;vs.style.cssText="text-align:right;color:"+gc+";background:"+(g>=0?"rgba(0,184,98,":"rgba(255,68,68,")+al.toFixed(2)+");border-radius:3px;padding:2px 4px;font-variant-numeric:tabular-nums;";vs.textContent=f(g);}
+      row.appendChild(nm);row.appendChild(pr);row.appendChild(bw);row.appendChild(dv);row.appendChild(vs);body.appendChild(row);
+    });
+    var age=spy.age,nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:8px;";
+    nt.textContent=NOTE+" "+(age!=null&&age<120?"Live (last trade "+Math.max(0,age)+"s ago).":"Market closed or quiet: last trade "+etTime(spy.t)+".")+" Free Finnhub quotes.";
+    body.appendChild(nt);
+  }
+  function alFmtS(p){return (+p).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
+  function load(force){
+    clearTimeout(timer);
+    secFetch(force).then(function(j){last=j;if(!dead)paint();}).catch(function(e){
+      if(dead) return;
+      last=null;body.innerHTML="";var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
+      er.textContent="Sector quotes failed: "+(e&&e.message||e)+". Check that the sector-quotes function is deployed and FINNHUB_KEY is set.";body.appendChild(er);
+    }).then(function(){
+      if(dead) return;
+      var closed=last&&last.quotes&&last.quotes.SPY&&last.quotes.SPY.age>3600;
+      timer=setTimeout(function(){
+        if(!wrap.isConnected){dead=true;return;}
+        if(document.hidden){load(false);return;}
+        load(true);
+      },closed?300000:30000);
+    });
+  }
+  paint();load(false);
+  return wrap;
+}
+// ─── S&P 500 HEATMAP (TradingView free widget, ~15 min delayed for non-subscribers) ───
+var _hmState={open:false,mono:false};
+function edgeHeatmapPanel(embed){
+  var wrap=document.createElement("div");
+  var head=document.createElement("div");
+  head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
+  var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Heatmap";
+  var ctl=document.createElement("div");ctl.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
+  if(!embed)head.appendChild(ht);head.appendChild(ctl);wrap.appendChild(head);if(embed){_hmState.open=true;head.style.cssText="display:flex;gap:6px;margin:0 0 8px;";}
+  var body=document.createElement("div");body.style.cssText=embed?"":"margin-bottom:18px;";wrap.appendChild(body);
+  function btn(t,on,fn){var b=document.createElement("button");b.className="btn";b.textContent=t;if(on)b.style.cssText="border-color:var(--accent);color:var(--accent);font-weight:700;";b.onclick=fn;ctl.appendChild(b);}
+  function draw(){
+    ctl.innerHTML="";body.innerHTML="";
+    if(!_hmState.open){
+      btn("SHOW HEATMAP",false,function(){_hmState.open=true;draw();});
+      var n=document.createElement("div");n.style.cssText="font-size:11px;color:var(--text3);";n.textContent="Every S&P 500 stock grouped by sector, coloured by the day's move. Loads on demand.";body.appendChild(n);
+      return;
+    }
+    btn("MARKET CAP",!_hmState.mono,function(){_hmState.mono=false;draw();});
+    btn("EQUAL SIZE",_hmState.mono,function(){_hmState.mono=true;draw();});
+    if(!embed)btn("HIDE",false,function(){_hmState.open=false;draw();});
+    var box=document.createElement("div");box.className="tradingview-widget-container";
+    box.style.cssText="width:100%;height:"+(embed?Math.max(320,Math.round(window.innerHeight*(isMobile()?0.84:0.92))-150)+"px":(isMobile()?"420px":"540px"))+";border:1px solid var(--border);border-radius:4px;overflow:hidden;";
+    var inner=document.createElement("div");inner.className="tradingview-widget-container__widget";inner.style.cssText="width:100%;height:100%;";box.appendChild(inner);
+    var sc=document.createElement("script");sc.type="text/javascript";sc.async=true;
+    sc.src="https://s3.tradingview.com/external-embedding/embed-widget-stock-heatmap.js";
+    sc.text=JSON.stringify({exchanges:[],dataSource:"SPX500",grouping:"sector",blockSize:"market_cap_basic",blockColor:"change",locale:"en",symbolUrl:"",colorTheme:"dark",hasTopBar:false,isDataSetEnabled:false,isZoomEnabled:true,hasSymbolTooltip:true,isMonoSize:!!_hmState.mono,width:"100%",height:"100%"});
+    box.appendChild(sc);body.appendChild(box);
+    var nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:6px;";
+    nt.textContent=(_hmState.mono?"Every stock gets the same tile, so small stocks stand out as much as the megacaps.":"Tile size follows market cap, like SPY.")+" TradingView widget, free data is about 15 minutes delayed.";
+    body.appendChild(nt);
+  }
+  draw();
+  return wrap;
+}
+
+// ─── POPUP: sectors table + heatmap in one big window (opened from the icon on the Analyst tab) ───
+function edgeHeatmapIcon(){
+  return '<svg width="18" height="18" viewBox="0 0 18 18" style="display:block"><rect x="1" y="1" width="9" height="9" fill="#00b862"/><rect x="11" y="1" width="6" height="5" fill="#00b862" opacity=".6"/><rect x="11" y="7" width="6" height="3" fill="#ff4444"/><rect x="1" y="11" width="5" height="6" fill="#ff4444" opacity=".7"/><rect x="7" y="11" width="10" height="6" fill="#00b862" opacity=".8"/></svg>';
+}
+function edgeSectorsPopup(){
+  var old=document.getElementById("sec-pop");if(old)old.remove();
+  var m=isMobile();
+  var ov=document.createElement("div");ov.id="sec-pop";
+  ov.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(2,5,13,.82);display:flex;align-items:center;justify-content:center;";
+  var bx=document.createElement("div");
+  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"92vw")+";height:"+(m?"100%":"92vh")+";";
+  var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
+  var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"S&P 500":"S&P 500 — Sectors & Heatmap";
+  var tabs=[["SECTORS"],["HEATMAP"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
+  var rb=document.createElement("button");rb.className="btn";rb.textContent="↻";rb.title="Refresh";rb.style.cssText="width:32px;height:32px;padding:0;";
+  var xb=document.createElement("button");xb.className="btn";xb.textContent="✕";xb.title="Close";xb.style.cssText="width:32px;height:32px;padding:0;";
+  hd.appendChild(ttl);tabs.forEach(function(b){hd.appendChild(b);});hd.appendChild(rb);hd.appendChild(xb);
+  var body=document.createElement("div");body.style.cssText="flex:1;min-height:0;overflow:auto;padding:12px 14px;";
+  var secEl=edgeSectorsPanel(true),hmEl=null,hmHost=document.createElement("div");hmHost.style.display="none";
+  body.appendChild(secEl);body.appendChild(hmHost);
+  function show(i){
+    tabs.forEach(function(b,k){b.style.cssText=(m?"padding:6px 9px;":"")+(k===i?"border-color:var(--accent);color:var(--accent);font-weight:700;":"");});
+    secEl.style.display=i===0?"":"none";hmHost.style.display=i===1?"":"none";
+    if(i===1&&!hmEl){hmEl=edgeHeatmapPanel(true);hmHost.appendChild(hmEl);}
+    rb.style.visibility=i===0?"visible":"hidden";
+  }
+  function close(){document.removeEventListener("keydown",onKey,true);ov.remove();}
+  function onKey(e){if(e.key==="Escape"){e.stopPropagation();close();}}
+  rb.onclick=function(){if(secEl._refresh)secEl._refresh();};
+  xb.onclick=close;
+  ov.addEventListener("click",function(e){if(e.target===ov)close();});
+  document.addEventListener("keydown",onKey,true);
+  bx.appendChild(hd);bx.appendChild(body);ov.appendChild(bx);document.body.appendChild(ov);
+  show(0);
+}
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";
@@ -16600,6 +16769,7 @@ function analystTab(){
   var dxyHead=div();dxyHead.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";
   dxyHead.textContent="Intermarket & Cross-Asset Correlations";
   dxyHeadRow.appendChild(dxyHead);
+  try{var hmBtn=h("button",{className:"btn"});hmBtn.title="S&P 500 sectors & heatmap";hmBtn.innerHTML=edgeHeatmapIcon();hmBtn.style.cssText=isM?"flex-shrink:0;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;":"flex-shrink:0;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;";hmBtn.onclick=function(){try{edgeSectorsPopup();}catch(e){_dbg(e);}};dxyHeadRow.appendChild(hmBtn);}catch(e){_dbg(e);}
   var rbtn=h("button",{className:"btn"});
   rbtn.textContent="↻";
   rbtn.title="Refresh";
