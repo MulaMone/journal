@@ -2794,7 +2794,7 @@ function alPushSay(j){
   var bad=(j.results||[]).filter(function(r){return r.status<200||r.status>=300;});
   if(j.sent&&!bad.length) return "Push accepted by the push service ("+j.sent+" device"+(j.sent>1?"s":"")+"). If nothing shows on the phone, it's the phone's settings.";
   var r=bad[0]||{};
-  return "Push NOT accepted: "+(r.host||"")+" answered "+r.status+(r.text?" - "+r.text:"")+".";
+  return "Push NOT accepted: "+(r.host||"")+" answered "+r.status+(r.text?" - "+r.text:"")+(r.sub?" [sub "+r.sub+", key "+r.k+"]":"")+".";
 }
 function alU8(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var r=atob(s),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++)o[i]=r.charCodeAt(i);return o;}
 function alEnablePush(){
