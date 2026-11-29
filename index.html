@@ -2727,21 +2727,25 @@ function alBadge(){
     else if(n===0&&navigator.clearAppBadge) navigator.clearAppBadge().catch(function(){});
   }catch(e){_dbg(e);}
 }
+// inside the Windows desktop app the browser notification API is blocked, so ask the app for a native Windows notification
+function alDesk(title,body){
+  try{
+    var TI=window.__TAURI_INTERNALS__;
+    if(TI&&TI.invoke) Promise.resolve(TI.invoke("plugin:notification|notify",{options:{title:title,body:body}})).catch(function(e){_dbg(e);});
+  }catch(e){_dbg(e);}
+}
 function alFire(a){
   var title=a.sym+(a.dir>0?" \u25B2 ":" \u25BC ")+alFmt(a.px),body=(a.dir>0?"Price reached ":"Price fell to ")+alFmt(a.px)+" \u00B7 now "+alFmt(a.hit)+" \u00B7 "+alTime();
   alToast(body,a.dir>0?"up":"down",title);
   alFn({action:"notify",title:title,body:body,tag:"al-"+a.id}).then(function(j){if(j&&j.devices)alPushWarn(j);}).catch(function(e){alToast("Couldn't reach the push server: "+(e&&e.message||e),"warn");});
   try{
-    if(ls("push_on","")!=="1"&&"Notification" in window&&Notification.permission==="granted"){
+    if(!window.__TAURI_INTERNALS__&&ls("push_on","")!=="1"&&"Notification" in window&&Notification.permission==="granted"){
       var o={body:body,tag:"al-"+a.id,renotify:true,data:{url:"./"}};
       if(navigator.serviceWorker&&navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(function(r){return r.showNotification(title,o);}).catch(function(){try{new Notification(title,o);}catch(e){}});
       else new Notification(title,o);
     }
   }catch(e){_dbg(e);}
-  try{ // inside the Windows desktop app the browser notification API is blocked, so ask the app for a native Windows notification
-    var TI=window.__TAURI_INTERNALS__;
-    if(TI&&TI.invoke) Promise.resolve(TI.invoke("plugin:notification|notify",{options:{title:title,body:body}})).catch(function(e){_dbg(e);});
-  }catch(e){_dbg(e);}
+  alDesk(title,body);
   alBadge();
 }
 // every tick from the chart feeds
@@ -2817,7 +2821,11 @@ function alCloudSync(){
     var before=JSON.stringify(local),merged=alMerge(local,cs.alerts||[],del);
     var wasDone={};local.forEach(function(x){if(x.done)wasDone[x.id]=1;});
     merged.forEach(function(x){ // fired by the server while we weren't looking
-      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen&&!document.hidden){x.seen=true;if(Date.now()-x.done<1800000)alToast("Fired while Edge was closed \u00B7 now "+alFmt(x.hit),x.dir>0?"up":"down",x.sym+(x.dir>0?" \u25B2 ":" \u25BC ")+alFmt(x.px));}
+      if(x.done&&!wasDone[x.id]&&x.by==="server"&&!x.seen){
+        var rec=Date.now()-x.done<1800000,tt=x.sym+(x.dir>0?" \u25B2 ":" \u25BC ")+alFmt(x.px),bb="Fired while Edge was closed \u00B7 now "+alFmt(x.hit);
+        if(rec) alDesk(tt,bb); // a minimized desktop window still gets the Windows notification
+        if(!document.hidden){x.seen=true;if(rec)alToast(bb,x.dir>0?"up":"down",tt);}
+      }
     });
     var after=JSON.stringify(merged);
     if(after!==before){alSave(merged,true);if(_al.att)try{_al.att.sync();}catch(e){_dbg(e);}alBadge();}
