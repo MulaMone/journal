@@ -2886,11 +2886,11 @@ document.addEventListener("visibilitychange",function(){
 // Called from the web chart each time a chart is built.
 function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
-  var lines=[],pills={},xp=null,xpT=0,dead=false,menu=null;
+  var lines=[],lineBy={},pills={},xp=null,xpT=0,dead=false,menu=null;
   function lastPx(){var v=_al.last[inst];if(isFinite(v))return v;v=getLast&&getLast();return isFinite(v)?v:NaN;}
   function mine(){return alList().filter(function(a){return a.inst===inst&&!a.done;});}
   function clearUI(){
-    lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];
+    lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];lineBy={};
     Object.keys(pills).forEach(function(k){var p=pills[k];if(p.parentNode)p.parentNode.removeChild(p);});pills={};
   }
   function arrow(dir){return dir>0?"\u25B2 ":"\u25BC ";}
@@ -2913,7 +2913,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
       var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
       if(p==null) return;
       var l=lastPx();
-      dragPx=p;d.style.top=(e.clientY-r.top)+"px";t.textContent=(isFinite(l)?arrow(p>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
+      dragPx=p;d.style.top=(e.clientY-r.top)+"px";try{if(lineBy[a.id])lineBy[a.id].applyOptions({price:Math.round(p*100)/100});}catch(er){_dbg(er);}t.textContent=(isFinite(l)?arrow(p>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
     });
     var end=function(){
       if(!drag) return;
@@ -2939,7 +2939,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     if(dead) return;
     clearUI();
     mine().forEach(function(a){
-      try{lines.push(series.createPriceLine({price:a.px,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""}));}catch(e){_dbg(e);}
+      try{lines.push(lineBy[a.id]=series.createPriceLine({price:a.px,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""}));}catch(e){_dbg(e);}
       pills[a.id]=mkPill(a);
     });
     place();
