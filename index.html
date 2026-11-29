@@ -2570,6 +2570,102 @@ function rangeImportSection(){
   return wrap;
 }
 
+// ─── AUTO 400R HISTORY IMPORT (desktop app) ───────────────────────────
+// The Edge desktop app watches edge_bars_export.csv (written by the NinjaTrader "NQ Bar History" indicator) and calls
+// window.edgeNtBars(csvText, fileMtimeMs) when it changes and again every ~30 s. After a contract roll — stored bars still
+// start on the old contract, the collector is already on the new one, and the file is for the new contract and reaches at
+// least as far as the stored bars — it imports the file with the same calls as IMPORT NOW. Anything else is left alone.
+var _rbFileBusy=false,_rbFileSeen="",_rbWaitS=60,_rbFoundShown=false,_rbMissingShown=false;
+function rbFileToast(msg,bad){
+  try{
+    var o=document.getElementById("rb-auto-toast");if(o)o.remove();
+    o=document.createElement("div");o.id="rb-auto-toast";o.textContent=msg;
+    o.style.cssText="position:fixed;right:16px;bottom:16px;max-width:360px;z-index:99990;background:var(--bg2,#0a1a33);color:var(--text,#e8f0ff);border:1px solid "+(bad?"var(--red,#ff5c5c)":"var(--accent,#00d4d4)")+";border-radius:4px;padding:10px 14px;font-family:'Courier New',monospace;font-size:11px;line-height:1.5;box-shadow:0 4px 18px #000a;";
+    document.body.appendChild(o);setTimeout(function(){if(o.parentNode)o.remove();},12000);
+  }catch(e){}
+}
+// "NQH7" -> month/year-digit rank within a decade-wrapping window; null when it is not an NQ contract code
+function rbCodeInfo(c){
+  var m=/^NQ([FGHJKMNQUVXZ])(\d{1,2})$/.exec(String(c||"").toUpperCase().replace(/[^A-Z0-9]/g,""));
+  if(!m)return null;
+  return {mon:"FGHJKMNQUVXZ".indexOf(m[1]),yr:parseInt(m[2].slice(-1),10),code:"NQ"+m[1]+m[2].slice(-1)};
+}
+// months from a to b (b later => positive), contracts are never more than a couple of years apart
+function rbCodeDelta(a,b){return ((b.yr-a.yr+10)%10)*12+(b.mon-a.mon);}
+function rbParseFile(txt){
+  var L=String(txt).replace(/\r/g,"").split("\n").filter(function(x){return x.trim();});
+  var hd=L.length?L[0].replace(/\s/g,"").toLowerCase():"";
+  if(hd!=="unix,open,high,low,close,done,contract")return {err:"not an Edge bar export with a contract column"};
+  var rows=[],code="";
+  for(var i=1;i<L.length;i++){
+    var p=L[i].split(","),t=parseInt(p[0],10),o=parseFloat(p[1]),h=parseFloat(p[2]),l=parseFloat(p[3]),c=parseFloat(p[4]);
+    if(!(t>0)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(c)||h<l)continue;
+    if(!code&&p[6])code=p[6].trim();
+    rows.push({t:t,o:o,h:h,l:l,c:c,done:p[5]!=="0"});
+  }
+  if(rows.length<2)return {err:"no usable bars"};
+  var prev=0;rows=rows.map(function(r){var t=r.t<=prev?prev+1:r.t;prev=t;return {t:t,o:r.o,h:r.h,l:r.l,c:r.c,done:r.done};});
+  return {rows:rows,code:code};
+}
+// the desktop app found no export file during a roll window (once per app start)
+window.edgeNtMissing=function(){
+  if(_rbMissingShown||_rbFoundShown)return;
+  _rbMissingShown=true;
+  rbFileToast("Contract roll window: no NinjaTrader 400R file found yet. Open the 400 chart with NQ Bar History in NinjaTrader.",true);
+};
+window.edgeNtBars=function(csv,mtime){
+  var key=String(mtime||"");
+  if(_rbFileBusy||!key||key===_rbFileSeen)return;
+  var res=rbParseFile(csv);
+  if(!res.err&&!_rbFoundShown){ // once per app start: proves the desktop app can see the file
+    _rbFoundShown=true;
+    var lt=res.rows[res.rows.length-1].t,when="";
+    try{when=" · last bar "+new Date((lt-etOffsetHoursAt(lt*1000)*3600)*1000).toISOString().slice(0,16).replace("T"," ")+" ET";}catch(e){}
+    rbFileToast("NinjaTrader 400R file found: "+(res.code||"no contract")+" · "+res.rows.length.toLocaleString()+" bars"+when);
+  }
+  try{if(localStorage.getItem("edge_rb_auto_mt")===key){_rbFileSeen=key;return;}}catch(e){}
+  if(res.err){_rbFileSeen=key;rbFileToast("400R file ignored: "+res.err+".",true);return;}
+  var fi=rbCodeInfo(res.code);
+  if(!fi){_rbFileSeen=key;rbFileToast("400R file ignored: contract '"+res.code+"' is not an NQ contract.",true);return;}
+  var fileLast=res.rows[res.rows.length-1].t;
+  _rbFileBusy=true; // held until this check (and the import, if any) is finished, so two pushes never overlap
+  var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY};
+  var base=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,code";
+  function done(persist){_rbFileSeen=key;if(persist){try{localStorage.setItem("edge_rb_auto_mt",key);}catch(e){}}}
+  Promise.all([
+    fetch(base+"&order=id.asc&limit=1",{headers:H}).then(function(r){return r.json();}),
+    fetch(base+"&order=id.desc&limit=1",{headers:H}).then(function(r){return r.json();})
+  ]).then(function(a){
+    var first=a[0]&&a[0][0],last=a[1]&&a[1][0];
+    if(!first||!last){done(false);return;} // nothing stored yet: first-time seeding stays manual (Settings → Data)
+    var fc=rbCodeInfo(first.code),lc=rbCodeInfo(last.code);
+    var bad=[first.code,last.code].filter(function(c){return c&&c!=="NQ=F"&&!rbCodeInfo(c);});
+    if(bad.length){done(false);rbFileToast("400R auto import skipped: stored contract tag '"+bad[0]+"' is not recognised.",true);return;}
+    // import only after a roll: the oldest stored bars are an older contract than the file, the newest are already the file's contract
+    if(!fc||rbCodeDelta(fc,fi)<=0){done(true);return;}                 // same contract (or history we cannot compare): nothing to do
+    if(!lc||rbCodeDelta(lc,fi)!==0){return;}                          // collector not on the new contract yet (or on its Yahoo fallback right now): look again later
+    if((+last.t)-fileLast>300){done(true);rbFileToast("NinjaTrader file for "+fi.code+" is older than the stored bars — reload the "+fi.code+" 400 chart so it writes a fresh file.",true);return;}
+    return _edgeToken().then(function(tok){
+      if(!tok)return; // not signed in right now: try again on the next push
+      function rpc(name,body){return fetch(SUPA_URL+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+tok,"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.ok?r.text():r.text().then(function(t){throw new Error(r.status===404?"setup missing — run range_import_setup.sql once in Supabase":(r.status+" "+t.slice(0,140)));});});}
+      var paused=false;
+      rbFileToast("Contract rolled to "+fi.code+" — importing its 400R history (about a minute)…");
+      return rpc("range_import_begin",{}).then(function(){
+        paused=true;
+        return new Promise(function(r){setTimeout(r,_rbWaitS*1000);});
+      }).then(function(){return rpc("range_import_commit",{p_code:fi.code,p_rows:res.rows});})
+      .then(function(){
+        try{localStorage.setItem("edge_rb_code",JSON.stringify(fi.code));}catch(e){}
+        done(true);rbFileToast("✓ Imported "+res.rows.length+" 400R bars as "+fi.code+". Reload Edge to see them.");
+      }).catch(function(e){
+        done(false);_dbg(e);
+        rbFileToast("400R auto import failed: "+(e&&e.message||e)+(paused?" — turning the collector back on…":""),true);
+        if(paused)return rpc("range_import_resume",{}).catch(function(){rbFileToast("Collector may still be paused — run the cron.schedule line from range_import_setup.sql.",true);});
+      });
+    });
+  }).catch(function(e){_dbg(e);}).then(function(){_rbFileBusy=false;}); // network trouble: the next push tries again
+};
+
 // ─── MARGS (contract specs + NinjaTrader day margins) ─────────────────
 // Day margins: NinjaTrader's published rates (per contract). These are the starting values; the market-calendar function replaces them (MARKET SCHEDULE).
 var MARGS_ASOF="2026-08-31";

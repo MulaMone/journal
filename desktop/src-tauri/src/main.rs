@@ -94,6 +94,106 @@ fn nt_link(app: tauri::AppHandle) {
     }
 }
 
+/// Where the NinjaTrader "NQ Bar History" indicator writes its export. EDGE_NT_EXPORT overrides the path.
+fn nt_export_path() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("EDGE_NT_EXPORT") {
+        return Some(std::path::PathBuf::from(p));
+    }
+    let p = std::path::PathBuf::from(std::env::var("USERPROFILE").ok()?)
+        .join("Documents")
+        .join("NinjaTrader 8")
+        .join("edge_bars_export.csv");
+    p.exists().then_some(p)
+}
+
+/// Days since 1970-01-01 for a calendar date.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// NQ expires on the third Friday of Mar/Jun/Sep/Dec and the volume moves to the next contract about a week earlier.
+/// The window runs from 14 days before expiry to 5 days after it. `today` is days since 1970-01-01.
+fn in_roll_window(today: i64) -> bool {
+    let y0 = 1970 + today / 365;
+    for y in (y0 - 1)..=(y0 + 1) {
+        for m in [3, 6, 9, 12] {
+            let first = days_from_civil(y, m, 1);
+            let weekday = (first + 4).rem_euclid(7); // 0 = Sunday (1970-01-01 was a Thursday)
+            let expiry = first + (5 - weekday).rem_euclid(7) + 14; // third Friday
+            if today >= expiry - 14 && today <= expiry + 5 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Hands the exported 400R bar file to the page (window.edgeNtBars) around a contract roll. The page decides whether to
+/// import. Outside the roll window this only looks at the date once an hour. Inside it, it checks the file every 30 s,
+/// sends it when it is new, repeats that for the first 2 minutes (a page that is still loading gets it), then every
+/// 10 minutes. Same one-way push as the trade link: no command for the web page to call, no file access for it.
+fn nt_bars_watch(app: tauri::AppHandle) {
+    let mut pushed_mtime: Option<std::time::SystemTime> = None;
+    let mut pushed_at: Option<Instant> = None;
+    let mut changed_at = Instant::now();
+    let mut window_since: Option<Instant> = None; // when the current roll window was first seen
+    let mut missing_told = false;
+    loop {
+        let now = std::time::SystemTime::now();
+        let today = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64 / 86400).unwrap_or(0);
+        if !in_roll_window(today) {
+            pushed_mtime = None;
+            pushed_at = None;
+            window_since = None;
+            missing_told = false;
+            std::thread::sleep(Duration::from_secs(3600));
+            continue;
+        }
+        let since = *window_since.get_or_insert_with(Instant::now);
+        'work: {
+            let found = nt_export_path().and_then(|p| std::fs::metadata(&p).ok().map(|m| (p, m)));
+            let Some((path, meta)) = found else {
+                // no file during a roll window: tell the page once, after it has had time to load
+                if !missing_told && since.elapsed() > Duration::from_secs(40) {
+                    push_to_page(&app, "try{window.edgeNtMissing&&window.edgeNtMissing();}catch(e){}".to_string());
+                    missing_told = true;
+                }
+                break 'work;
+            };
+            let Ok(mtime) = meta.modified() else { break 'work };
+            // only read a file that has been still for 5 s (the exporter may still be writing it)
+            let still = now.duration_since(mtime).map_or(false, |d| d >= Duration::from_secs(5));
+            if !still || meta.len() > 8_000_000 {
+                break 'work;
+            }
+            let new_file = pushed_mtime != Some(mtime);
+            if new_file {
+                changed_at = Instant::now();
+            }
+            let gap = if changed_at.elapsed() < Duration::from_secs(120) { Duration::from_secs(25) } else { Duration::from_secs(600) };
+            if !(new_file || pushed_at.map_or(true, |t| t.elapsed() >= gap)) {
+                break 'work;
+            }
+            let Ok(csv) = std::fs::read_to_string(&path) else { break 'work };
+            if !csv.starts_with("unix,open,high,low,close,done") {
+                break 'work;
+            }
+            let ms = mtime.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            let lit = serde_json::to_string(&csv).unwrap_or_default();
+            push_to_page(&app, format!("try{{window.edgeNtBars&&window.edgeNtBars({},{});}}catch(e){{}}", lit, ms));
+            pushed_at = Some(Instant::now());
+            pushed_mtime = Some(mtime);
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    }
+}
+
 const DESKTOP_FLAG: &str = "window.__EDGE_DESKTOP = true; window.__EDGE_TB = true;";
 
 /// Only letters/digits, so nothing odd can reach the child's command line.
@@ -192,6 +292,10 @@ fn main() {
             {
                 let h = app.handle().clone();
                 std::thread::spawn(move || nt_link(h));
+            }
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || nt_bars_watch(h));
             }
             let cfg = app.config().app.windows[0].clone();
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?
