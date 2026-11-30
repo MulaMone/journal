@@ -167,6 +167,8 @@ struct Shared {
     btc_ema_busy: bool,
     btc_tick: Option<(f64, i64)>, // latest Coinbase BTC-USD trade (price, unix seconds), from the websocket
     btc_ws_started: bool,
+    tp_atms: Vec<AtmInfo>, // ATM templates found by EdgeFeed (trade panel)
+    tp_accts: Vec<String>, // connected NinjaTrader accounts (trade panel)
 }
 
 enum Req {
@@ -1054,6 +1056,166 @@ fn send_cmd(shared: Arc<Mutex<Shared>>, ctx: egui::Context, path: String) {
             shared.lock().unwrap().toast = Some((msg, false, std::time::Instant::now()));
             ctx.request_repaint();
         }
+    });
+}
+
+// ───────────────────────── trade panel: entries with an ATM (Ctrl+B / Ctrl+S) ─────────────────────────
+/// Symbols EdgeFeed can place orders for (its NQ / ES / CL / GC / NG families).
+const TRADE_SYMS: [&str; 5] = ["NQ", "ES", "CL", "GC", "NG"];
+fn micro_of(sym: &str) -> &'static str {
+    match sym {
+        "NQ" => "MNQ",
+        "ES" => "MES",
+        "CL" => "MCL",
+        "GC" => "MGC",
+        "NG" => "MNG",
+        _ => "",
+    }
+}
+
+/// One ATM template as EdgeFeed reports it: name, total contracts, stop and target in points per bracket (0 / empty when the template could not be read).
+#[derive(Clone, Default, PartialEq)]
+struct AtmInfo {
+    n: String,
+    q: f64,
+    s: Vec<f64>,
+    t: Vec<f64>,
+}
+fn atm_text(a: &AtmInfo) -> String {
+    let join = |v: &Vec<f64>| v.iter().map(|x| format!("{}", (x * 100.0).round() / 100.0)).collect::<Vec<_>>().join(" / ");
+    let mut parts: Vec<String> = vec![];
+    if a.q > 0.0 {
+        parts.push(format!("{} contract{}", a.q, if a.q == 1.0 { "" } else { "s" }));
+    }
+    if !a.s.is_empty() {
+        parts.push(format!("Stop {} pts", join(&a.s)));
+    }
+    if !a.t.is_empty() {
+        parts.push(format!("Target {} pts", join(&a.t)));
+    }
+    parts.join("\n")
+}
+
+/// What the panel remembers between sessions: %LOCALAPPDATA%\EDGE\chart-cache\trade-panel.txt
+#[derive(Clone)]
+struct TradeCfg {
+    acct: String,
+    atm: String,
+    qty: u32,
+    micro: bool, // trade the micro contract (MNQ) instead of the one the EdgeFeed chart runs on (NQ)
+    show: bool,
+    x: f32,
+    y: f32,
+}
+impl Default for TradeCfg {
+    fn default() -> Self {
+        TradeCfg { acct: String::new(), atm: String::new(), qty: 1, micro: true, show: true, x: 24.0, y: 60.0 }
+    }
+}
+fn trade_cfg_path() -> PathBuf {
+    cache_dir().join("trade-panel.txt")
+}
+fn trade_cfg_load() -> TradeCfg {
+    let mut c = TradeCfg::default();
+    let Ok(t) = std::fs::read_to_string(trade_cfg_path()) else { return c };
+    for l in t.lines() {
+        let Some((k, v)) = l.split_once('=') else { continue };
+        match k {
+            "acct" => c.acct = v.to_string(),
+            "atm" => c.atm = v.to_string(),
+            "qty" => c.qty = v.parse::<u32>().unwrap_or(1).clamp(1, 100),
+            "micro" => c.micro = v != "0",
+            "show" => c.show = v != "0",
+            "x" => c.x = v.parse().unwrap_or(24.0),
+            "y" => c.y = v.parse().unwrap_or(60.0),
+            _ => {}
+        }
+    }
+    c
+}
+fn trade_cfg_save(c: &TradeCfg) {
+    let _ = std::fs::create_dir_all(cache_dir());
+    let _ = std::fs::write(
+        trade_cfg_path(),
+        format!("acct={}\natm={}\nqty={}\nmicro={}\nshow={}\nx={}\ny={}\n", c.acct, c.atm, c.qty, c.micro as u8, c.show as u8, c.x, c.y),
+    );
+}
+
+/// Keeps the ATM template list and the connected accounts fresh (EdgeFeed /atms and /balance). Quiet when EdgeFeed is not running.
+fn trade_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
+    let mut first = true;
+    loop {
+        std::thread::sleep(Duration::from_millis(if first { 700 } else { 3000 }));
+        first = false;
+        let sym = shared.lock().unwrap().ord_sym.clone();
+        if sym.is_empty() {
+            continue;
+        }
+        let get = |url: String| ureq::get(&url).timeout(Duration::from_secs(2)).call().ok().and_then(|r| r.into_json::<serde_json::Value>().ok());
+        let atms = get(format!("http://127.0.0.1:7881/atms?sym={sym}"));
+        let bal = get("http://127.0.0.1:7881/balance".to_string());
+        let mut changed = false;
+        if let Some(v) = atms {
+            let list: Vec<AtmInfo> = v["atms"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| {
+                            let nums = |k: &str| x[k].as_array().map(|a| a.iter().filter_map(|y| y.as_f64()).collect::<Vec<f64>>()).unwrap_or_default();
+                            Some(AtmInfo { n: x["n"].as_str()?.to_string(), q: x["q"].as_f64().unwrap_or(0.0), s: nums("s"), t: nums("t") })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut s = shared.lock().unwrap();
+            if s.tp_atms != list {
+                s.tp_atms = list;
+                changed = true;
+            }
+        }
+        if let Some(v) = bal {
+            let list: Vec<String> = v["accts"].as_array().map(|a| a.iter().filter_map(|x| x[0].as_str().map(|n| n.to_string())).collect()).unwrap_or_default();
+            let mut s = shared.lock().unwrap();
+            if s.tp_accts != list {
+                s.tp_accts = list;
+                changed = true;
+            }
+        }
+        if changed {
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// POST /place to EdgeFeed. The toast shows the answer and the whole round trip in ms.
+fn place_order(shared: Arc<Mutex<Shared>>, ctx: egui::Context, query: String, label: String) {
+    std::thread::spawn(move || {
+        let key = edge_key();
+        let url = format!("http://127.0.0.1:7881/place?{query}");
+        let t0 = std::time::Instant::now();
+        let mut rq = ureq::post(&url).timeout(Duration::from_secs(4));
+        if !key.is_empty() {
+            rq = rq.set("X-Edge-Key", &key);
+        }
+        let (ok, msg) = match rq.call() {
+            Ok(r) => {
+                let v = r.into_json::<serde_json::Value>().unwrap_or_default();
+                (v["ok"].as_bool().unwrap_or(false), v["err"].as_str().unwrap_or("NinjaTrader did not answer").to_string())
+            }
+            Err(ureq::Error::Status(_, r)) => {
+                let v = r.into_json::<serde_json::Value>().unwrap_or_default();
+                (false, v["err"].as_str().unwrap_or("NinjaTrader link refused the order").to_string())
+            }
+            Err(_) => (false, "Can't reach EdgeFeed in NinjaTrader".to_string()),
+        };
+        let text = if ok { format!("{label}  ·  {} ms", t0.elapsed().as_millis()) } else { msg.chars().take(110).collect::<String>() };
+        shared.lock().unwrap().toast = Some((text, ok, std::time::Instant::now()));
+        if ok {
+            wake_poll();
+            std::thread::sleep(Duration::from_millis(300));
+            wake_poll();
+        }
+        ctx.request_repaint();
     });
 }
 
@@ -2236,6 +2398,10 @@ struct App {
     swing_ext: bool,            // 400R: big swing lines run on until price hits them (off by default = NinjaTrader's own Swing plot)
     title_green: bool,          // window title bar currently painted green (futures feed live)
     px_seen: (String, String, usize, f64, f64, f64, std::time::Instant), // (sym, tf, bars, last close / high / low, when they last changed): no change for 10 min = market closed
+    tp: TradeCfg,                                       // trade panel choices (saved between sessions)
+    tp_saved: (String, String, u32, bool, bool, i32, i32), // what trade-panel.txt currently holds
+    tp_cmd: Option<u8>,                                 // B/Even (e), Reverse (r) or Flat (f) clicked in the panel; run by the same code as Alt+E / Alt+R / Alt+F
+    tp_cmd_now: Option<u8>,                             // the one being handled this frame
 }
 
 impl App {
@@ -2255,6 +2421,8 @@ impl App {
             let (sh4, ctx4) = (sh.clone(), ctx.clone());
             std::thread::spawn(move || order_poll(sh4, ctx4));
             std::thread::spawn(order_stream);
+            let (sh5, ctx5) = (sh.clone(), ctx.clone());
+            std::thread::spawn(move || trade_poll(sh5, ctx5));
             let tx3 = tx.clone();
             std::thread::spawn(move || worker(rx, tx3, sh, ctx, base, tok));
         }
@@ -2265,6 +2433,7 @@ impl App {
             std::thread::spawn(move || link_thread(out_rx, in_tx, ctx));
         }
         let link_id = format!("{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0));
+        let tp0 = trade_cfg_load();
         let app = App {
             link_tx,
             link_rx,
@@ -2314,6 +2483,10 @@ impl App {
             swing_ext: false,
             title_green: false,
             px_seen: (String::new(), String::new(), 0, 0.0, 0.0, 0.0, std::time::Instant::now()),
+            tp: tp0.clone(),
+            tp_saved: (tp0.acct.clone(), tp0.atm.clone(), tp0.qty, tp0.micro, tp0.show, tp0.x.round() as i32, tp0.y.round() as i32),
+            tp_cmd: None,
+            tp_cmd_now: None,
         };
         app.reload();
         app
@@ -2323,11 +2496,211 @@ impl App {
         let _ = self.tx.send(Req::Load { sym: self.sym.clone(), tf: self.tf.clone(), htf: HTFS[self.htf_i].0.to_string() });
         let _ = self.tx.send(Req::Htf { sym: self.sym.clone(), tf: HTFS[self.htf_i].0.to_string() });
     }
+
+    /// Ctrl+B / Ctrl+S and the panel's buttons: one entry through the chosen ATM, using the account, ATM and quantity saved in the TRADE panel.
+    fn trade_fire(&mut self, ctx: &egui::Context, buy: bool, limit: bool) {
+        let now = std::time::Instant::now();
+        let sh = self.shared.clone();
+        let say = |m: &str, ok: bool| {
+            sh.lock().unwrap().toast = Some((m.to_string(), ok, now));
+            ctx.request_repaint();
+        };
+        if !TRADE_SYMS.contains(&self.sym.as_str()) {
+            say("Trading works on NQ, ES, CL, GC and NG", false);
+            return;
+        }
+        if self.tp.acct.is_empty() {
+            say("Pick an account in the TRADE panel first", false);
+            return;
+        }
+        if self.tp.atm.is_empty() {
+            say("Pick an ATM in the TRADE panel first", false);
+            return;
+        }
+        let (src_nt, last) = {
+            let s = sh.lock().unwrap();
+            (s.src == "NT", s.main.last().map(|c| c.c).unwrap_or(0.0))
+        };
+        if limit && (!src_nt || last <= 0.0) {
+            say("Limit orders need the futures price (FUT)", false);
+            return;
+        }
+        let inst = if self.tp.micro { micro_of(&self.sym).to_string() } else { self.sym.clone() };
+        let qty = self.tp.qty.clamp(1, 100);
+        let query = format!(
+            "acct={}&sym={}&inst={}&side={}&qty={}&atm={}&type={}&px={}",
+            urlenc(&self.tp.acct),
+            self.sym,
+            inst,
+            if buy { "B" } else { "S" },
+            qty,
+            urlenc(&self.tp.atm),
+            if limit { "L" } else { "M" },
+            if limit { format!("{last:.5}") } else { "0".to_string() }
+        );
+        let label = format!("{} {} {}{}", if buy { "BUY" } else { "SELL" }, qty, inst, if limit { " limit" } else { "" });
+        say(&format!("{label}…"), true);
+        place_order(sh.clone(), ctx.clone(), query, label);
+    }
+
+    /// Writes the panel choices to disk when they changed (once the mouse is up, so a drag does not write the file on every frame). Runs every frame, panel shown or not.
+    fn trade_persist(&mut self, ctx: &egui::Context) {
+        let sig = (self.tp.acct.clone(), self.tp.atm.clone(), self.tp.qty, self.tp.micro, self.tp.show, self.tp.x.round() as i32, self.tp.y.round() as i32);
+        if sig != self.tp_saved && !ctx.input(|i| i.pointer.any_down()) {
+            trade_cfg_save(&self.tp);
+            self.tp_saved = sig;
+        }
+    }
+
+    /// The floating TRADE panel (toolbar TRADE button shows / hides it). It only holds the choices; Ctrl+B / Ctrl+S work with it hidden.
+    fn trade_panel(&mut self, ctx: &egui::Context) {
+        if !self.tp.show || !TRADE_SYMS.contains(&self.sym.as_str()) {
+            return;
+        }
+        let (atms, accts) = {
+            let s = self.shared.lock().unwrap();
+            (s.tp_atms.clone(), s.tp_accts.clone())
+        };
+        let sym = self.sym.clone();
+        let micro = micro_of(&sym);
+        let grey = rgb(0x96a5c3);
+        let mut cfg = self.tp.clone();
+        let mut fire: Option<(bool, bool)> = None;
+        let mut cmd: Option<u8> = None;
+        let frame = egui::Frame::new()
+            .fill(rgb(0x0a1424))
+            .stroke(Stroke::new(1.0, rgb(0x2a3a58)))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::same(10));
+        let resp = egui::Window::new("trade_panel")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .frame(frame)
+            .default_pos(Pos2::new(cfg.x, cfg.y))
+            .show(ctx, |ui| {
+                ui.set_width(216.0);
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 7.0);
+                ui.label(egui::RichText::new(format!("TRADE   {sym}")).strong().color(rgb(0xc9d6f0)));
+                ui.horizontal(|ui| {
+                    ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Acct").small().color(grey)));
+                    let shown = if cfg.acct.is_empty() { "pick account".to_string() } else { cfg.acct.clone() };
+                    egui::ComboBox::from_id_salt("tp_acct").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+                        for a in &accts {
+                            ui.selectable_value(&mut cfg.acct, a.clone(), a);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("ATM").small().color(grey)));
+                    let shown = if cfg.atm.is_empty() { "pick ATM".to_string() } else { cfg.atm.clone() };
+                    let before = cfg.atm.clone();
+                    egui::ComboBox::from_id_salt("tp_atm").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+                        for a in &atms {
+                            ui.selectable_value(&mut cfg.atm, a.n.clone(), &a.n);
+                        }
+                    });
+                    if cfg.atm != before {
+                        if let Some(a) = atms.iter().find(|a| a.n == cfg.atm) {
+                            if a.q >= 1.0 {
+                                cfg.qty = (a.q.round() as u32).clamp(1, 100); // the template's own size is the starting quantity
+                            }
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Qty").small().color(grey)));
+                    ui.add(egui::DragValue::new(&mut cfg.qty).range(1..=100).speed(0.1));
+                    ui.add_space(6.0);
+                    ui.selectable_value(&mut cfg.micro, false, sym.as_str());
+                    ui.selectable_value(&mut cfg.micro, true, micro);
+                });
+                let info = match atms.iter().find(|a| a.n == cfg.atm) {
+                    Some(a) => {
+                        let t = atm_text(a);
+                        if t.is_empty() { a.n.clone() } else { t }
+                    }
+                    None => "Pick an account and an ATM".to_string(),
+                };
+                egui::Frame::new().fill(rgb(0x060d1a)).stroke(Stroke::new(1.0, rgb(0x1a2a48))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new(info).small().color(grey));
+                });
+                ui.columns(2, |c| {
+                    let w = c[0].available_width();
+                    if c[0].add_sized([w, 32.0], egui::Button::new(egui::RichText::new("BUY").strong().color(rgb(0x041018))).fill(rgb(0x00e676))).clicked() {
+                        fire = Some((true, false));
+                    }
+                    if c[1].add_sized([w, 32.0], egui::Button::new(egui::RichText::new("SELL").strong().color(Color32::WHITE)).fill(rgb(0xff4444))).clicked() {
+                        fire = Some((false, false));
+                    }
+                });
+                ui.columns(2, |c| {
+                    let w = c[0].available_width();
+                    if c[0].add_sized([w, 24.0], egui::Button::new(egui::RichText::new("Buy limit").small().color(rgb(0x00e676)))).clicked() {
+                        fire = Some((true, true));
+                    }
+                    if c[1].add_sized([w, 24.0], egui::Button::new(egui::RichText::new("Sell limit").small().color(rgb(0xff4444)))).clicked() {
+                        fire = Some((false, true));
+                    }
+                });
+                ui.columns(3, |c| {
+                    let w = c[0].available_width();
+                    if c[0].add_sized([w, 24.0], egui::Button::new(egui::RichText::new("B/Even").small())).clicked() {
+                        cmd = Some(b'e');
+                    }
+                    if c[1].add_sized([w, 24.0], egui::Button::new(egui::RichText::new("Reverse").small())).clicked() {
+                        cmd = Some(b'r');
+                    }
+                    if c[2].add_sized([w, 24.0], egui::Button::new(egui::RichText::new("Flat").small())).clicked() {
+                        cmd = Some(b'f');
+                    }
+                });
+            });
+        if let Some(r) = resp {
+            let p = r.response.rect.min;
+            if (p.x - cfg.x).abs() > 0.5 || (p.y - cfg.y).abs() > 0.5 {
+                cfg.x = p.x;
+                cfg.y = p.y;
+            }
+        }
+        self.tp = cfg;
+        if let Some((b, l)) = fire {
+            self.trade_fire(ctx, b, l);
+        }
+        if cmd.is_some() {
+            self.tp_cmd = cmd;
+            ctx.request_repaint();
+        }
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Ctrl+B buys, Ctrl+S sells (market, through the ATM chosen in the TRADE panel). Works with the panel hidden; a held key does not repeat.
+        {
+            let (hb, hs) = ctx.input(|i| {
+                let (mut b, mut s) = (false, false);
+                for e in &i.events {
+                    if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = e {
+                        if modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                            if *key == egui::Key::B {
+                                b = true;
+                            }
+                            if *key == egui::Key::S {
+                                s = true;
+                            }
+                        }
+                    }
+                }
+                (b, s)
+            });
+            if hb != hs {
+                self.trade_fire(&ctx, hb, false);
+            }
+        }
+        self.tp_cmd_now = self.tp_cmd.take();
         // the title bar turns green while the futures (NinjaTrader) feed is the one on screen
         let nt_on = self.shared.lock().unwrap().src == "NT";
         if nt_on != self.title_green {
@@ -2472,6 +2845,14 @@ impl eframe::App for App {
                 }
                 if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
                     self.hide_nums = !self.hide_nums;
+                }
+                if TRADE_SYMS.contains(&self.sym.as_str()) {
+                    let on = self.tp.show;
+                    let txt = egui::RichText::new("TRADE").strong().color(if on { Color32::from_rgb(4, 16, 24) } else { Color32::from_rgb(150, 165, 195) });
+                    let resp = if on { ui.add(egui::Button::new(txt).fill(Color32::from_rgb(0, 230, 118))) } else { ui.selectable_label(false, txt) };
+                    if resp.on_hover_text("Show / hide the trade panel").clicked() {
+                        self.tp.show = !self.tp.show;
+                    }
                 }
                 if self.shared.lock().unwrap().src == "NT" {
                     ui.colored_label(Color32::from_rgb(0, 230, 118), "NT live");
@@ -3830,6 +4211,8 @@ impl eframe::App for App {
                 // hotkeys: Alt+C close the trade, Alt+R reverse it, Alt+E stop to break even, Alt+F flatten the account(s)
                 if !ctx.egui_wants_keyboard_input() && (!orders.is_empty() || !ents.is_empty()) {
                     let (kc, ke, kf, kr) = ctx.input(|i| (i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::C), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::E), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::F), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::R)));
+                    let pc = self.tp_cmd_now.take(); // B/Even, Reverse, Flat clicked in the TRADE panel
+                    let (kc, ke, kf, kr) = (kc || pc == Some(b'c'), ke || pc == Some(b'e'), kf || pc == Some(b'f'), kr || pc == Some(b'r'));
                     if (kc || ke || kf || kr) && self.close_sent.map_or(true, |t| t.elapsed() > Duration::from_millis(1500)) {
                         self.close_sent = Some(now_i);
                         if kc {
@@ -4237,6 +4620,11 @@ impl eframe::App for App {
             );
             ctx.request_repaint_after(Duration::from_millis(500));
         });
+        if self.tp_cmd_now.take().is_some() {
+            self.shared.lock().unwrap().toast = Some(("No open trade here".to_string(), false, std::time::Instant::now()));
+        }
+        self.trade_panel(&ctx);
+        self.trade_persist(&ctx);
     }
 }
 
