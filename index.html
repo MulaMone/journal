@@ -3150,7 +3150,7 @@ function secFetch(force){
   return _secInflight=fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
     return r.json().catch(function(){return {};}).then(function(j){
       if(!r.ok){var er=new Error(j&&(j.error||j.message)||("HTTP "+r.status));er.status=r.status;throw er;}
-      if(!j||!j.quotes) throw new Error("no quotes in the response");
+      if(!j||!j.quotes) throw new Error(j&&j.error?j.error:j&&j.rows?"sector-quotes is returning heat map data: redeploy the sector-quotes function from sector-quotes/index.ts":"no quotes in the response");
       _secCache={t:Date.now(),d:j};_secBackoff=0;return j;
     });
   }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
@@ -3222,7 +3222,7 @@ function edgeSectorsPanel(embed){
       if(dead) return;
       if(last){paint();var wn=document.createElement("div");wn.style.cssText="color:#ffab00;font-size:11px;padding:6px 0;flex:none;";wn.textContent="Showing the last good quotes: refresh failed ("+(e&&e.message||e)+"). Retrying.";body.insertBefore(wn,body.firstChild);return;}
       last=null;body.innerHTML="";var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
-      er.textContent="Sector quotes failed: "+(e&&e.message||e)+". Check that the sector-quotes function is deployed and FINNHUB_KEY is set.";body.appendChild(er);
+      er.textContent="Sector quotes failed: "+(e&&e.message||e)+". Check that the sector-quotes function is deployed.";body.appendChild(er);
     }).then(function(){
       if(dead) return;
       var closed=last&&last.quotes&&last.quotes.SPY&&last.quotes.SPY.age>3600;
