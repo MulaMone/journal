@@ -2388,6 +2388,7 @@ struct App {
     spacing: f32,
     right_idx: f32, // fractional index shown at the right edge of the plot
     seen_version: u64,
+    anch: Option<(usize, i64, i64, f32, f64)>, // last frame's series (bar count, first bar, last bar) and its right edge (index, time): keeps the view on the same time when a different series is swapped in
     has_token: bool,
     intraday: bool,
     show_fvg: bool,
@@ -2472,6 +2473,7 @@ impl App {
             spacing: 13.0,
             right_idx: 0.0,
             seen_version: 0,
+            anch: None,
             has_token,
             intraday: false,
             show_fvg: true,
@@ -2956,6 +2958,29 @@ impl eframe::App for App {
                 (s.main.clone(), s.daily.clone(), s.m5.clone(), s.htf.clone(), s.version)
             };
             let mut cs = cs;
+            // The view is kept as a bar INDEX. When a different series is swapped in without a view reset (saved candles replaced by NinjaTrader's longer
+            // history, the oldest bars trimmed...), that index points at another time: the chart jumped weeks back. Keep the right edge on the same TIME instead
+            // (and on the newest bar when it was there). Plain one-bar appends are left alone.
+            let ser_sig = (cs.len(), cs.first().map_or(0, |c| c.t), cs.last().map_or(0, |c| c.t));
+            if let (Some((pn, pf, _pl, pri, prt)), true) = (self.anch, ver == self.seen_version && !cs.is_empty()) {
+                if pn > 0 && (pf != ser_sig.1 || (ser_sig.0 as i64 - pn as i64).abs() > 3) {
+                    if pri >= pn as f32 - 1.5 {
+                        self.right_idx = (ser_sig.0 - 1) as f32 + (pri - (pn - 1) as f32); // was on the newest bar: stay there
+                    } else {
+                        let ps = TFS.iter().find(|t| t.0 == self.tf).map(|t| t.2).unwrap_or(300) as f64;
+                        let (f, l, k) = (cs[0].t as f64, cs[cs.len() - 1].t as f64, cs.len());
+                        self.right_idx = if prt <= f {
+                            ((prt - f) / ps) as f32
+                        } else if prt >= l {
+                            ((k - 1) as f64 + (prt - l) / ps) as f32
+                        } else {
+                            let i = cs.partition_point(|c| (c.t as f64) <= prt).clamp(1, k - 1);
+                            let (a, b) = (cs[i - 1].t as f64, cs[i].t as f64);
+                            ((i - 1) as f64 + if b > a { (prt - a) / (b - a) } else { 0.0 }) as f32
+                        };
+                    }
+                }
+            }
             // BTC live price: the Coinbase websocket tick is laid over the polled candles (updates the last one, opens the next bar on time)
             if self.sym == "BTC" {
                 let start = {
@@ -3252,6 +3277,7 @@ impl eframe::App for App {
                 }
             }
             self.right_idx = self.right_idx.clamp(2.0f32.min((n - 1) as f32), (n - 1) as f32 + (plot.width() / self.spacing - 2.0).max(RIGHT_GAP_BARS)); // keep at least ~2 bars on screen, like the web chart
+            self.anch = Some((ser_sig.0, ser_sig.1, ser_sig.2, self.right_idx, l_to_t(self.right_idx as f64)));
             // a view change made HERE (drag, wheel, arrows, double-click) goes out to linked windows
             if let Some(g) = self.link_g {
                 if (self.spacing - pre_sp).abs() > 1e-4 || (self.right_idx - pre_ri).abs() > 1e-4 {
