@@ -3960,8 +3960,9 @@ impl eframe::App for App {
                         continue;
                     }
                     let tan = 0xc9985a_u32;
-                    let ocol: u32 = if o.entry { tan } else if o.is_stop { 0xff4d4d } else { 0x2ee67a };
-                    let otxt: u32 = if o.is_stop { 0xff8a8a } else { 0x5cf59a };
+                    let stop_profit = o.is_stop && !o.entry && o.val.map_or(false, |(avg, kk)| (*px - avg) * kk >= 0.0); // stop past your entry = locked-in profit
+                    let ocol: u32 = if o.entry { tan } else if o.is_stop && !stop_profit { 0xff4d4d } else { 0x2ee67a };
+                    let otxt: u32 = if o.is_stop && !stop_profit { 0xff8a8a } else { 0x5cf59a };
                     let busy = self.ord_drag.as_ref().map_or(false, |d| d.0 == o.id);
                     if busy {
                         // faint line where the order still is, until you let go
