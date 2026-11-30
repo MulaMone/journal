@@ -196,6 +196,11 @@ fn nt_bars_watch(app: tauri::AppHandle) {
 
 const DESKTOP_FLAG: &str = "window.__EDGE_DESKTOP = true; window.__EDGE_TB = true;";
 
+/// External link windows have no EDGE title bar (the site's page is not ours), so draw a floating close button.
+/// It lives in a closed shadow root so the site's CSS cannot touch it. Clicking it navigates to a dummy host that
+/// `on_navigation` below catches and turns into a window close.
+const LINK_X: &str = r##"(function(){if(window.top!==window)return;function add(){if(document.getElementById('__edge_x_host'))return;var h=document.createElement('div');h.id='__edge_x_host';h.style.cssText='position:fixed;top:8px;right:8px;z-index:2147483647';var s=h.attachShadow({mode:'closed'});s.innerHTML='<button title="Close" style="all:initial;width:30px;height:30px;display:flex;align-items:center;justify-content:center;background:rgba(20,20,20,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:50%;font:16px/1 sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.5)">\u2715</button>';s.firstChild.onclick=function(){location.href='https://edge-close.invalid/';};(document.body||document.documentElement).appendChild(h);}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',add);else add();})();"##;
+
 /// Only letters/digits, so nothing odd can reach the child's command line.
 fn clean(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect()
@@ -315,14 +320,14 @@ fn main() {
                         url.set_query(Some(&q));
                         url.set_fragment(None);
                     }
-                    let (title, w, ht) = match url.query() {
+                    let (title, w, ht, is_link) = match url.query() {
                         Some(q) if q.contains("detached=1") && q.contains("tab=news") => {
-                            ("EDGE — News", 760.0, 920.0)
+                            ("EDGE — News", 760.0, 920.0, false)
                         }
                         Some(q) if q.contains("detached=1") && q.contains("tab=chart") => {
-                            ("EDGE — Chart", 1300.0, 850.0)
+                            ("EDGE — Chart", 1300.0, 850.0, false)
                         }
-                        _ => ("EDGE — Link", 1200.0, 850.0),
+                        _ => ("EDGE — Link", 1200.0, 850.0, true),
                     };
                     std::thread::spawn(move || {
                         let n = CHILD_COUNT.fetch_add(1, Ordering::SeqCst);
@@ -332,16 +337,25 @@ fn main() {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis())
                             .unwrap_or(0);
-                        let _ = WebviewWindowBuilder::new(
-                            &h,
-                            format!("child-{n}-{stamp}"),
-                            WebviewUrl::External(url),
-                        )
-                        .title(title)
-                        .decorations(false)
-                        .inner_size(w, ht)
-                        .initialization_script(DESKTOP_FLAG)
-                        .build();
+                        let label = format!("child-{n}-{stamp}");
+                        let mut b = WebviewWindowBuilder::new(&h, label.clone(), WebviewUrl::External(url))
+                            .title(title)
+                            .decorations(false)
+                            .inner_size(w, ht)
+                            .initialization_script(DESKTOP_FLAG);
+                        if is_link {
+                            let (h2, l2) = (h.clone(), label.clone());
+                            b = b.initialization_script(LINK_X).on_navigation(move |u| {
+                                if u.host_str() == Some("edge-close.invalid") {
+                                    if let Some(win) = h2.get_webview_window(&l2) {
+                                        let _ = win.destroy();
+                                    }
+                                    return false;
+                                }
+                                true
+                            });
+                        }
+                        let _ = b.build();
                     });
                     NewWindowResponse::Deny
                 })
