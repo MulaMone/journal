@@ -4005,7 +4005,14 @@ impl eframe::App for App {
                     } else if let Some((avg, kk)) = o.val {
                         // what this order is worth in dollars (position average to this level x contracts)
                         let txt = label_of(o.is_stop, (*px - avg) * kk, &pre);
-                        order_tag(&clip, lr, rgb(ocol), &txt, rgb(otxt), oqf.clone());
+                        if o.is_stop && (*px - avg) * kk >= 0.0 {
+                            // stop in profit (web chart look): dark plate, plain red outline, no accent stripe, white text
+                            tag_box(&clip, lr, rgb(0x0a1424));
+                            clip.rect_stroke(lr, 4.0, Stroke::new(1.5, rgb(0xff4d4d)), egui::StrokeKind::Inside);
+                            clip.text(Pos2::new(lr.left() + 12.0, lr.center().y), Align2::LEFT_CENTER, &txt, oqf.clone(), Color32::WHITE);
+                        } else {
+                            order_tag(&clip, lr, rgb(ocol), &txt, rgb(otxt), oqf.clone());
+                        }
                         // three-line grip: "drag me"
                         let gx = lr.right() - 24.0;
                         for i in 0..3 {
