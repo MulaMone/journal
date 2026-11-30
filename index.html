@@ -3142,16 +3142,18 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
 // ─── SECTORS vs SPY (Analyst tab) ───────────────────────────────
 // Quotes come from the Supabase function "sector-quotes" (Finnhub free key held server-side as FINNHUB_KEY).
 var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
-var _secCache={t:0,d:null};
+var _secCache={t:0,d:null},_secInflight=null,_secBackoff=0;
 function secFetch(force){
-  if(!force&&_secCache.d&&Date.now()-_secCache.t<20000) return Promise.resolve(_secCache.d);
-  return fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
+  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:55000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute and one refresh costs 13, so never hit it more than once a minute
+  if(_secInflight) return _secInflight;
+  if(Date.now()<_secBackoff&&_secCache.d) return Promise.resolve(_secCache.d); // after a 429, keep showing the last data until the wait is over
+  return _secInflight=fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
     return r.json().catch(function(){return {};}).then(function(j){
-      if(!r.ok) throw new Error(j&&(j.error||j.message)||("HTTP "+r.status));
+      if(!r.ok){var er=new Error(j&&(j.error||j.message)||("HTTP "+r.status));er.status=r.status;throw er;}
       if(!j||!j.quotes) throw new Error("no quotes in the response");
-      _secCache={t:Date.now(),d:j};return j;
+      _secCache={t:Date.now(),d:j};_secBackoff=0;return j;
     });
-  });
+  }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
 }
 function edgeSectorsPanel(embed){
   var wrap=document.createElement("div"),dead=false,timer=0,last=null;
@@ -3218,16 +3220,17 @@ function edgeSectorsPanel(embed){
     clearTimeout(timer);
     secFetch(force).then(function(j){last=j;if(!dead)paint();}).catch(function(e){
       if(dead) return;
+      if(last){paint();var wn=document.createElement("div");wn.style.cssText="color:#ffab00;font-size:11px;padding:6px 0;flex:none;";wn.textContent="Showing the last good quotes: refresh failed ("+(e&&e.message||e)+"). Retrying.";body.insertBefore(wn,body.firstChild);return;}
       last=null;body.innerHTML="";var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
       er.textContent="Sector quotes failed: "+(e&&e.message||e)+". Check that the sector-quotes function is deployed and FINNHUB_KEY is set.";body.appendChild(er);
     }).then(function(){
       if(dead) return;
       var closed=last&&last.quotes&&last.quotes.SPY&&last.quotes.SPY.age>3600;
-      timer=setTimeout(function(){
+      timer=setTimeout(function tt(){
         if(!wrap.isConnected){dead=true;return;}
-        if(document.hidden){load(false);return;}
-        load(true);
-      },closed?300000:30000);
+        if(document.hidden){timer=setTimeout(tt,closed?300000:60000);return;} // a background tab or phone does not poll Finnhub
+        load(false);
+      },closed?300000:60000);
     });
   }
   paint();load(false);
@@ -3235,6 +3238,103 @@ function edgeSectorsPanel(embed){
 }
 // ─── S&P 500 HEATMAP (TradingView free widget, ~15 min delayed for non-subscribers) ───
 var _hmState={open:false,mono:false};
+var _hmCache={t:0,d:null},_hmInflight=null;
+function hmFetch(force){
+  if(_hmCache.d&&Date.now()-_hmCache.t<(force?8000:55000)) return Promise.resolve(_hmCache.d);
+  if(_hmInflight) return _hmInflight;
+  return _hmInflight=fetch(SUPA_URL+"/functions/v1/heatmap-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
+    return r.json().catch(function(){return {};}).then(function(j){
+      if(!r.ok) throw new Error(j&&(j.error||j.message)||("HTTP "+r.status));
+      if(!j||!j.rows||!j.rows.length) throw new Error("no stocks in the response");
+      _hmCache={t:Date.now(),d:j};return j;
+    });
+  }).then(function(v){_hmInflight=null;return v;},function(e){_hmInflight=null;throw e;});
+}
+// squarified treemap: items need .v (size); sets item.r=[x,y,w,h]
+function hmSquarify(items,x,y,w,h){
+  var tot=0;items.forEach(function(i){tot+=i.v;});if(!(tot>0)||w<=0||h<=0) return;
+  var sc=w*h/tot;items.forEach(function(i){i.a=i.v*sc;});
+  var row=[],rem=items.slice(),X=x,Y=y,W=w,H=h;
+  function sum(r){var s=0;r.forEach(function(i){s+=i.a;});return s;}
+  function worst(r,side){var s=sum(r),mx=0,mn=1e18;r.forEach(function(i){if(i.a>mx)mx=i.a;if(i.a<mn)mn=i.a;});return Math.max(side*side*mx/(s*s),s*s/(side*side*mn));}
+  function lay(r){
+    var s=sum(r);
+    if(W>=H){var cw=s/H,yy=Y;r.forEach(function(i){var ih=i.a/cw;i.r=[X,yy,cw,ih];yy+=ih;});X+=cw;W-=cw;}
+    else{var rh=s/W,xx=X;r.forEach(function(i){var iw=i.a/rh;i.r=[xx,Y,iw,rh];xx+=iw;});Y+=rh;H-=rh;}
+  }
+  while(rem.length){
+    var side=Math.min(W,H),it=rem[0],nr=row.concat([it]);
+    if(!row.length||worst(nr,side)<=worst(row,side)){row=nr;rem.shift();}
+    else{lay(row);row=[];}
+  }
+  if(row.length) lay(row);
+}
+// live S&P 500 heat map drawn on a canvas from the heatmap-quotes function (TradingView's own widget serves the previous session's data)
+function hmOwn(host,hpx,nt){
+  var cv=document.createElement("canvas");cv.style.cssText="width:100%;height:100%;display:block;";host.appendChild(cv);
+  var tip=document.createElement("div");tip.style.cssText="position:absolute;pointer-events:none;display:none;z-index:5;background:#0a1424;border:1px solid #1e3d73;border-radius:4px;padding:7px 10px;font:12px 'Courier New',monospace;color:#e8f0ff;white-space:nowrap;box-shadow:0 4px 12px #000a;";host.appendChild(tip);
+  var data=null,tiles=[],secs=[],dead=false,W=0,H=0;
+  function col(c){var k=Math.max(-1,Math.min(1,c/3)),a=Math.abs(k);if(Math.abs(c)<0.05) return "#3a3f4b";var t=k>0?[20,160,90]:[205,50,55],b=[58,63,75];return "rgb("+Math.round(b[0]+(t[0]-b[0])*a)+","+Math.round(b[1]+(t[1]-b[1])*a)+","+Math.round(b[2]+(t[2]-b[2])*a)+")";}
+  function fmtCap(v){return v>=1e12?(v/1e12).toFixed(2)+"T":(v/1e9).toFixed(1)+"B";}
+  function build(){
+    W=host.clientWidth||800;H=host.clientHeight||hpx;
+    var by={};data.rows.forEach(function(r){var k=r[4];(by[k]=by[k]||{n:k,v:0,kids:[]});by[k].kids.push({r0:r,v:_hmState.mono?1:r[3]});by[k].v+=_hmState.mono?1:r[3];});
+    secs=Object.keys(by).map(function(k){return by[k];}).sort(function(a,b){return b.v-a.v;});
+    hmSquarify(secs,0,0,W,H);tiles=[];
+    secs.forEach(function(sc){
+      var hd=(sc.r[2]>70&&sc.r[3]>40)?16:0;
+      sc.kids.sort(function(a,b){return b.v-a.v;});
+      hmSquarify(sc.kids,sc.r[0]+1,sc.r[1]+hd+1,sc.r[2]-2,sc.r[3]-hd-2);
+      sc.kids.forEach(function(k){if(k.r) tiles.push(k);});
+    });
+  }
+  function paint(){
+    if(!data) return;
+    var dpr=window.devicePixelRatio||1,w=host.clientWidth||W,h=host.clientHeight||H;
+    if(Math.abs(w-W)>1||Math.abs(h-H)>1||!tiles.length) build();
+    cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+    var cx=cv.getContext("2d");cx.setTransform(dpr,0,0,dpr,0,0);cx.fillStyle="#000";cx.fillRect(0,0,W,H);
+    tiles.forEach(function(t){
+      var x=t.r[0],y=t.r[1],tw=t.r[2],th=t.r[3],c=t.r0[2];
+      cx.fillStyle=col(c);cx.fillRect(x,y,Math.max(0,tw-1),Math.max(0,th-1));
+      if(tw>30&&th>22){
+        var fs=Math.max(9,Math.min(22,Math.min(tw/4.2,th/2.6)));
+        cx.fillStyle="#fff";cx.textAlign="center";cx.textBaseline="middle";
+        cx.font="700 "+fs+"px sans-serif";
+        if(th>fs*2.3){cx.fillText(t.r0[0],x+tw/2,y+th/2-fs*0.55);cx.font="500 "+Math.max(8,fs*0.82)+"px sans-serif";cx.fillText((c>0?"+":"")+c.toFixed(2)+"%",x+tw/2,y+th/2+fs*0.62);}
+        else cx.fillText(t.r0[0],x+tw/2,y+th/2);
+      }
+    });
+    secs.forEach(function(sc){
+      if(sc.r[2]>70&&sc.r[3]>40){cx.fillStyle="#cfd8e8";cx.font="600 11px sans-serif";cx.textAlign="left";cx.textBaseline="middle";
+        var nm=sc.n,mw=sc.r[2]-8;while(nm.length>3&&cx.measureText(nm).width>mw) nm=nm.slice(0,-2);if(nm!==sc.n) nm+="…";
+        cx.fillText(nm,sc.r[0]+4,sc.r[1]+9);}
+    });
+    var d=new Date(data.t*1000),ts="";try{ts=d.toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"})+" ET";}catch(e){}
+    nt.textContent="Live from TradingView's scanner (about 15 minutes delayed). Updated "+ts+" · refreshes every minute.";
+  }
+  cv.addEventListener("mousemove",function(e){
+    var b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,f=null;
+    for(var i=0;i<tiles.length;i++){var r=tiles[i].r;if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){f=tiles[i];break;}}
+    if(!f){tip.style.display="none";return;}
+    var r0=f.r0;tip.textContent="";
+    var a=document.createElement("div");a.style.fontWeight="700";a.textContent=r0[0]+"  "+r0[5];
+    var c=document.createElement("div");c.style.color=r0[2]>=0?"#5cf59a":"#ff8a8a";c.textContent=r0[1].toFixed(2)+"   "+(r0[2]>0?"+":"")+r0[2].toFixed(2)+"%";
+    var m=document.createElement("div");m.style.color="#9fb6d6";m.textContent="Mkt cap "+fmtCap(r0[3])+" · "+r0[4];
+    tip.appendChild(a);tip.appendChild(c);tip.appendChild(m);tip.style.display="block";
+    tip.style.left=Math.min(Math.max(4,x+14),Math.max(4,W-tip.offsetWidth-6))+"px";tip.style.top=Math.min(y+14,Math.max(4,H-tip.offsetHeight-6))+"px";
+  });
+  cv.addEventListener("mouseleave",function(){tip.style.display="none";});
+  try{new ResizeObserver(function(){if(!dead) paint();}).observe(host);}catch(e){}
+  function tick(){
+    if(dead) return;
+    if(!host.isConnected){dead=true;return;}
+    if(document.hidden) return;
+    hmFetch(false).then(function(j){if(j!==data){data=j;tiles=[];paint();}}).catch(function(){nt.textContent="Refresh failed: showing the last data. Retrying.";});
+  }
+  var iv=setInterval(function(){if(dead||!host.isConnected){dead=true;clearInterval(iv);return;}tick();},60000);
+  return hmFetch(true).then(function(j){data=j;tiles=[];paint();});
+}
 function edgeHeatmapPanel(embed){
   var wrap=document.createElement("div");
   var head=document.createElement("div");
@@ -3253,7 +3353,10 @@ function edgeHeatmapPanel(embed){
     }
     btn("MARKET CAP",!_hmState.mono,function(){_hmState.mono=false;draw();});
     btn("EQUAL SIZE",_hmState.mono,function(){_hmState.mono=true;draw();});
+    btn("↻",false,function(){_hmCache.t=0;draw();});
     if(!embed)btn("HIDE",false,function(){_hmState.open=false;draw();});
+    function drawWidget(err){
+      var er=document.createElement("div");er.style.cssText="color:#ffab00;font-size:11px;margin:0 0 6px;";er.textContent="Live heat map unavailable ("+(err&&err.message||err)+"). Deploy the heatmap-quotes function; showing the TradingView widget, which lags by a session.";body.appendChild(er);
     var box=document.createElement("div");box.className="tradingview-widget-container";
     var hpx=embed?Math.max(320,Math.round(window.innerHeight*(isMobile()?1:0.92))-170):(isMobile()?420:540);
     box.style.cssText="position:relative;width:100%;height:"+hpx+"px;border:1px solid var(--border);border-radius:4px;overflow:hidden;";
@@ -3264,9 +3367,16 @@ function edgeHeatmapPanel(embed){
     box.appendChild(sc);
     var bd=document.createElement("div");bd.textContent="EDGE";bd.style.cssText="position:absolute;left:0;top:37px;width:32px;height:28px;box-sizing:border-box;z-index:5;background:#04101f;border:1px solid #00d4d4;border-radius:6px;display:flex;align-items:center;justify-content:center;font:900 8px Rye,'Courier New',serif;letter-spacing:.5px;color:#baffff;text-shadow:0 0 6px #00d4d4;";box.appendChild(bd);
     body.appendChild(box);
+    // Keep hover/zoom but stop the widget opening TradingView pages (logo, tiles, login): sandbox its iframe without popup/navigation rights.
+    try{new MutationObserver(function(ms,ob){var fr=box.querySelector("iframe");if(fr&&!fr.hasAttribute("sandbox")){ob.disconnect();var u=fr.src;fr.setAttribute("sandbox","allow-scripts allow-same-origin");if(u){fr.src="about:blank";setTimeout(function(){fr.src=u;},0);}}}).observe(box,{childList:true,subtree:true});}catch(e){}
     var nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:6px;";
     nt.textContent="Free data is about 15 minutes delayed.";
     body.appendChild(nt);
+    }
+    var hpx0=embed?Math.max(320,Math.round(window.innerHeight*(isMobile()?1:0.92))-170):(isMobile()?420:540);
+    var host=document.createElement("div");host.style.cssText="position:relative;width:100%;height:"+hpx0+"px;border:1px solid var(--border);border-radius:4px;overflow:hidden;background:#04101f;";body.appendChild(host);
+    var nt0=document.createElement("div");nt0.style.cssText="font-size:11px;color:var(--text3);margin-top:6px;";nt0.textContent="Loading…";body.appendChild(nt0);
+    hmOwn(host,hpx0,nt0).catch(function(e){host.remove();nt0.remove();drawWidget(e);});
   }
   draw();
   return wrap;
