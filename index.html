@@ -3316,6 +3316,22 @@ function edgeSectorsPopup(){
 var _hf={seen:0,btn:null,pop:null,timer:0,placeT:0};
 function hfSeenLoad(){try{_hf.seen=+(localStorage.getItem("edge_hf_seen")||0)||0;}catch(e){}}
 function hfSeenSave(){try{localStorage.setItem("edge_hf_seen",String(_hf.seen));}catch(e){}}
+// Cross-device "seen" marker: its own tiny cloud row (<sync id>__hfseen), highest timestamp wins. Opening the headlines on one
+// device raises it; every other device adopts it on its next check (12 s, and on resume) and drops the icon, so it never alerts twice.
+function hfSeenId(){return getSyncId()+"__hfseen";}
+function hfSeenSync(){
+  if(window._edgeDetached) return Promise.resolve();
+  return supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(hfSeenId())+"&select=settings")
+  .then(function(r){return r.json();})
+  .then(function(rows){
+    if(!Array.isArray(rows)) return;
+    var c=(rows.length&&rows[0].settings&&+rows[0].settings.hf_seen)||0;
+    if(c>_hf.seen){_hf.seen=c;hfSeenSave();}
+    else if(_hf.seen>c) return supaFetch("POST","edge_data",{user_id:hfSeenId(),trades:[],levels:[],week_levels:[],settings:{hf_seen:_hf.seen},updated_at:new Date().toISOString()});
+  })
+  .catch(_dbg)
+  .then(function(){hfRefresh();});
+}
 function hfHigh(){
   var cut=Date.now()-12*3600*1000;
   return (_nf.items||[]).filter(function(i){return i.tier===1&&i.ts>cut;}).sort(function(a,b){return b.ts-a.ts;});
@@ -3393,7 +3409,7 @@ function hfOpen(){
   p.appendChild(ft);
   document.body.appendChild(p);_hf.pop=p;
   var mx=items.reduce(function(a,i){return i.ts>a?i.ts:a;},0);
-  if(mx>_hf.seen){_hf.seen=mx;hfSeenSave();}
+  if(mx>_hf.seen){_hf.seen=mx;hfSeenSave();hfSeenSync();}
   hfRefresh();
   document.addEventListener("keydown",hfKey,true);
   setTimeout(function(){document.addEventListener("mousedown",hfOutside,true);document.addEventListener("touchstart",hfOutside,true);},0);
@@ -3412,12 +3428,15 @@ function hfInit(){
   b.addEventListener("click",function(e){e.stopPropagation();hfOpen();});
   tb.appendChild(b);_hf.btn=b;
   try{_nfInit();}catch(e){}
-  hfRefresh();
+  hfSeenSync(); // pulls the other devices' seen marker, then refreshes the icon
   setTimeout(hfPoll,2500);
   _hf.timer=setInterval(hfPoll,150000);
   _hf.placeT=setInterval(function(){if(_hf.btn&&_hf.btn.style.display!=="none")hfPlace();},3000);
   window.addEventListener("resize",hfPlace);
-  document.addEventListener("visibilitychange",function(){if(!document.hidden)hfPoll();});
+  document.addEventListener("visibilitychange",function(){if(!document.hidden){hfPoll();hfSeenSync();}});
+  window.addEventListener("focus",function(){if(!document.hidden)hfSeenSync();});
+  window.addEventListener("pageshow",function(){hfSeenSync();}); // iOS home-screen PWAs often skip visibilitychange
+  setInterval(function(){if(!document.hidden)hfSeenSync();},12000);
 }
 window.addEventListener("load",function(){setTimeout(hfInit,1500);});
 // ─── FX: risk gauge + currency strength + cross-rate grid (popup opened by the globe icon on the Analyst tab) ───
