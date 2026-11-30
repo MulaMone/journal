@@ -3092,6 +3092,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     }
     function lab(t){var d=document.createElement("div");d.className="lbl";d.textContent=t;m.appendChild(d);}
     if(pr!=null) row(AL_BELL,"Add alert at "+alFmt(pr),function(){addAt(pr);});
+    try{var ow=window._edgeTicket&&p!=null?window._edgeTicket.rowsFor(p):null;if(ow&&ow.length){ow.forEach(function(o){row(o.icon,o.text,o.fn);});var sp0=document.createElement("div");sp0.className="sep";m.appendChild(sp0);}}catch(e){}
     var L=levels();
     if(L.length){
       lab("KEY LEVELS");
@@ -11304,6 +11305,13 @@ function chartTab(){
             function clearL(){clearLines();labs=[];liveArr=[];rects=[];drag=null;pend=null;dropGhost();sigD="";}
             function dropGhost(){if(ghost){try{series.removePriceLine(ghost);}catch(e){}ghost=null;}}
             function showToast(msg,ok){toast={msg:msg,ok:ok};sigD="";setTimeout(function(){toast=null;sigD="";},4000);}
+            // what the order ticket (trade panel script) needs from this chart: pointer y <-> futures price (the CFD candles minus the live basis), the futures last price, the tick
+            window._edgeTk={sym:sym,div:chartDiv,tk:TK,
+              fut:function(y){var p=series.coordinateToPrice(y);return p==null?null:Math.max(TK,Math.round((p-curBs)/TK)*TK);},
+              toFut:function(p){return p==null?null:Math.max(TK,Math.round((p-curBs)/TK)*TK);},
+              y:function(fp){return series.priceToCoordinate(fp+curBs);},
+              last:function(){return curLast;},
+              axisW:function(){try{return chart.priceScale("right").width()||70;}catch(e){return 70;}}};
             // the futures price an order is drawn at: under the pointer while dragging, the dropped price while NinjaTrader catches up, else NinjaTrader's
             function dpx(o){if(drag&&drag.id===o.id) return drag.px;if(pend&&pend.id===o.id) return pend.px;return o.px;}
             function applyView(){
@@ -11485,7 +11493,7 @@ function chartTab(){
             var wu=function(e){if(drag||pressX) up(e.clientX,e.clientY);};
             var wtm=function(e){if(!drag) return;var t=e.touches[0];if(t){lt=t;e.preventDefault();move(t.clientY);}};
             var wte=function(e){if(!(drag||pressX)) return;var t=(e.changedTouches&&e.changedTouches[0])||lt;if(t) up(t.clientX,t.clientY);else{drag=null;pressX=null;dropGhost();applyView();}};
-            function cleanup(){window.removeEventListener("mousemove",wm);window.removeEventListener("mouseup",wu);window.removeEventListener("touchmove",wtm);window.removeEventListener("touchend",wte);window.removeEventListener("touchcancel",wte);}
+            function cleanup(){if(window._edgeTk&&window._edgeTk.div===chartDiv) window._edgeTk=null;window.removeEventListener("mousemove",wm);window.removeEventListener("mouseup",wu);window.removeEventListener("touchmove",wtm);window.removeEventListener("touchend",wte);window.removeEventListener("touchcancel",wte);}
             window.addEventListener("mousemove",wm);window.addEventListener("mouseup",wu);
             window.addEventListener("touchmove",wtm,{passive:false});window.addEventListener("touchend",wte);window.addEventListener("touchcancel",wte);
             chartDiv.addEventListener("touchstart",function(e){var t=e.touches[0];if(e.touches.length===1&&t){lt=t;down(t.clientX,t.clientY,e);}},{capture:true,passive:false});
@@ -11527,10 +11535,9 @@ function chartTab(){
                   live.push({k:"E",id:"E|"+q[0],px:q[3],usd:up2,name:(q[1]>0?"LONG ":"SHORT ")+q[2],acct:q[0]});
                 });
                 var _nw=Date.now();live=live.filter(function(o){return !(closing[o.acct]&&_nw-closing[o.acct]<2500);});
+                if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;}else curLast=null; // known with or without orders: the order ticket needs them
                 if(!live.length||!ds.length){clearL();return;}
                 var accSet={};live.forEach(function(o){accSet[o.acct]=1;});multi=Object.keys(accSet).length>1;
-                ds.sort(function(a,b){return a-b;});
-                curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;
                 liveArr=live;
                 // a move we sent: done once NinjaTrader shows the order there; after 4 s say it did not take
                 if(pend){
@@ -20218,6 +20225,120 @@ function lists(){
     if(sig!==listSig){listSig=sig;if(box){fill(selA,accts,cfg.acct,"pick account");fill(selM,["<none>"].concat(atms.map(function(a){return a.n;})),cfg.atm,"pick ATM");refreshUi();}}
   }).catch(function(){clearTimeout(tmo);up=false;}).then(function(){busy=false;});
 }
+
+// ── Orders at any price: a "+" rides the pointer on the chart (click it for a ticket), and the chart's right-click menu lists the orders that are valid at that price ──
+// Above the last futures price: Sell limit / Buy stop. Below it: Buy limit / Sell stop. Account, contract, quantity and ATM come from this panel.
+function tkApi(){var t=window._edgeTk;return (t&&t.div&&t.div.isConnected&&chartBase()&&up&&t.sym===sym()&&t.last()!=null)?t:null;}
+function fmtP(p,t){return p.toFixed(t.tk<0.01?3:2);}
+function tkOpts(px,last,t){
+  var d=px-last;
+  if(d>t.tk/2) return [{n:"Sell limit",buy:false,stop:false},{n:"Buy stop",buy:true,stop:true}];
+  if(d<-t.tk/2) return [{n:"Buy limit",buy:true,stop:false},{n:"Sell stop",buy:false,stop:true}];
+  return [];
+}
+function placeAt(buy,stop,px){
+  var t=tkApi(),s=sym();
+  if(!t){toast("NinjaTrader is not connected",false);return;}
+  if(!cfg.acct){toast("Pick an account in the TRADE panel first",false);return;}
+  if(!cfg.atm){toast("Pick an ATM in the TRADE panel first",false);return;}
+  var last=t.last(),h=t.tk/2,okSide=stop?(buy?px>last+h:px<last-h):(buy?px<last-h:px>last+h);
+  if(!okSide){toast("The price moved: that order is now on the wrong side of the market",false);return;}
+  var inst=ctPick(s),qty=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)),label=(buy?"BUY ":"SELL ")+qty+" "+inst+" "+(stop?"stop":"limit")+" @ "+fmtP(px,t)+(cfg.atm==="<none>"?" (no ATM)":"");
+  var t0=performance.now(),q="acct="+enc(cfg.acct)+"&sym="+s+"&inst="+inst+"&side="+(buy?"B":"S")+"&qty="+qty+"&atm="+(cfg.atm==="<none>"?"":enc(cfg.atm))+"&type="+(stop?"S":"L")+"&px="+px;
+  toast(label+"…",true);
+  fetch(BASE+"/place?"+q+edgeKey(),{method:"POST"}).then(function(r){return r.json().catch(function(){return {ok:false,err:"bad answer from the NinjaTrader link"};});}).then(function(j){
+    if(j&&j.ok) toast(label+"  ·  "+Math.round(performance.now()-t0)+" ms",true);
+    else{var m=(j&&j.err)||"NinjaTrader link refused";toast(/blocked/.test(m)?"Needs your key (%APPDATA%\\EdgeFeed\\key.txt)":(m.length>90?m.slice(0,90)+"…":m),false);}
+  }).catch(function(){toast("Can't reach EdgeFeed in NinjaTrader",false);});
+}
+window._edgeTicket={rowsFor:function(chartPrice){
+  var t=tkApi();if(!t) return null;
+  var fp=t.toFut(chartPrice);if(fp==null) return null;
+  var inst=ctPick(sym()),qn=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1));
+  return tkOpts(fp,t.last(),t).map(function(o){
+    return {icon:'<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+(o.buy?"#00e676":"#ff4444")+'"></span>',text:o.n+" at "+fmtP(fp,t)+"  ·  "+qn+" "+inst,fn:function(){placeAt(o.buy,o.stop,fp);}};
+  });
+}};
+var hv=null,tkBox=null,tkFp=null,tkTimer=0;
+function hvEnsure(div){
+  if(hv&&hv.line.parentNode===div) return;
+  if(hv){try{hv.line.remove();hv.plus.remove();hv.tag.remove();}catch(e){}}
+  var line=el("div"),plus=el("div",null,"+"),tag=el("div");
+  line.style.cssText="position:absolute;left:0;height:0;border-top:1px dashed #6b86b8;pointer-events:none;z-index:7;display:none";
+  plus.style.cssText="position:absolute;width:22px;height:22px;line-height:19px;text-align:center;font:600 17px 'Courier New',monospace;color:#fff;background:#0a1424;border:1.5px solid #e8f0ff;border-radius:4px;cursor:pointer;z-index:8;display:none";
+  tag.style.cssText="position:absolute;padding:2px 6px;font:12px 'Courier New',monospace;color:#fff;background:#1a3260;border-radius:3px;pointer-events:none;z-index:8;display:none";
+  div.appendChild(line);div.appendChild(plus);div.appendChild(tag);
+  hv={line:line,plus:plus,tag:tag,fp:null,div:div};
+  plus.addEventListener("mousedown",function(e){e.stopPropagation();e.preventDefault();});
+  plus.addEventListener("pointerdown",function(e){e.stopPropagation();});
+  plus.addEventListener("click",function(e){e.stopPropagation();e.preventDefault();if(hv.fp!=null) tkOpen(hv.fp);});
+  plus.addEventListener("mouseenter",function(){plus.style.background="#1a3260";});plus.addEventListener("mouseleave",function(){plus.style.background="#0a1424";});
+}
+function hvHide(){if(hv){hv.line.style.display=hv.plus.style.display=hv.tag.style.display="none";hv.fp=null;}}
+function hvMove(e){
+  var t=tkApi();
+  if(tkBox) return; // ticket open: its price line stays where it is
+  if(!t||e.buttons){hvHide();return;}
+  var d=t.div,r=d.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,aw=t.axisW(),W=d.clientWidth,H=d.clientHeight;
+  var tg=e.target;
+  if(x<0||x>W-aw||y<4||y>H-30||(tg&&tg.tagName==="CANVAS"&&tg.style.zIndex==="6")||(tg&&tg.closest&&(tg.closest(".al-menu")||tg.closest(".etp")))){hvHide();return;}
+  var fp=t.fut(y);if(fp==null){hvHide();return;}
+  hvEnsure(d);
+  hv.fp=fp;
+  hv.line.style.display=hv.plus.style.display=hv.tag.style.display="block";
+  hv.line.style.top=y+"px";hv.line.style.width=(W-aw)+"px";
+  hv.plus.style.left=(W-aw-34)+"px";hv.plus.style.top=(y-11)+"px";
+  hv.tag.textContent=fmtP(fp,t);hv.tag.style.left=(W-aw-34-8-hv.tag.offsetWidth)+"px";hv.tag.style.top=(y-10)+"px";
+}
+function tkClose(){
+  if(tkBox){try{tkBox.remove();}catch(e){}tkBox=null;}
+  clearInterval(tkTimer);tkTimer=0;tkFp=null;
+  document.removeEventListener("pointerdown",tkOff,true);document.removeEventListener("keydown",tkKey,true);
+  if(hv) hv.line.style.borderTopColor="#6b86b8";
+  hvHide();
+}
+function tkOff(e){if(tkBox&&!tkBox.contains(e.target)) tkClose();}
+function tkKey(e){if(e.key==="Escape") tkClose();}
+function tkOpen(fp){
+  var t=tkApi();if(!t) return;
+  tkClose();hvEnsure(t.div);
+  tkFp=fp;
+  var d=t.div,aw=t.axisW(),W=d.clientWidth,H=d.clientHeight,y0=t.y(fp)||0;
+  var box=el("div");
+  box.style.cssText="position:absolute;width:236px;box-sizing:border-box;padding:10px;background:#0a1424;border:1px solid #2a3a58;border-radius:8px;font:13px 'Courier New',monospace;color:#e8f0ff;z-index:9;left:"+Math.max(4,W-aw-256)+"px;top:"+Math.max(4,Math.min(y0-20,H-210))+"px";
+  ["mousedown","pointerdown","click","wheel","dblclick","contextmenu"].forEach(function(n){box.addEventListener(n,function(e){e.stopPropagation();});});
+  var pr=el("div");pr.style.cssText="display:flex;align-items:center;gap:8px;margin-bottom:8px";
+  var lb=el("span",null,"Price");lb.style.color="#96a5c3";
+  var inp=el("input");inp.value=fmtP(fp,t);inp.style.cssText="width:96px;height:28px;background:#000;color:#fff;border:1px solid #2a3a58;border-radius:4px;font:14px 'Courier New',monospace;padding:0 6px";
+  var df=el("span");df.style.cssText="color:#96a5c3;font-size:11px";
+  pr.appendChild(lb);pr.appendChild(inp);pr.appendChild(df);box.appendChild(pr);
+  var ob=el("div");box.appendChild(ob);
+  var ft=el("div");ft.style.cssText="color:#96a5c3;font-size:11px;margin-top:6px";
+  ft.textContent=(cfg.acct||"no account")+" · "+ctPick(sym())+" × "+(Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)))+" · "+(!cfg.atm?"no ATM chosen":cfg.atm==="<none>"?"no ATM":"ATM "+cfg.atm);
+  box.appendChild(ft);
+  function draw(){
+    var last=t.last();if(last==null){tkClose();return;}
+    df.textContent=(tkFp-last>=0?"+":"")+(tkFp-last).toFixed(2)+" pts";
+    ob.textContent="";
+    var o=tkOpts(tkFp,last,t);
+    if(!o.length){var m=el("div",null,"That is the last price. Pick a price above or below.");m.style.cssText="color:#ff8a8a;margin-bottom:6px";ob.appendChild(m);}
+    o.forEach(function(k){
+      var a=k.buy?"#00e676":"#ff4444",b=el("div",null,k.n);
+      b.style.cssText="cursor:pointer;background:#0a1424;border:1.5px solid "+a+";border-left-width:6px;border-radius:4px;padding:7px 10px;margin-bottom:6px;color:#fff;font-size:14px";
+      b.addEventListener("mouseenter",function(){b.style.background="#122340";});b.addEventListener("mouseleave",function(){b.style.background="#0a1424";});
+      b.addEventListener("click",function(){var px=tkFp;tkClose();placeAt(k.buy,k.stop,px);});
+      ob.appendChild(b);
+    });
+  }
+  inp.addEventListener("input",function(){var v=parseFloat(String(inp.value).replace(/,/g,""));if(v>0){tkFp=Math.round(v/t.tk)*t.tk;inp.style.borderColor="#2a3a58";draw();}else inp.style.borderColor="#ff4d4d";});
+  d.appendChild(box);tkBox=box;draw();
+  hv.plus.style.display=hv.tag.style.display="none";hv.line.style.display="block";hv.line.style.borderTopColor="#e8f0ff";
+  tkTimer=setInterval(function(){var tt=tkApi();if(!tt||!tkBox){tkClose();return;}var y=tt.y(tkFp);if(y!=null){hv.line.style.top=y+"px";hv.line.style.width=(tt.div.clientWidth-tt.axisW())+"px";}},100);
+  document.addEventListener("pointerdown",tkOff,true);document.addEventListener("keydown",tkKey,true);
+  setTimeout(function(){inp.focus();inp.select();},0);
+}
+document.addEventListener("mousemove",function(e){try{hvMove(e);}catch(x){}},true);
+
 setInterval(function(){try{layout();}catch(e){}},400);
 setInterval(function(){try{lists();}catch(e){}},3000);
 setTimeout(function(){try{layout();lists();}catch(e){}},800);

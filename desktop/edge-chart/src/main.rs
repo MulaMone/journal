@@ -1108,6 +1108,15 @@ fn atm_text(a: &AtmInfo) -> String {
     parts.join("\n")
 }
 
+/// The order ticket opened from the chart: a price picked on the chart (or typed), and the order types NinjaTrader accepts at that price.
+struct Tkt {
+    px: f64,        // futures price of the order
+    text: String,   // the price box
+    pos: Pos2,      // where the ticket sits (screen)
+    compact: bool,  // right-click menu: just the two order buttons, no price box
+    fresh: bool,    // first frame: the price box takes the keyboard
+}
+
 /// What the panel remembers between sessions: %LOCALAPPDATA%\EDGE\chart-cache\trade-panel.txt
 #[derive(Clone)]
 struct TradeCfg {
@@ -2423,6 +2432,7 @@ struct App {
     tp_saved: (String, String, u32, String, bool, i32, i32), // what trade-panel.txt currently holds
     tp_cmd: Option<u8>,                                 // B/Even (e), Reverse (r) or Flat (f) clicked in the panel; run by the same code as Alt+E / Alt+R / Alt+F
     tp_cmd_now: Option<u8>,                             // the one being handled this frame
+    tkt: Option<Tkt>,                                   // order ticket open on the chart (click the + on the crosshair, or right-click)
 }
 
 impl App {
@@ -2509,6 +2519,7 @@ impl App {
             tp_saved: (tp0.acct.clone(), tp0.atm.clone(), tp0.qty, tp0.ct.clone(), tp0.show, tp0.x.round() as i32, tp0.y.round() as i32),
             tp_cmd: None,
             tp_cmd_now: None,
+            tkt: None,
         };
         app.reload();
         app
@@ -2565,6 +2576,52 @@ impl App {
             if limit { format!("{last:.5}") } else { "0".to_string() }
         );
         let label = format!("{} {} {}{}{}", if buy { "BUY" } else { "SELL" }, qty, inst, if limit { " limit" } else { "" }, if self.tp.atm == NO_ATM { " (no ATM)" } else { "" });
+        say(&format!("{label}…"), true);
+        place_order(sh.clone(), ctx.clone(), query, label);
+    }
+
+    /// An order from the chart ticket: limit or stop at `px`, with the account, contract, quantity and ATM chosen in the TRADE panel.
+    /// `last_c` is the price on screen: a ticket left open while the market ran through its price is refused here (and again by EdgeFeed).
+    fn ticket_place(&mut self, ctx: &egui::Context, buy: bool, stop: bool, px: f64, last_c: f64) {
+        let now = std::time::Instant::now();
+        let sh = self.shared.clone();
+        let say = |m: &str, ok: bool| {
+            sh.lock().unwrap().toast = Some((m.to_string(), ok, now));
+            ctx.request_repaint();
+        };
+        if self.tp.acct.is_empty() {
+            say("Pick an account in the TRADE panel first", false);
+            return;
+        }
+        if self.tp.atm.is_empty() {
+            say("Pick an ATM in the TRADE panel first", false);
+            return;
+        }
+        let tk = tick_size(&self.sym);
+        let right_side = match (stop, buy) {
+            (true, true) => px > last_c + tk * 0.5,
+            (true, false) => px < last_c - tk * 0.5,
+            (false, true) => px < last_c - tk * 0.5,
+            (false, false) => px > last_c + tk * 0.5,
+        };
+        if !right_side {
+            say("The price moved: that order is now on the wrong side of the market", false);
+            return;
+        }
+        let inst = contract_pick(&self.sym, &self.tp.ct);
+        let qty = self.tp.qty.clamp(1, 100);
+        let query = format!(
+            "acct={}&sym={}&inst={}&side={}&qty={}&atm={}&type={}&px={}",
+            urlenc(&self.tp.acct),
+            self.sym,
+            inst,
+            if buy { "B" } else { "S" },
+            qty,
+            if self.tp.atm == NO_ATM { String::new() } else { urlenc(&self.tp.atm) },
+            if stop { "S" } else { "L" },
+            format!("{px:.5}")
+        );
+        let label = format!("{} {} {} {} @ {}{}", if buy { "BUY" } else { "SELL" }, qty, inst, if stop { "stop" } else { "limit" }, fmt_price(px, tk), if self.tp.atm == NO_ATM { " (no ATM)" } else { "" });
         say(&format!("{label}…"), true);
         place_order(sh.clone(), ctx.clone(), query, label);
     }
@@ -3231,7 +3288,8 @@ impl eframe::App for App {
                 }
             }
             {
-                let (l, r, sh) = ctx.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight), i.modifiers.shift));
+                let typing = self.tkt.is_some() && ctx.egui_wants_keyboard_input(); // arrow keys move the caret in the ticket's price box
+                let (l, r, sh) = ctx.input(|i| (!typing && i.key_pressed(egui::Key::ArrowLeft), !typing && i.key_pressed(egui::Key::ArrowRight), i.modifiers.shift));
                 let k = if sh { 5.0 } else { 1.0 };
                 if l {
                     self.right_idx -= k;
@@ -4497,6 +4555,115 @@ impl eframe::App for App {
                                 }
                             }
                         }
+                    }
+                }
+
+                // ═════════ new orders from the chart ═════════
+                // A: a "+" rides the crosshair at the right end of the plot; click it to open the ticket at that price.
+                // B: right-click anywhere in the plot opens the same ticket as a small menu.
+                // The ticket only offers what NinjaTrader accepts at that price: above the last price Sell limit / Buy stop, below it Buy limit / Sell stop.
+                // Account, contract, quantity and ATM come from the TRADE panel. Placed orders show as the waiting entry lines above (drag to move, X to cancel).
+                let can_enter = src_nt && TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up;
+                if !can_enter {
+                    self.tkt = None;
+                }
+                if can_enter {
+                    let ptr = ctx.input(|i| i.pointer.hover_pos());
+                    let idle = self.ord_drag.is_none() && !resp.dragged();
+                    let snap_px = |y: f32| ((p_of(y) / tk).round() * tk).max(tk);
+                    if self.tkt.is_none() && idle {
+                        // only over the chart itself: not under the TRADE panel or another floating window
+                        if let Some(pp) = ptr.filter(|p| plot.contains(*p) && ctx.layer_id_at(*p).map_or(true, |l| l.order == egui::Order::Background)) {
+                            let br = Rect::from_center_size(Pos2::new(plot.right() - 24.0, snapc(pp.y)), Vec2::splat(22.0));
+                            let bsp = ui.interact(br, egui::Id::new("tkt_plus"), Sense::click());
+                            let hot = bsp.hovered() || br.contains(pp);
+                            clip.rect_filled(br, 4.0, if hot { rgb(0x1a3260) } else { rgb(0x0a1424) });
+                            clip.rect_stroke(br, 4.0, Stroke::new(1.5, rgb(0xe8f0ff)), egui::StrokeKind::Inside);
+                            let bc = br.center();
+                            clip.line_segment([bc + Vec2::new(-5.0, 0.0), bc + Vec2::new(5.0, 0.0)], Stroke::new(2.0, Color32::WHITE));
+                            clip.line_segment([bc + Vec2::new(0.0, -5.0), bc + Vec2::new(0.0, 5.0)], Stroke::new(2.0, Color32::WHITE));
+                            if hot {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if bsp.clicked() {
+                                let px = snap_px(bc.y);
+                                self.tkt = Some(Tkt { px, text: fmt_price(px, tk), pos: Pos2::new(plot.right() - 270.0, bc.y), compact: false, fresh: true });
+                            } else if resp.secondary_clicked() {
+                                let px = snap_px(pp.y);
+                                self.tkt = Some(Tkt { px, text: fmt_price(px, tk), pos: pp + Vec2::new(10.0, 6.0), compact: true, fresh: false });
+                            }
+                        }
+                    }
+                    if let Some(mut t) = self.tkt.take() {
+                        let ty = y_of(t.px);
+                        if ty >= plot.top() && ty <= plot.bottom() {
+                            dash_h(&clip, plot.left(), plot.right(), snapc(ty), 4.0, 4.0, Stroke::new(hair.max(1.0), rgb(0xe8f0ff)));
+                            order_tag(&painter, Rect::from_min_size(Pos2::new(plot.right() + 2.0, ty - 12.0), Vec2::new(AXIS_W - 4.0, 24.0)), rgb(0xe8f0ff), &fmt_price(t.px, step), Color32::WHITE, FontId::monospace(13.0));
+                        }
+                        let grey = rgb(0x96a5c3);
+                        let foot = format!("{} · {} × {} · {}", if self.tp.acct.is_empty() { "no account" } else { self.tp.acct.as_str() }, contract_pick(&self.sym, &self.tp.ct), self.tp.qty.clamp(1, 100), if self.tp.atm.is_empty() { "no ATM chosen".to_string() } else if self.tp.atm == NO_ATM { "no ATM".to_string() } else { format!("ATM {}", self.tp.atm) });
+                        let pos = Pos2::new(t.pos.x.clamp(plot.left() + 4.0, (plot.right() - 250.0).max(plot.left() + 4.0)), t.pos.y.clamp(plot.top() + 4.0, (plot.bottom() - 190.0).max(plot.top() + 4.0)));
+                        let mut keep = true;
+                        let mut fire: Option<(bool, bool)> = None;
+                        let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(8.0).inner_margin(egui::Margin::same(10));
+                        let area = egui::Area::new(egui::Id::new("tkt_area")).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |u| {
+                            frame.show(u, |u| {
+                                u.set_width(236.0);
+                                if t.compact {
+                                    u.label(egui::RichText::new(format!("{}   {:+.2} pts", fmt_price(t.px, tk), t.px - last.c)).monospace().size(14.0).color(Color32::WHITE));
+                                } else {
+                                    u.horizontal(|u| {
+                                        u.label(egui::RichText::new("Price").monospace().color(grey));
+                                        let r = u.add(egui::TextEdit::singleline(&mut t.text).desired_width(96.0).font(FontId::monospace(14.0)));
+                                        if t.fresh {
+                                            r.request_focus();
+                                            t.fresh = false;
+                                        }
+                                        if r.changed() {
+                                            if let Ok(v) = t.text.trim().replace(',', "").parse::<f64>() {
+                                                if v > 0.0 {
+                                                    t.px = (v / tk).round() * tk;
+                                                }
+                                            }
+                                        }
+                                        u.label(egui::RichText::new(format!("{:+.2} pts", t.px - last.c)).monospace().size(12.0).color(grey));
+                                    });
+                                }
+                                u.add_space(6.0);
+                                let d = t.px - last.c;
+                                let opts: Vec<(&str, bool, bool)> = if d > tk * 0.5 {
+                                    vec![("Sell limit", false, false), ("Buy stop", true, true)]
+                                } else if d < -tk * 0.5 {
+                                    vec![("Buy limit", true, false), ("Sell stop", false, true)]
+                                } else {
+                                    vec![]
+                                };
+                                if opts.is_empty() {
+                                    u.label(egui::RichText::new("That is the last price. Pick a price above or below.").size(13.0).color(rgb(0xff8a8a)));
+                                }
+                                for (name, buy, stop) in opts {
+                                    let acc = if buy { rgb(0x00e676) } else { rgb(0xff4444) };
+                                    let b = egui::Button::new(egui::RichText::new(name).monospace().size(14.0).color(Color32::WHITE)).fill(rgb(0x0a1424)).stroke(Stroke::new(1.5, acc)).min_size(Vec2::new(u.available_width(), 30.0));
+                                    if u.add(b).clicked() {
+                                        fire = Some((buy, stop));
+                                    }
+                                }
+                                u.add_space(2.0);
+                                u.label(egui::RichText::new(&foot).monospace().size(11.0).color(grey));
+                            });
+                        });
+                        let over_tkt = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p));
+                        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !over_tkt) {
+                            keep = false;
+                        }
+                        if let Some((buy, stop)) = fire {
+                            self.ticket_place(&ctx, buy, stop, t.px, last.c);
+                            keep = false;
+                        }
+                        if keep {
+                            self.tkt = Some(t);
+                        }
+                        ctx.request_repaint();
                     }
                 }
             }
