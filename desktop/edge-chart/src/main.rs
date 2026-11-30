@@ -1062,6 +1062,8 @@ fn send_cmd(shared: Arc<Mutex<Shared>>, ctx: egui::Context, path: String) {
 
 // ───────────────────────── trade panel: entries with an ATM (Ctrl+B / Ctrl+S) ─────────────────────────
 /// Symbols EdgeFeed can place orders for (its NQ / ES / CL / GC / NG families).
+/// Panel choice meaning "no ATM": entry only. "<" cannot be in a Windows file name, so it never clashes with a template.
+const NO_ATM: &str = "<none>";
 const TRADE_SYMS: [&str; 5] = ["NQ", "ES", "CL", "GC", "NG"];
 /// Contracts tradable per family: full size, micro (the default, index 1), then the nano / mini variants.
 fn contracts_of(sym: &str) -> &'static [&'static str] {
@@ -2556,11 +2558,11 @@ impl App {
             inst,
             if buy { "B" } else { "S" },
             qty,
-            urlenc(&self.tp.atm),
+            if self.tp.atm == NO_ATM { String::new() } else { urlenc(&self.tp.atm) },
             if limit { "L" } else { "M" },
             if limit { format!("{last:.5}") } else { "0".to_string() }
         );
-        let label = format!("{} {} {}{}", if buy { "BUY" } else { "SELL" }, qty, inst, if limit { " limit" } else { "" });
+        let label = format!("{} {} {}{}{}", if buy { "BUY" } else { "SELL" }, qty, inst, if limit { " limit" } else { "" }, if self.tp.atm == NO_ATM { " (no ATM)" } else { "" });
         say(&format!("{label}…"), true);
         place_order(sh.clone(), ctx.clone(), query, label);
     }
@@ -2616,9 +2618,10 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("ATM").small().color(grey)));
-                    let shown = if cfg.atm.is_empty() { "pick ATM".to_string() } else { cfg.atm.clone() };
+                    let shown = if cfg.atm.is_empty() { "pick ATM".to_string() } else if cfg.atm == NO_ATM { "No ATM".to_string() } else { cfg.atm.clone() };
                     let before = cfg.atm.clone();
                     egui::ComboBox::from_id_salt("tp_atm").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut cfg.atm, NO_ATM.to_string(), "No ATM");
                         for a in &atms {
                             ui.selectable_value(&mut cfg.atm, a.n.clone(), &a.n);
                         }
@@ -2644,6 +2647,7 @@ impl App {
                     });
                 });
                 let info = match atms.iter().find(|a| a.n == cfg.atm) {
+                    _ if cfg.atm == NO_ATM => "No ATM\nEntry only, no stop or target".to_string(),
                     Some(a) => {
                         let t = atm_text(a);
                         if t.is_empty() { a.n.clone() } else { t }

@@ -20089,9 +20089,9 @@ function place(buy,lim){
   if(!up){toast("NinjaTrader is not connected",false);return;}
   if(!cfg.acct){toast("Pick an account in the TRADE panel first",false);return;}
   if(!cfg.atm){toast("Pick an ATM in the TRADE panel first",false);return;}
-  var inst=ctPick(s),qty=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)),label=(buy?"BUY ":"SELL ")+qty+" "+inst+(lim?" limit":"");
+  var inst=ctPick(s),qty=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)),label=(buy?"BUY ":"SELL ")+qty+" "+inst+(lim?" limit":"")+(cfg.atm==="<none>"?" (no ATM)":"");
   function go(px){
-    var t0=performance.now(),q="acct="+enc(cfg.acct)+"&sym="+s+"&inst="+inst+"&side="+(buy?"B":"S")+"&qty="+qty+"&atm="+enc(cfg.atm)+"&type="+(lim?"L":"M")+"&px="+(px||0);
+    var t0=performance.now(),q="acct="+enc(cfg.acct)+"&sym="+s+"&inst="+inst+"&side="+(buy?"B":"S")+"&qty="+qty+"&atm="+(cfg.atm==="<none>"?"":enc(cfg.atm))+"&type="+(lim?"L":"M")+"&px="+(px||0);
     toast(label+"…",true);
     fetch(BASE+"/place?"+q+edgeKey(),{method:"POST"}).then(function(r){return r.json().catch(function(){return {ok:false,err:"bad answer from the NinjaTrader link"};});}).then(function(j){
       if(j&&j.ok) toast(label+"  ·  "+Math.round(performance.now()-t0)+" ms",true);
@@ -20148,7 +20148,7 @@ function find(n){for(var i=0;i<atms.length;i++){if(atms[i].n===n) return atms[i]
 function fill(sel,items,cur,ph){
   sel.innerHTML="";
   var o0=el("option",null,ph);o0.value="";sel.appendChild(o0);
-  items.forEach(function(v){var o=el("option",null,v);o.value=v;sel.appendChild(o);});
+  items.forEach(function(v){var o=el("option",null,v==="<none>"?"No ATM":v);o.value=v;sel.appendChild(o);});
   sel.value=items.indexOf(cur)>=0?cur:"";
 }
 function refreshUi(){
@@ -20157,8 +20157,8 @@ function refreshUi(){
   var cur=ctPick(s);cbS.textContent="";
   (CTS[s]||[]).forEach(function(c){var o=el("option",null,c);o.value=c;cbS.appendChild(o);});
   cbS.value=cur;
-  info.textContent=atmText(find(cfg.atm));
-  pillT.textContent="TRADE "+s+" "+(cfg.atm||"no ATM");
+  info.textContent=cfg.atm==="<none>"?"No ATM\nEntry only, no stop or target":atmText(find(cfg.atm));
+  pillT.textContent="TRADE "+s+" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"));
   if(document.activeElement!==qty) qty.value=cfg.qty;
 }
 function build(){
@@ -20215,7 +20215,7 @@ function lists(){
     clearTimeout(tmo);up=true;
     atms=(rs[0]&&rs[0].atms)||[];accts=((rs[1]&&rs[1].accts)||[]).map(function(a){return a[0];});
     var sig=JSON.stringify([atms,accts,cfg.acct,cfg.atm]);
-    if(sig!==listSig){listSig=sig;if(box){fill(selA,accts,cfg.acct,"pick account");fill(selM,atms.map(function(a){return a.n;}),cfg.atm,"pick ATM");refreshUi();}}
+    if(sig!==listSig){listSig=sig;if(box){fill(selA,accts,cfg.acct,"pick account");fill(selM,["<none>"].concat(atms.map(function(a){return a.n;})),cfg.atm,"pick ATM");refreshUi();}}
   }).catch(function(){clearTimeout(tmo);up=false;}).then(function(){busy=false;});
 }
 setInterval(function(){try{layout();}catch(e){}},400);
