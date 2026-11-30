@@ -1062,15 +1062,24 @@ fn send_cmd(shared: Arc<Mutex<Shared>>, ctx: egui::Context, path: String) {
 // ───────────────────────── trade panel: entries with an ATM (Ctrl+B / Ctrl+S) ─────────────────────────
 /// Symbols EdgeFeed can place orders for (its NQ / ES / CL / GC / NG families).
 const TRADE_SYMS: [&str; 5] = ["NQ", "ES", "CL", "GC", "NG"];
-fn micro_of(sym: &str) -> &'static str {
+/// Contracts tradable per family: full size, micro (the default, index 1), then the nano / mini variants.
+fn contracts_of(sym: &str) -> &'static [&'static str] {
     match sym {
-        "NQ" => "MNQ",
-        "ES" => "MES",
-        "CL" => "MCL",
-        "GC" => "MGC",
-        "NG" => "MNG",
-        _ => "",
+        "NQ" => &["NQ", "MNQ", "NNQ"],
+        "ES" => &["ES", "MES", "NES"],
+        "CL" => &["CL", "MCL", "QM"],
+        "GC" => &["GC", "MGC", "1OZ", "QO"],
+        "NG" => &["NG", "MNG", "QG"],
+        _ => &[],
     }
+}
+/// The saved choice if it belongs to this family, else the micro.
+fn cfg0_ct(c: &TradeCfg) -> String {
+    c.ct.clone()
+}
+fn contract_pick(sym: &str, ct: &str) -> String {
+    let l = contracts_of(sym);
+    if l.contains(&ct) { ct.to_string() } else { l.get(1).copied().unwrap_or("").to_string() }
 }
 
 /// One ATM template as EdgeFeed reports it: name, total contracts, stop and target in points per bracket (0 / empty when the template could not be read).
@@ -1102,14 +1111,14 @@ struct TradeCfg {
     acct: String,
     atm: String,
     qty: u32,
-    micro: bool, // trade the micro contract (MNQ) instead of the one the EdgeFeed chart runs on (NQ)
+    ct: String, // contract to trade (e.g. MNQ, NNQ); empty or not in the symbol's family = the micro
     show: bool,
     x: f32,
     y: f32,
 }
 impl Default for TradeCfg {
     fn default() -> Self {
-        TradeCfg { acct: String::new(), atm: String::new(), qty: 1, micro: true, show: true, x: 24.0, y: 60.0 }
+        TradeCfg { acct: String::new(), atm: String::new(), qty: 1, ct: String::new(), show: true, x: 24.0, y: 60.0 }
     }
 }
 fn trade_cfg_path() -> PathBuf {
@@ -1124,7 +1133,7 @@ fn trade_cfg_load() -> TradeCfg {
             "acct" => c.acct = v.to_string(),
             "atm" => c.atm = v.to_string(),
             "qty" => c.qty = v.parse::<u32>().unwrap_or(1).clamp(1, 100),
-            "micro" => c.micro = v != "0",
+            "ct" => c.ct = v.to_string(),
             "show" => c.show = v != "0",
             "x" => c.x = v.parse().unwrap_or(24.0),
             "y" => c.y = v.parse().unwrap_or(60.0),
@@ -1137,7 +1146,7 @@ fn trade_cfg_save(c: &TradeCfg) {
     let _ = std::fs::create_dir_all(cache_dir());
     let _ = std::fs::write(
         trade_cfg_path(),
-        format!("acct={}\natm={}\nqty={}\nmicro={}\nshow={}\nx={}\ny={}\n", c.acct, c.atm, c.qty, c.micro as u8, c.show as u8, c.x, c.y),
+        format!("acct={}\natm={}\nqty={}\nct={}\nshow={}\nx={}\ny={}\n", c.acct, c.atm, c.qty, c.ct, c.show as u8, c.x, c.y),
     );
 }
 
@@ -2399,7 +2408,7 @@ struct App {
     title_green: bool,          // window title bar currently painted green (futures feed live)
     px_seen: (String, String, usize, f64, f64, f64, std::time::Instant), // (sym, tf, bars, last close / high / low, when they last changed): no change for 10 min = market closed
     tp: TradeCfg,                                       // trade panel choices (saved between sessions)
-    tp_saved: (String, String, u32, bool, bool, i32, i32), // what trade-panel.txt currently holds
+    tp_saved: (String, String, u32, String, bool, i32, i32), // what trade-panel.txt currently holds
     tp_cmd: Option<u8>,                                 // B/Even (e), Reverse (r) or Flat (f) clicked in the panel; run by the same code as Alt+E / Alt+R / Alt+F
     tp_cmd_now: Option<u8>,                             // the one being handled this frame
 }
@@ -2484,7 +2493,7 @@ impl App {
             title_green: false,
             px_seen: (String::new(), String::new(), 0, 0.0, 0.0, 0.0, std::time::Instant::now()),
             tp: tp0.clone(),
-            tp_saved: (tp0.acct.clone(), tp0.atm.clone(), tp0.qty, tp0.micro, tp0.show, tp0.x.round() as i32, tp0.y.round() as i32),
+            tp_saved: (tp0.acct.clone(), tp0.atm.clone(), tp0.qty, tp0.ct.clone(), tp0.show, tp0.x.round() as i32, tp0.y.round() as i32),
             tp_cmd: None,
             tp_cmd_now: None,
         };
@@ -2525,7 +2534,7 @@ impl App {
             say("Limit orders need the futures price (FUT)", false);
             return;
         }
-        let inst = if self.tp.micro { micro_of(&self.sym).to_string() } else { self.sym.clone() };
+        let inst = contract_pick(&self.sym, &self.tp.ct);
         let qty = self.tp.qty.clamp(1, 100);
         let query = format!(
             "acct={}&sym={}&inst={}&side={}&qty={}&atm={}&type={}&px={}",
@@ -2545,7 +2554,7 @@ impl App {
 
     /// Writes the panel choices to disk when they changed (once the mouse is up, so a drag does not write the file on every frame). Runs every frame, panel shown or not.
     fn trade_persist(&mut self, ctx: &egui::Context) {
-        let sig = (self.tp.acct.clone(), self.tp.atm.clone(), self.tp.qty, self.tp.micro, self.tp.show, self.tp.x.round() as i32, self.tp.y.round() as i32);
+        let sig = (self.tp.acct.clone(), self.tp.atm.clone(), self.tp.qty, self.tp.ct.clone(), self.tp.show, self.tp.x.round() as i32, self.tp.y.round() as i32);
         if sig != self.tp_saved && !ctx.input(|i| i.pointer.any_down()) {
             trade_cfg_save(&self.tp);
             self.tp_saved = sig;
@@ -2562,7 +2571,8 @@ impl App {
             (s.tp_atms.clone(), s.tp_accts.clone())
         };
         let sym = self.sym.clone();
-        let micro = micro_of(&sym);
+        let cts = contracts_of(&sym);
+        let cur_ct = contract_pick(&sym, &cfg0_ct(&self.tp));
         let grey = rgb(0x96a5c3);
         let mut cfg = self.tp.clone();
         let mut fire: Option<(bool, bool)> = None;
@@ -2611,9 +2621,14 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Qty").small().color(grey)));
                     ui.add(egui::DragValue::new(&mut cfg.qty).range(1..=100).speed(0.1));
-                    ui.add_space(6.0);
-                    ui.selectable_value(&mut cfg.micro, false, sym.as_str());
-                    ui.selectable_value(&mut cfg.micro, true, micro);
+                });
+                ui.horizontal(|ui| {
+                    ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Cont").small().color(grey)));
+                    egui::ComboBox::from_id_salt("tp_ct").width(150.0).selected_text(cur_ct.clone()).show_ui(ui, |ui| {
+                        for c in cts {
+                            ui.selectable_value(&mut cfg.ct, c.to_string(), *c);
+                        }
+                    });
                 });
                 let info = match atms.iter().find(|a| a.n == cfg.atm) {
                     Some(a) => {

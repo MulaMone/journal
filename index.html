@@ -20067,8 +20067,8 @@ setTimeout(function(){
    Talks to EdgeFeed (NinjaTrader) on 127.0.0.1:7881: GET /atms, GET /balance, POST /place. Works with the panel collapsed. Own script, touches nothing else on the page. */
 (function(){
 try{
-var FAM=["NQ","ES","CL","GC","NG"],MIC={NQ:"MNQ",ES:"MES",CL:"MCL",GC:"MGC",NG:"MNG"},BASE="http://127.0.0.1:7881",LS="edgeTradePanel",enc=encodeURIComponent;
-var cfg={acct:"",atm:"",qty:1,micro:true,collapsed:false,x:24,y:130};
+var FAM=["NQ","ES","CL","GC","NG"],CTS={NQ:["NQ","MNQ","NNQ"],ES:["ES","MES","NES"],CL:["CL","MCL","QM"],GC:["GC","MGC","1OZ","QO"],NG:["NG","MNG","QG"]},BASE="http://127.0.0.1:7881",LS="edgeTradePanel",enc=encodeURIComponent;
+var cfg={acct:"",atm:"",qty:1,ct:"",collapsed:false,x:24,y:130};
 try{var sv=JSON.parse(localStorage.getItem(LS)||"null");if(sv){for(var k in cfg){if(sv[k]!==undefined) cfg[k]=sv[k];}}}catch(e){}
 function save(){try{localStorage.setItem(LS,JSON.stringify(cfg));}catch(e){}}
 var atms=[],accts=[],listSig="",box=null,pill=null,body=null,toastEl=null,toastTm=0,lastSym="";
@@ -20079,13 +20079,14 @@ function toast(msg,ok){
   toastEl.textContent=msg;toastEl.style.borderColor=ok?"#2ee67a":"#ff4d4d";toastEl.style.display="block";
   clearTimeout(toastTm);toastTm=setTimeout(function(){toastEl.style.display="none";},4000);
 }
+function ctPick(s){var l=CTS[s]||[];return l.indexOf(cfg.ct)>=0?cfg.ct:(l[1]||"");}
 function edgeKey(){var k="";try{k=localStorage.getItem("edgeKey")||"";}catch(e){}return k?"&k="+enc(k):"";}
 function place(buy,lim){
   var s=sym();
   if(FAM.indexOf(s)<0){toast("Trading works on NQ, ES, CL, GC and NG",false);return;}
   if(!cfg.acct){toast("Pick an account in the TRADE panel first",false);return;}
   if(!cfg.atm){toast("Pick an ATM in the TRADE panel first",false);return;}
-  var inst=cfg.micro?MIC[s]:s,qty=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)),label=(buy?"BUY ":"SELL ")+qty+" "+inst+(lim?" limit":"");
+  var inst=ctPick(s),qty=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)),label=(buy?"BUY ":"SELL ")+qty+" "+inst+(lim?" limit":"");
   function go(px){
     var t0=performance.now(),q="acct="+enc(cfg.acct)+"&sym="+s+"&inst="+inst+"&side="+(buy?"B":"S")+"&qty="+qty+"&atm="+enc(cfg.atm)+"&type="+(lim?"L":"M")+"&px="+(px||0);
     toast(label+"…",true);
@@ -20123,14 +20124,14 @@ css.textContent=".etp{position:fixed;z-index:9000;font:13px 'Courier New',monosp
 +".etp button:hover{border-color:#2a5099;background:#162c50}"
 +".etp .b{background:#00e67622;border-color:#00e676;color:#00e676}.etp .s{background:#ff444422;border-color:#ff4444;color:#ff4444}"
 +".etp .l{height:26px;font-size:11px}.etp .m{height:24px;font-size:11px;color:#c9a84c}"
-+".etp .cb{height:24px;font-size:11px}.etp .cb.on{background:#00d4d4;border-color:#00d4d4;color:#040d1a}"
++".etp .cbw{display:flex;gap:4px;flex:1}.etp .cbw .cb{flex:1}.etp .cb{height:24px;font-size:11px}.etp .cb.on{background:#00d4d4;border-color:#00d4d4;color:#040d1a}"
 +".etp .atm{background:#071428;border:1px solid #1a3260;border-radius:4px;padding:6px 8px;font-size:11px;color:#c9a84c;line-height:1.6;white-space:pre-line}"
 +".etp .pill{display:none;cursor:move;background:#112444;border:1px solid #2a5099;border-radius:16px;padding:6px 13px;font-size:12px;color:#e0c97a;align-items:center;gap:8px}"
 +".etp .pill i{width:8px;height:8px;border-radius:50%;background:#00e676;display:inline-block}";
 document.head.appendChild(css);
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;}
 function row(label){var r=el("div","r");if(label)r.appendChild(el("label",null,label));return r;}
-var selA=el("select"),selM=el("select"),qty=el("input"),info=el("div","atm"),hdSym=el("span",null,""),pillT=el("span",null,""),cbA=el("button","cb",""),cbB=el("button","cb","");
+var selA=el("select"),selM=el("select"),qty=el("input"),info=el("div","atm"),hdSym=el("span",null,""),pillT=el("span",null,""),cbS=el("select");
 qty.type="number";qty.min="1";qty.max="100";
 function atmText(a){
   if(!a) return "Pick an account and an ATM";
@@ -20150,8 +20151,9 @@ function fill(sel,items,cur,ph){
 function refreshUi(){
   var s=sym();
   hdSym.textContent=s;
-  cbA.textContent=s;cbB.textContent=MIC[s]||"";
-  cbA.className="cb"+(cfg.micro?"":" on");cbB.className="cb"+(cfg.micro?" on":"");
+  var cur=ctPick(s);cbS.textContent="";
+  (CTS[s]||[]).forEach(function(c){var o=el("option",null,c);o.value=c;cbS.appendChild(o);});
+  cbS.value=cur;
   info.textContent=atmText(find(cfg.atm));
   pillT.textContent="TRADE "+s+" "+(cfg.atm||"no ATM");
   if(document.activeElement!==qty) qty.value=cfg.qty;
@@ -20164,7 +20166,7 @@ function build(){
   body=el("div","bd");
   var r1=row("Acct");r1.appendChild(selA);body.appendChild(r1);
   var r2=row("ATM");r2.appendChild(selM);body.appendChild(r2);
-  var r3=row("Qty");r3.appendChild(qty);r3.appendChild(cbA);r3.appendChild(cbB);body.appendChild(r3);
+  var r3=row("Qty");r3.appendChild(qty);body.appendChild(r3);var r4=row("Cont");r4.appendChild(cbS);body.appendChild(r4);
   body.appendChild(info);
   function btns(arr,cls){var r=row();arr.forEach(function(a){var b=el("button",a[1]+(cls?" "+cls:""),a[0]);b.addEventListener("click",a[2]);r.appendChild(b);});body.appendChild(r);}
   btns([["BUY","b",function(){place(true,false);}],["SELL","s",function(){place(false,false);}]]);
@@ -20175,8 +20177,7 @@ function build(){
   selM.addEventListener("change",function(){cfg.atm=selM.value;var a=find(cfg.atm);if(a&&a.q>=1) cfg.qty=Math.max(1,Math.min(100,Math.round(a.q)));save();refreshUi();});
   qty.addEventListener("input",function(){var v=Math.round(Number(qty.value));if(v>=1&&v<=100){cfg.qty=v;save();}});
   qty.addEventListener("blur",function(){qty.value=cfg.qty;});
-  cbA.addEventListener("click",function(){cfg.micro=false;save();refreshUi();});
-  cbB.addEventListener("click",function(){cfg.micro=true;save();refreshUi();});
+  cbS.addEventListener("change",function(){cfg.ct=cbS.value;save();});
   mn.addEventListener("click",function(){cfg.collapsed=true;save();layout();});
   // drag by the header or the pill; a click on the pill (no movement) expands the panel
   var d=null,moved=false;
