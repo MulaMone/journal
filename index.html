@@ -3264,8 +3264,6 @@ function edgeHeatmapPanel(embed){
     box.appendChild(sc);
     var bd=document.createElement("div");bd.textContent="EDGE";bd.style.cssText="position:absolute;left:0;top:37px;width:32px;height:28px;box-sizing:border-box;z-index:5;background:#04101f;border:1px solid #00d4d4;border-radius:6px;display:flex;align-items:center;justify-content:center;font:900 8px Rye,'Courier New',serif;letter-spacing:.5px;color:#baffff;text-shadow:0 0 6px #00d4d4;";box.appendChild(bd);
     body.appendChild(box);
-    // Keep hover/zoom but stop the widget opening TradingView pages (logo, tiles, login): sandbox its iframe without popup/navigation rights.
-    try{new MutationObserver(function(ms,ob){var fr=box.querySelector("iframe");if(fr&&!fr.hasAttribute("sandbox")){ob.disconnect();var u=fr.src;fr.setAttribute("sandbox","allow-scripts allow-same-origin");if(u){fr.src="about:blank";setTimeout(function(){fr.src=u;},0);}}}).observe(box,{childList:true,subtree:true});}catch(e){}
     var nt=document.createElement("div");nt.style.cssText="font-size:11px;color:var(--text3);margin-top:6px;";
     nt.textContent="Free data is about 15 minutes delayed.";
     body.appendChild(nt);
