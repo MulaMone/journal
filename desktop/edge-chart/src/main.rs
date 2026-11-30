@@ -169,6 +169,7 @@ struct Shared {
     btc_ws_started: bool,
     tp_atms: Vec<AtmInfo>, // ATM templates found by EdgeFeed (trade panel)
     tp_accts: Vec<String>, // connected NinjaTrader accounts (trade panel)
+    tp_up: bool, // EdgeFeed in NinjaTrader answered the last poll: the TRADE panel and button only exist while this is true
 }
 
 enum Req {
@@ -1164,6 +1165,14 @@ fn trade_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
         let atms = get(format!("http://127.0.0.1:7881/atms?sym={sym}"));
         let bal = get("http://127.0.0.1:7881/balance".to_string());
         let mut changed = false;
+        {
+            let up = atms.is_some() || bal.is_some();
+            let mut s = shared.lock().unwrap();
+            if s.tp_up != up {
+                s.tp_up = up;
+                changed = true;
+            }
+        }
         if let Some(v) = atms {
             let list: Vec<AtmInfo> = v["atms"]
                 .as_array()
@@ -2518,6 +2527,10 @@ impl App {
             say("Trading works on NQ, ES, CL, GC and NG", false);
             return;
         }
+        if !sh.lock().unwrap().tp_up {
+            say("NinjaTrader is not connected", false);
+            return;
+        }
         if self.tp.acct.is_empty() {
             say("Pick an account in the TRADE panel first", false);
             return;
@@ -2563,7 +2576,7 @@ impl App {
 
     /// The floating TRADE panel (toolbar TRADE button shows / hides it). It only holds the choices; Ctrl+B / Ctrl+S work with it hidden.
     fn trade_panel(&mut self, ctx: &egui::Context) {
-        if !self.tp.show || !TRADE_SYMS.contains(&self.sym.as_str()) {
+        if !self.tp.show || !TRADE_SYMS.contains(&self.sym.as_str()) || !self.shared.lock().unwrap().tp_up {
             return;
         }
         let (atms, accts) = {
@@ -2711,7 +2724,7 @@ impl eframe::App for App {
                 }
                 (b, s)
             });
-            if hb != hs {
+            if hb != hs && (self.shared.lock().unwrap().tp_up || !self.tp.acct.is_empty()) {
                 self.trade_fire(&ctx, hb, false);
             }
         }
@@ -2861,7 +2874,7 @@ impl eframe::App for App {
                 if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
                     self.hide_nums = !self.hide_nums;
                 }
-                if TRADE_SYMS.contains(&self.sym.as_str()) {
+                if TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up {
                     let on = self.tp.show;
                     let txt = egui::RichText::new("TRADE").strong().color(if on { Color32::from_rgb(4, 16, 24) } else { Color32::from_rgb(150, 165, 195) });
                     let resp = if on { ui.add(egui::Button::new(txt).fill(Color32::from_rgb(0, 230, 118))) } else { ui.selectable_label(false, txt) };

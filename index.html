@@ -20073,7 +20073,9 @@ try{var sv=JSON.parse(localStorage.getItem(LS)||"null");if(sv){for(var k in cfg)
 function save(){try{localStorage.setItem(LS,JSON.stringify(cfg));}catch(e){}}
 var atms=[],accts=[],listSig="",box=null,pill=null,body=null,toastEl=null,toastTm=0,lastSym="";
 function sym(){try{return (typeof State!=="undefined"&&State.chart_symbol)||"";}catch(e){return "";}}
-function chartOn(){var a=document.getElementById("chart-canvas-anchor");return !!(a&&a.isConnected&&a.offsetParent!==null&&FAM.indexOf(sym())>=0&&window.innerWidth>=700);}
+function chartBase(){var a=document.getElementById("chart-canvas-anchor");return !!(a&&a.isConnected&&a.offsetParent!==null&&FAM.indexOf(sym())>=0&&window.innerWidth>=700);}
+var up=false;
+function chartOn(){return up&&chartBase();}
 function toast(msg,ok){
   if(!toastEl){toastEl=document.createElement("div");toastEl.style.cssText="position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:9500;background:#0a1424;color:#fff;font:14px 'Courier New',monospace;padding:8px 14px;border-radius:4px;border:1.5px solid #2ee67a;display:none;pointer-events:none";document.body.appendChild(toastEl);}
   toastEl.textContent=msg;toastEl.style.borderColor=ok?"#2ee67a":"#ff4d4d";toastEl.style.display="block";
@@ -20084,6 +20086,7 @@ function edgeKey(){var k="";try{k=localStorage.getItem("edgeKey")||"";}catch(e){
 function place(buy,lim){
   var s=sym();
   if(FAM.indexOf(s)<0){toast("Trading works on NQ, ES, CL, GC and NG",false);return;}
+  if(!up){toast("NinjaTrader is not connected",false);return;}
   if(!cfg.acct){toast("Pick an account in the TRADE panel first",false);return;}
   if(!cfg.atm){toast("Pick an ATM in the TRADE panel first",false);return;}
   var inst=ctPick(s),qty=Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)),label=(buy?"BUY ":"SELL ")+qty+" "+inst+(lim?" limit":"");
@@ -20106,7 +20109,7 @@ function chartKey(code){window.dispatchEvent(new KeyboardEvent("keydown",{altKey
 window.addEventListener("keydown",function(e){
   if(!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||e.repeat) return;
   var c=e.code;if(c!=="KeyB"&&c!=="KeyS") return;
-  if(!chartOn()) return;
+  if(!(chartBase()&&(up||cfg.acct))) return;
   var t=e.target,tn=t&&t.tagName;if((tn==="INPUT"&&!(box&&box.contains(t)))||tn==="TEXTAREA"||(t&&t.isContentEditable)) return;
   e.preventDefault();e.stopPropagation();
   place(c==="KeyB",false);
@@ -20202,18 +20205,18 @@ function layout(){
 }
 var busy=false;
 function lists(){
-  if(busy||document.hidden||!chartOn()) return;
+  if(busy||document.hidden||!chartBase()) return;
   busy=true;
   var ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},2000);
   Promise.all([
     fetch(BASE+"/atms?sym="+sym(),{signal:ac.signal}).then(function(r){return r.json();}),
     fetch(BASE+"/balance",{signal:ac.signal}).then(function(r){return r.json();})
   ]).then(function(rs){
-    clearTimeout(tmo);
+    clearTimeout(tmo);up=true;
     atms=(rs[0]&&rs[0].atms)||[];accts=((rs[1]&&rs[1].accts)||[]).map(function(a){return a[0];});
     var sig=JSON.stringify([atms,accts,cfg.acct,cfg.atm]);
     if(sig!==listSig){listSig=sig;if(box){fill(selA,accts,cfg.acct,"pick account");fill(selM,atms.map(function(a){return a.n;}),cfg.atm,"pick ATM");refreshUi();}}
-  }).catch(function(){clearTimeout(tmo);}).then(function(){busy=false;});
+  }).catch(function(){clearTimeout(tmo);up=false;}).then(function(){busy=false;});
 }
 setInterval(function(){try{layout();}catch(e){}},400);
 setInterval(function(){try{lists();}catch(e){}},3000);
