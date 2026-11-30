@@ -3960,8 +3960,9 @@ impl eframe::App for App {
                         continue;
                     }
                     let tan = 0xc9985a_u32;
-                    let ocol: u32 = if o.entry { tan } else if o.is_stop { 0xff4d4d } else { 0x2ee67a };
-                    let otxt: u32 = if o.is_stop { 0xff8a8a } else { 0x5cf59a };
+                    let stop_profit = o.is_stop && !o.entry && o.val.map_or(false, |(avg, kk)| (*px - avg) * kk >= 0.0); // stop past your entry = locked-in profit
+                    let ocol: u32 = if o.entry { tan } else if o.is_stop && !stop_profit { 0xff4d4d } else { 0x2ee67a };
+                    let otxt: u32 = if o.is_stop && !stop_profit { 0xff8a8a } else { 0x5cf59a };
                     let busy = self.ord_drag.as_ref().map_or(false, |d| d.0 == o.id);
                     if busy {
                         // faint line where the order still is, until you let go
@@ -4005,14 +4006,7 @@ impl eframe::App for App {
                     } else if let Some((avg, kk)) = o.val {
                         // what this order is worth in dollars (position average to this level x contracts)
                         let txt = label_of(o.is_stop, (*px - avg) * kk, &pre);
-                        if o.is_stop && (*px - avg) * kk >= 0.0 {
-                            // stop in profit (web chart look): dark plate, plain red outline, no accent stripe, white text
-                            tag_box(&clip, lr, rgb(0x0a1424));
-                            clip.rect_stroke(lr, 4.0, Stroke::new(1.5, rgb(0xff4d4d)), egui::StrokeKind::Inside);
-                            clip.text(Pos2::new(lr.left() + 12.0, lr.center().y), Align2::LEFT_CENTER, &txt, oqf.clone(), Color32::WHITE);
-                        } else {
-                            order_tag(&clip, lr, rgb(ocol), &txt, rgb(otxt), oqf.clone());
-                        }
+                        order_tag(&clip, lr, rgb(ocol), &txt, rgb(otxt), oqf.clone());
                         // three-line grip: "drag me"
                         let gx = lr.right() - 24.0;
                         for i in 0..3 {
