@@ -4228,41 +4228,50 @@ window.addEventListener("resize",positionImportBtn);
 
 // Account balance chip, left of BILLION$ (desktop only). Balance = the NinjaTrader cash value of the account, read from EdgeFeed (127.0.0.1:7881/balance).
 // An Edge account is matched to its NinjaTrader account by its Account # field, or by its name.
-var _ntBal={};
-function _acctBal(a){
+var _ntBal={},_ntName={};
+function _acctKey(a){ // the NinjaTrader account (lowercase key) that an Edge account maps to, by Account # or name
   var ks=[a.accountNum,a.name];
-  for(var i=0;i<ks.length;i++){var k=String(ks[i]==null?"":ks[i]).trim().toLowerCase();if(k&&_ntBal.hasOwnProperty(k)) return _ntBal[k];}
-  return null;
+  for(var i=0;i<ks.length;i++){var k=String(ks[i]==null?"":ks[i]).trim().toLowerCase();if(k&&_ntBal.hasOwnProperty(k)) return k;}
+  return "";
 }
 function _ntBalPoll(){
   if(isMobile()) return;
   fetch("http://127.0.0.1:7881/balance").then(function(r){if(!r.ok) throw new Error("bal");return r.json();}).then(function(j){
-    var m={};(j.accts||[]).forEach(function(r){m[String(r[0]).trim().toLowerCase()]=r[1];});
-    _ntBal=m;renderAcctChip();
+    var m={},nm={};(j.accts||[]).forEach(function(r){var k=String(r[0]).trim().toLowerCase();m[k]=r[1];nm[k]=String(r[0]);});
+    _ntBal=m;_ntName=nm;renderAcctChip();
   }).catch(function(){if(Object.keys(_ntBal).length){_ntBal={};renderAcctChip();}});
 }
 setInterval(_ntBalPoll,3000);setTimeout(_ntBalPoll,1500);
 function _acctEsc(x){return String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 function _acctFmt(n){return "$"+n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
+// The chip lists the NinjaTrader accounts themselves. Selected = the one you picked (remembered); until you pick, the NT account matching Edge's active account, else the first with money in it.
+function _ntSel(){
+  var names=Object.keys(_ntBal),pick="";
+  try{pick=localStorage.getItem("edge_nt_acct")||"";}catch(e){}
+  if(pick&&_ntBal.hasOwnProperty(pick)) return pick;
+  var act=(State.accounts||[]).find(function(x){return x.id===State.activeAccount;});
+  if(act){var m=_acctKey(act);if(m) return m;}
+  for(var k=0;k<names.length;k++) if(_ntBal[names[k]]) return names[k];
+  return names[0]||"";
+}
 function renderAcctChip(){
   var el=document.getElementById("topbar-acct");if(!el) return;
   if(el.querySelector(".ac-menu")) return; // dropdown open: don't rebuild it under the cursor
-  var act=(State.accounts||[]).find(function(x){return x.id===State.activeAccount;});
-  var up=Object.keys(_ntBal).length>0; // NinjaTrader answered
-  if(isMobile()||!act||!up){el.style.display="none";el.innerHTML="";return;}
-  var bal=_acctBal(act);
+  var names=Object.keys(_ntBal); // NinjaTrader answered
+  if(isMobile()||!names.length){el.style.display="none";el.innerHTML="";return;}
+  var sel=_ntSel();
   el.style.display="block";
-  el.innerHTML='<div class="ac-chip" title="Switch account"><small>'+_acctEsc(act.name)+' \u25BE</small><b>'+(bal===null?"\u2014":_acctFmt(bal))+'</b></div>';
+  el.innerHTML='<div class="ac-chip" title="Switch NinjaTrader account"><small>'+_acctEsc(_ntName[sel]||sel)+' \u25BE</small><b>'+_acctFmt(_ntBal[sel])+'</b></div>';
   positionAcctChip();
   el.querySelector(".ac-chip").onclick=function(e){
     e.stopPropagation();
     var old=el.querySelector(".ac-menu");if(old){old.remove();return;}
     var m=document.createElement("div");m.className="ac-menu";
-    State.accounts.forEach(function(a){
-      var b=_acctBal(a),r=document.createElement("div");
-      r.className="ac-row"+(a.id===act.id?" on":"");
-      r.innerHTML=_acctEsc(a.name)+'<span>'+(b===null?"\u2014":_acctFmt(b))+'</span>';
-      r.onclick=function(ev){ev.stopPropagation();setActiveAccount(a.id);render();};
+    names.forEach(function(k){
+      var r=document.createElement("div");
+      r.className="ac-row"+(k===sel?" on":"");
+      r.innerHTML=_acctEsc(_ntName[k]||k)+'<span>'+_acctFmt(_ntBal[k])+'</span>';
+      r.onclick=function(ev){ev.stopPropagation();try{localStorage.setItem("edge_nt_acct",k);}catch(x){}m.remove();renderAcctChip();};
       m.appendChild(r);
     });
     el.appendChild(m);
