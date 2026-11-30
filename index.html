@@ -4226,22 +4226,33 @@ function positionImportBtn(){
 })();
 window.addEventListener("resize",positionImportBtn);
 
-// Account balance chip, left of BILLION$ (desktop only). Balance = the account's Balance field + that account's all-time P&L.
+// Account balance chip, left of BILLION$ (desktop only). Balance = the NinjaTrader cash value of the account, read from EdgeFeed (127.0.0.1:7881/balance).
+// An Edge account is matched to its NinjaTrader account by its Account # field, or by its name.
+var _ntBal={};
 function _acctBal(a){
-  var b=parseFloat(String(a.balance==null?"":a.balance).replace(/[^0-9.\-]/g,""));
-  if(isNaN(b)) return null;
-  var p=(State.trades||[]).filter(function(t){return t.accountId===a.id;}).reduce(function(x,t){return x+(t.d||0);},0);
-  return b+p;
+  var ks=[a.accountNum,a.name];
+  for(var i=0;i<ks.length;i++){var k=String(ks[i]==null?"":ks[i]).trim().toLowerCase();if(k&&_ntBal.hasOwnProperty(k)) return _ntBal[k];}
+  return null;
 }
+function _ntBalPoll(){
+  if(isMobile()) return;
+  fetch("http://127.0.0.1:7881/balance").then(function(r){if(!r.ok) throw new Error("bal");return r.json();}).then(function(j){
+    var m={};(j.accts||[]).forEach(function(r){m[String(r[0]).trim().toLowerCase()]=r[1];});
+    _ntBal=m;renderAcctChip();
+  }).catch(function(){if(Object.keys(_ntBal).length){_ntBal={};renderAcctChip();}});
+}
+setInterval(_ntBalPoll,3000);setTimeout(_ntBalPoll,1500);
 function _acctEsc(x){return String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 function _acctFmt(n){return "$"+n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
 function renderAcctChip(){
   var el=document.getElementById("topbar-acct");if(!el) return;
+  if(el.querySelector(".ac-menu")) return; // dropdown open: don't rebuild it under the cursor
   var act=(State.accounts||[]).find(function(x){return x.id===State.activeAccount;});
-  var bal=act?_acctBal(act):null;
-  if(isMobile()||!act||bal===null){el.style.display="none";el.innerHTML="";return;}
+  var up=Object.keys(_ntBal).length>0; // NinjaTrader answered
+  if(isMobile()||!act||!up){el.style.display="none";el.innerHTML="";return;}
+  var bal=_acctBal(act);
   el.style.display="block";
-  el.innerHTML='<div class="ac-chip" title="Switch account"><small>'+_acctEsc(act.name)+' \u25BE</small><b>'+_acctFmt(bal)+'</b></div>';
+  el.innerHTML='<div class="ac-chip" title="Switch account"><small>'+_acctEsc(act.name)+' \u25BE</small><b>'+(bal===null?"\u2014":_acctFmt(bal))+'</b></div>';
   positionAcctChip();
   el.querySelector(".ac-chip").onclick=function(e){
     e.stopPropagation();
@@ -4262,6 +4273,11 @@ function positionAcctChip(){
   if(!el||!br||!tb||el.style.display==="none") return;
   var b=br.getBoundingClientRect(),t=tb.getBoundingClientRect();
   el.style.right=(t.right-b.left+16)+"px";
+  el.style.visibility="visible";
+  // narrow window: if the chip would run into the logo / NT badges on the left, hide it rather than overlap
+  var left=0;
+  document.querySelectorAll("#topbar-left > *").forEach(function(n){if(n.offsetWidth>0){var r=n.getBoundingClientRect();if(r.right>left) left=r.right;}});
+  if(el.getBoundingClientRect().left<left+10) el.style.visibility="hidden";
 }
 document.addEventListener("click",function(){var m=document.querySelector("#topbar-acct .ac-menu");if(m)m.remove();});
 window.addEventListener("resize",positionAcctChip);
