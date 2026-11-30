@@ -20147,7 +20147,7 @@ function atmText(a){
 function find(n){for(var i=0;i<atms.length;i++){if(atms[i].n===n) return atms[i];}return null;}
 function fill(sel,items,cur,ph){
   sel.innerHTML="";
-  var o0=el("option",null,ph);o0.value="";sel.appendChild(o0);
+  var o0=el("option",null,ph);o0.value="";o0.hidden=true;sel.appendChild(o0); // shown only while nothing is picked, never listed in the dropdown (like Matrix)
   items.forEach(function(v){var o=el("option",null,v==="<none>"?"No ATM":v);o.value=v;sel.appendChild(o);});
   sel.value=items.indexOf(cur)>=0?cur:"";
 }
