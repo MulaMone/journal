@@ -3849,19 +3849,19 @@ impl eframe::App for App {
             }
 
             // ═════════ Asia / London high-low (intraday mode): only the current sessions; a line stops at the bar that touches it ═════════
-            // Asia 20:00-00:00 ET, London 02:00-05:00 ET. A touched level ends with an X and loses its price tag; an untouched one runs to the right edge.
+            // Asia 20:00-02:00 ET, London 02:00-08:30 ET. A touched level ends with an X and loses its price tag; an untouched one runs to the right edge.
             // London only shows while it belongs to the current Asia cycle (a new Asia session at 20:00 clears both).
             if intraday && !utc && n > 0 {
                 let e_now = cs[n - 1].e.max(m5.last().map_or(0, |b| b.e));
                 let src: &[Candle] = if m5.len() > 50 { &m5 } else { &cs };
-                let find = |h0: i64, len: i64| -> Option<(i64, i64, f64, f64)> {
+                let find = |m0: i64, mlen: i64| -> Option<(i64, i64, f64, f64)> { // start / length in minutes after 00:00 ET
                     let day = e_now.div_euclid(86400);
                     for k in 0..5i64 {
-                        let st = (day - k) * 86400 + h0 * 3600;
+                        let st = (day - k) * 86400 + m0 * 60;
                         if st > e_now {
                             continue;
                         }
-                        let en = st + len * 3600;
+                        let en = st + mlen * 60;
                         let a = src.partition_point(|b| b.e < st);
                         let z = src.partition_point(|b| b.e < en);
                         if z > a {
@@ -3872,8 +3872,8 @@ impl eframe::App for App {
                     }
                     None
                 };
-                let asia = find(20, 4);
-                let lon = find(2, 3).filter(|l| asia.map_or(true, |a| l.0 >= a.0));
+                let asia = find(20 * 60, 6 * 60);
+                let lon = find(2 * 60, 6 * 60 + 30).filter(|l| asia.map_or(true, |a| l.0 >= a.0));
                 let mut tags: Vec<(f32, String, u32)> = vec![];
                 for (pre, sess, col) in [("A", asia, 0x3d6bffu32), ("L", lon, 0xf472b6u32)] {
                     let Some((st, en, hh, ll)) = sess else { continue };
@@ -3882,9 +3882,14 @@ impl eframe::App for App {
                         continue;
                     }
                     let forming = e_now < en; // still building: the line follows the live high / low and cannot be touched yet
-                    let after = cs.partition_point(|b| b.e < en);
+                    let after = src.partition_point(|b| b.e < en);
                     for (is_hi, p) in [(true, hh), (false, ll)] {
-                        let hit = if forming { None } else { (after..n).find(|&i| if is_hi { cs[i].h >= p } else { cs[i].l <= p }) };
+                        // the touching bar is found in the finest data (5m), then mapped onto the chart bar that contains it
+                        let hit = if forming {
+                            None
+                        } else {
+                            (after..src.len()).find(|&j| if is_hi { src[j].h >= p } else { src[j].l <= p }).map(|j| cs.partition_point(|b| b.e <= src[j].e).saturating_sub(1).max(i0))
+                        };
                         let y = y_of(p);
                         let xs = x_of(i0 as f32) - sp / 2.0;
                         let xe = hit.map_or(plot.right(), |i| x_of(i as f32));

@@ -8390,7 +8390,7 @@ function loadNTFile(){
 var OANDA_ENV_BASE="https://api-fxpractice.oanda.com"; // practice env; swap to api-fxtrade.oanda.com only if you deliberately want a live token here
 
 // ── Asia / London high-low lines (intraday mode): current sessions only; a line ends at the first bar that touches it (X), an untouched one runs to the right edge with an axis tag ──
-// Asia 20:00-00:00 ET, London 02:00-05:00 ET (bar times are ET wall-clock seconds). London only shows while it belongs to the current Asia cycle.
+// Asia 20:00-02:00 ET, London 02:00-08:30 ET (bar times are ET wall-clock seconds). London only shows while it belongs to the current Asia cycle.
 function attachSessionHL(series,chart,getBars){
   var ASIA="#3d6bff",LON="#f472b6",ck="",cl=[];
   function calc(){
@@ -8410,7 +8410,7 @@ function attachSessionHL(series,chart,getBars){
       }
       return null;
     }
-    var a=find(20,4),l=find(2,3);
+    var a=find(20,6),l=find(2,6.5);
     if(l&&a&&l.st<a.st)l=null;
     [["A",a,ASIA,"#ffffff"],["L",l,LON,"#041018"]].forEach(function(s){
       var q=s[1];if(!q)return;
