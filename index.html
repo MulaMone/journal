@@ -8424,6 +8424,46 @@ function attachSessionHL(series,chart,getBars){
     });
     return cl;
   }
+  var ov=null; // true see-through tags: a canvas laid over the price axis (axis labels can only paint flat colors)
+  try{
+    var el=chart.chartElement();
+    if(el){
+      if(getComputedStyle(el).position==="static")el.style.position="relative";
+      ov=document.createElement("canvas");ov.style.cssText="position:absolute;top:0;left:0;pointer-events:none;z-index:6";
+      el.appendChild(ov);
+      var lastSig="",TXT={"#3d6bff":"#8fa9ff","#f472b6":"#f9a8d4"},ALP={"#3d6bff":.25,"#f472b6":.22};
+      var rgba=function(c,a){return "rgba("+parseInt(c.substr(1,2),16)+","+parseInt(c.substr(3,2),16)+","+parseInt(c.substr(5,2),16)+","+a+")";};
+      var frame=function(){
+        if(!ov.isConnected)return;
+        try{
+          var W=el.clientWidth,H=el.clientHeight,th=0,tags=[];
+          try{th=chart.timeScale().height();}catch(e){}
+          calc().forEach(function(x){
+            if(x.t1!=null)return;
+            var y=series.priceToCoordinate(x.price);
+            if(y!=null&&y>9&&y<H-th-9)tags.push({y:y,t:x.tag,c:x.col});
+          });
+          tags.sort(function(p,q){return p.y-q.y;});
+          var prev=-1e9;tags.forEach(function(g){if(g.y<prev+19)g.y=prev+19;prev=g.y;});
+          var sig=W+"|"+H+"|"+tags.map(function(g){return g.t+Math.round(g.y);}).join(",");
+          if(sig!==lastSig){
+            lastSig=sig;
+            var d=window.devicePixelRatio||1;
+            ov.width=Math.round(W*d);ov.height=Math.round(H*d);ov.style.width=W+"px";ov.style.height=H+"px";
+            var cx=ov.getContext("2d");cx.setTransform(d,0,0,d,0,0);cx.font="500 11px monospace";cx.textAlign="center";cx.textBaseline="middle";
+            tags.forEach(function(g){
+              var x=W-47,y=Math.round(g.y)-9;
+              cx.fillStyle=rgba(g.c,ALP[g.c]||.22);cx.fillRect(x,y,46,18);
+              cx.strokeStyle=rgba(g.c,.7);cx.lineWidth=1;cx.strokeRect(x+.5,y+.5,45,17);
+              cx.fillStyle=TXT[g.c]||"#ffffff";cx.fillText(g.t,x+23,y+9.5);
+            });
+          }
+        }catch(e){}
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }
+  }catch(e){ov=null;}
   var P={
     paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(){},drawBackground:function(target){
       var L=calc();if(!L.length)return;
@@ -8447,6 +8487,7 @@ function attachSessionHL(series,chart,getBars){
       });
     }};}}];},
     priceAxisViews:function(){
+      if(ov)return [];
       var out=[],open=calc().filter(function(x){return x.t1==null;});
       function nudged(x){ // keep tags >=19px apart so close levels don't hide each other
         var a=open.map(function(o){return {o:o,y:series.priceToCoordinate(o.price)};}).filter(function(r){return r.y!=null;}).sort(function(p,q){return p.y-q.y;}),prev=-1e9,res=null;
