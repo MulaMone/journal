@@ -8416,10 +8416,13 @@ function attachSessionHL(series,chart,getBars){
     [["A",a,ASIA,"#8fa9ff",.25],["L",l,LON,"#f9a8d4",.22]].forEach(function(s){
       var q=s[1];if(!q)return;
       var forming=now<q.en; // still building: follows the live high / low, cannot be touched yet
+      var eod=Math.floor(q.en/86400)*86400+17*3600,expired=now>=eod; // an untouched level stops at 17:00 ET (end of day), not at the right edge
       [[true,q.hh,"H"],[false,q.ll,"L"]].forEach(function(r){
         var hit=-1;
-        if(!forming)for(var i=q.after;i<n;i++){if(r[0]?B[i].high>=r[1]:B[i].low<=r[1]){hit=i;break;}}
-        cl.push({tag:s[0]+r[2],price:r[1],col:s[2],tc:s[3],bk:tint(s[2],s[4]),t0:B[q.i0].time,t1:hit>=0?B[hit].time:null});
+        if(!forming)for(var i=q.after;i<n&&B[i].time<eod;i++){if(r[0]?B[i].high>=r[1]:B[i].low<=r[1]){hit=i;break;}}
+        var t1=hit>=0?B[hit].time:null,ex=false;
+        if(hit<0&&expired){var e=n-1;while(e>q.i0&&B[e].time>=eod)e--;t1=B[e].time;ex=true;}
+        cl.push({tag:s[0]+r[2],price:r[1],col:s[2],tc:s[3],bk:tint(s[2],s[4]),t0:B[q.i0].time,t1:t1,ex:ex});
       });
     });
     return cl;
@@ -8482,7 +8485,7 @@ function attachSessionHL(series,chart,getBars){
           ctx.strokeStyle=x.col;ctx.fillStyle=x.col;ctx.lineWidth=1;ctx.setLineDash([6,6]);
           ctx.beginPath();ctx.moveTo(a,yy);ctx.lineTo(b,yy);ctx.stroke();ctx.setLineDash([]);
           if(xs>=0){ctx.beginPath();ctx.arc(xs,yy,2.5,0,6.2832);ctx.fill();}
-          if(x.t1!=null&&xe<=W){ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(xe-4,yy-4);ctx.lineTo(xe+4,yy+4);ctx.moveTo(xe-4,yy+4);ctx.lineTo(xe+4,yy-4);ctx.stroke();}
+          if(x.t1!=null&&!x.ex&&xe<=W){ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(xe-4,yy-4);ctx.lineTo(xe+4,yy+4);ctx.moveTo(xe-4,yy+4);ctx.lineTo(xe+4,yy-4);ctx.stroke();}
         });
         ctx.restore();
       });

@@ -3883,16 +3883,19 @@ impl eframe::App for App {
                     }
                     let forming = e_now < en; // still building: the line follows the live high / low and cannot be touched yet
                     let after = src.partition_point(|b| b.e < en);
+                    let eod = en.div_euclid(86400) * 86400 + 17 * 3600; // an untouched level stops at 17:00 ET (end of day), not at the right edge
+                    let expired = e_now >= eod;
                     for (is_hi, p) in [(true, hh), (false, ll)] {
                         // the touching bar is found in the finest data (5m), then mapped onto the chart bar that contains it
                         let hit = if forming {
                             None
                         } else {
-                            (after..src.len()).find(|&j| if is_hi { src[j].h >= p } else { src[j].l <= p }).map(|j| cs.partition_point(|b| b.e <= src[j].e).saturating_sub(1).max(i0))
+                            (after..src.len()).take_while(|&j| src[j].e < eod).find(|&j| if is_hi { src[j].h >= p } else { src[j].l <= p }).map(|j| cs.partition_point(|b| b.e <= src[j].e).saturating_sub(1).max(i0))
                         };
+                        let end = if hit.is_none() && expired { Some(cs.partition_point(|b| b.e < eod).saturating_sub(1).max(i0)) } else { None };
                         let y = y_of(p);
                         let xs = x_of(i0 as f32) - sp / 2.0;
-                        let xe = hit.map_or(plot.right(), |i| x_of(i as f32));
+                        let xe = hit.or(end).map_or(plot.right(), |i| x_of(i as f32));
                         if y > plot.top() && y < plot.bottom() && xe >= plot.left() && xs <= plot.right() {
                             let yl = snapc(y);
                             dash_h(&clip, xs.max(plot.left()), xe.min(plot.right()), yl, 6.0, 6.0, Stroke::new(hair, rgb(col)));
@@ -3905,7 +3908,7 @@ impl eframe::App for App {
                                 clip.line_segment([Pos2::new(xe - 4.0, yl + 4.0), Pos2::new(xe + 4.0, yl - 4.0)], st2);
                             }
                         }
-                        if hit.is_none() && y > plot.top() + 9.0 && y < plot.bottom() - 9.0 {
+                        if hit.is_none() && end.is_none() && y > plot.top() + 9.0 && y < plot.bottom() - 9.0 {
                             tags.push((y, format!("{}{}", pre, if is_hi { "H" } else { "L" }), col));
                         }
                     }
