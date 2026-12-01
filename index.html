@@ -8436,26 +8436,27 @@ function attachSessionHL(series,chart,getBars){
       var frame=function(){
         if(!ov.isConnected)return;
         try{
-          var W=el.clientWidth,H=el.clientHeight,th=0,tags=[];
+          var W=el.clientWidth,H=el.clientHeight,th=0,aw=76,tags=[];
           try{th=chart.timeScale().height();}catch(e){}
+          try{aw=chart.priceScale("right").width()||76;}catch(e){}
           calc().forEach(function(x){
             if(x.t1!=null)return;
             var y=series.priceToCoordinate(x.price);
-            if(y!=null&&y>9&&y<H-th-9)tags.push({y:y,t:x.tag,c:x.col});
+            if(y!=null&&y>10&&y<H-th-10)tags.push({y:y,t:x.tag,c:x.col});
           });
           tags.sort(function(p,q){return p.y-q.y;});
-          var prev=-1e9;tags.forEach(function(g){if(g.y<prev+19)g.y=prev+19;prev=g.y;});
-          var sig=W+"|"+H+"|"+tags.map(function(g){return g.t+Math.round(g.y);}).join(",");
+          var prev=-1e9;tags.forEach(function(g){if(g.y<prev+21)g.y=prev+21;prev=g.y;});
+          var sig=W+"|"+H+"|"+aw+"|"+tags.map(function(g){return g.t+Math.round(g.y);}).join(",");
           if(sig!==lastSig){
             lastSig=sig;
             var d=window.devicePixelRatio||1;
             ov.width=Math.round(W*d);ov.height=Math.round(H*d);ov.style.width=W+"px";ov.style.height=H+"px";
-            var cx=ov.getContext("2d");cx.setTransform(d,0,0,d,0,0);cx.font="500 11px monospace";cx.textAlign="center";cx.textBaseline="middle";
+            var cx=ov.getContext("2d");cx.setTransform(d,0,0,d,0,0);cx.font="500 12px monospace";cx.textAlign="center";cx.textBaseline="middle";
             tags.forEach(function(g){
-              var x=W-47,y=Math.round(g.y)-9;
-              cx.fillStyle=rgba(g.c,ALP[g.c]||.22);cx.fillRect(x,y,46,18);
-              cx.strokeStyle=rgba(g.c,.7);cx.lineWidth=1;cx.strokeRect(x+.5,y+.5,45,17);
-              cx.fillStyle=TXT[g.c]||"#ffffff";cx.fillText(g.t,x+23,y+9.5);
+              var x=W-aw+2,y=Math.round(g.y)-10;
+              cx.fillStyle=rgba(g.c,ALP[g.c]||.22);cx.fillRect(x,y,36,20);
+              cx.strokeStyle=rgba(g.c,.7);cx.lineWidth=1;cx.strokeRect(x+.5,y+.5,35,19);
+              cx.fillStyle=TXT[g.c]||"#ffffff";cx.fillText(g.t,x+18,y+10.5);
             });
           }
         }catch(e){}
