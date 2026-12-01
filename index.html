@@ -8393,6 +8393,7 @@ var OANDA_ENV_BASE="https://api-fxpractice.oanda.com"; // practice env; swap to 
 // Asia 20:00-02:00 ET, London 02:00-08:30 ET (bar times are ET wall-clock seconds). London only shows while it belongs to the current Asia cycle.
 function attachSessionHL(series,chart,getBars){
   var ASIA="#3d6bff",LON="#f472b6",ck="",cl=[];
+  function tint(c,al){var bg=[4,13,26],o="#";for(var i=0;i<3;i++){var v=Math.round(parseInt(c.substr(1+2*i,2),16)*al+bg[i]*(1-al));o+=(v<16?"0":"")+v.toString(16);}return o;} // flat stand-in for a see-through fill: axis labels can only paint solid colors
   function calc(){
     var B=getBars(),n=B?B.length:0;
     if(!n){ck="";cl=[];return cl;}
@@ -8412,13 +8413,13 @@ function attachSessionHL(series,chart,getBars){
     }
     var a=find(20,6),l=find(2,6.5);
     if(l&&a&&l.st<a.st)l=null;
-    [["A",a,ASIA,"#ffffff"],["L",l,LON,"#041018"]].forEach(function(s){
+    [["A",a,ASIA,"#8fa9ff",.25],["L",l,LON,"#f9a8d4",.22]].forEach(function(s){
       var q=s[1];if(!q)return;
       var forming=now<q.en; // still building: follows the live high / low, cannot be touched yet
       [[true,q.hh,"H"],[false,q.ll,"L"]].forEach(function(r){
         var hit=-1;
         if(!forming)for(var i=q.after;i<n;i++){if(r[0]?B[i].high>=r[1]:B[i].low<=r[1]){hit=i;break;}}
-        cl.push({tag:s[0]+r[2],price:r[1],col:s[2],tc:s[3],t0:B[q.i0].time,t1:hit>=0?B[hit].time:null});
+        cl.push({tag:s[0]+r[2],price:r[1],col:s[2],tc:s[3],bk:tint(s[2],s[4]),t0:B[q.i0].time,t1:hit>=0?B[hit].time:null});
       });
     });
     return cl;
@@ -8456,7 +8457,7 @@ function attachSessionHL(series,chart,getBars){
         out.push({
           coordinate:function(){var y=nudged(x);return y==null?-1000:y;},
           text:function(){return x.tag;},
-          textColor:function(){return x.tc;},backColor:function(){return x.col;},
+          textColor:function(){return x.tc;},backColor:function(){return x.bk;},
           visible:function(){return series.priceToCoordinate(x.price)!=null;},tickVisible:function(){return true;}
         });
       });
