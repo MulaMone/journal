@@ -28,6 +28,8 @@ const RIGHT_GAP_BARS: f32 = 8.0;
 const RANGE_TICKS: f64 = 400.0; // the "400R" chart: every bar spans this many ticks (NQ/ES tick = 0.25 -> 100 points)
 const EMA_FAST: usize = 14;
 const EMA_SLOW: usize = 50;
+const D_EMA_FAST: usize = 14; // daily chart, shown with the FVG button: blue
+const D_EMA_SLOW: usize = 31; // red
 const BIG_SWING: usize = 5; // 400R: big swings (NinjaTrader's Swing indicator, strength 5) = solid lines
 const SMALL_SWING: usize = 2; // 400R: small swings = stars
 const AXIS_W: f32 = 96.0;
@@ -4186,6 +4188,40 @@ impl eframe::App for App {
                         let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                         clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(0xffb020));
+                    }
+                }
+            }
+
+            // ═════════ Daily chart: EMA 14 (blue) + EMA 31 (red) of the daily closes, only while the FVG button is on ═════════
+            if tf == "D" && self.show_fvg && !is_range && cs.len() > D_EMA_SLOW {
+                let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
+                let mut tags: Vec<(f32, Color32, &str)> = vec![];
+                for (len, col, tag) in [(D_EMA_FAST, 0x2f80ffu32, "D 14"), (D_EMA_SLOW, 0xff3b3bu32, "D 31")] {
+                    let em = ema_of(&closes, len);
+                    let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(cs.len() - 1))
+                        .filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v))))
+                        .collect();
+                    if line.len() >= 2 {
+                        clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(col))));
+                    }
+                    if let Some(Some(v)) = em.last() {
+                        tags.push((y_of(*v), rgb(col), tag));
+                    }
+                }
+                // the two lines often sit close together: keep their tags from covering each other
+                if tags.len() == 2 && (tags[0].0 - tags[1].0).abs() < 14.0 {
+                    let mid = (tags[0].0 + tags[1].0) / 2.0;
+                    let sg = if tags[0].0 <= tags[1].0 { -1.0 } else { 1.0 };
+                    tags[0].0 = mid + sg * 8.0;
+                    tags[1].0 = mid - sg * 8.0;
+                }
+                let lx = x_of((cs.len() - 1) as f32);
+                for (ly, col, tag) in tags {
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
                     }
                 }
             }

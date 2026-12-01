@@ -11016,10 +11016,66 @@ function chartTab(){
           }];},
           updateAllViews:function(){}
         });
-        applyFvg=function(){if(fvgRepaint) fvgRepaint();};
+        // ── Daily chart only: EMA 14 (blue) + EMA 31 (red) of the daily closes, shown only while the FVG button is on ──
+        var dEmaRepaint=null;
+        if(tf==="1d") (function(){
+          var DE=[{len:14,tag:"D 14",col:"#2f80ff"},{len:31,tag:"D 31",col:"#ff3b3b"}],dk=null,dp=[[],[]];
+          function dEma(){
+            var n=candles.length,key=n+"|"+(n?candles[n-1].close:0);
+            if(key===dk) return dp;
+            dp=DE.map(function(sp){
+              var k=2/(sp.len+1),out=[],s=0,v=0;
+              for(var i=0;i<n;i++){
+                if(i<sp.len-1){s+=candles[i].close;}
+                else if(i===sp.len-1){s+=candles[i].close;v=s/sp.len;out.push({time:candles[i].time,value:v});}
+                else{v=candles[i].close*k+v*(1-k);out.push({time:candles[i].time,value:v});}
+              }
+              return out;
+            });
+            dk=key;return dp;
+          }
+          series.attachPrimitive({
+            attached:function(param){dEmaRepaint=param.requestUpdate;},
+            detached:function(){dEmaRepaint=null;},
+            paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
+              if(!showFvg) return;
+              target.useMediaCoordinateSpace(function(scope){
+                var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),all=dEma(),tags=[];
+                ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+                ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
+                DE.forEach(function(sp,si){
+                  var pts=all[si],pen=false,lx=null,ly=null,i,x,y;
+                  if(pts.length<2) return;
+                  ctx.strokeStyle=sp.col;ctx.lineWidth=2;ctx.lineJoin="round";ctx.beginPath();
+                  for(i=0;i<pts.length;i++){
+                    x=ts.timeToCoordinate(pts[i].time);y=series.priceToCoordinate(pts[i].value);
+                    if(x==null||y==null){pen=false;continue;}
+                    if(pen) ctx.lineTo(x,y); else {ctx.moveTo(x,y);pen=true;}
+                    lx=x;ly=y;
+                  }
+                  ctx.stroke();
+                  if(lx!=null) tags.push({x:lx,y:ly,tag:sp.tag,col:sp.col});
+                });
+                if(tags.length===2&&Math.abs(tags[0].y-tags[1].y)<14){ // lines close together: keep the tags from covering each other
+                  var mid=(tags[0].y+tags[1].y)/2,sg=tags[0].y<=tags[1].y?-1:1;
+                  tags[0].y=mid+sg*8;tags[1].y=mid-sg*8;
+                }
+                tags.forEach(function(t){
+                  if(t.y<8||t.y>H-8) return;
+                  var tw=ctx.measureText(t.tag).width,tx=t.x+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
+                  ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
+                  ctx.fillStyle=t.col;ctx.fillText(t.tag,tx,t.y);
+                });
+                ctx.restore();
+              });
+            }};}}];},
+            updateAllViews:function(){}
+          });
+        })();
+        applyFvg=function(){if(fvgRepaint) fvgRepaint();if(dEmaRepaint) dEmaRepaint();};
         fvgLive=function(){ // live ticks: re-run fill/close on the zones (throttled), then repaint
           var now=Date.now();if(now-fvgAt<400) return;fvgAt=now;
-          try{fvgCalc();if(fvgRepaint) fvgRepaint();}catch(e){_dbg(e);}
+          try{fvgCalc();if(fvgRepaint) fvgRepaint();if(dEmaRepaint) dEmaRepaint();}catch(e){_dbg(e);}
         };
       })();}catch(e){_dbg(e);}
 
