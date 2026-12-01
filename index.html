@@ -8388,7 +8388,80 @@ function loadNTFile(){
 // OANDA practice-account token for chart data only; your trades still
 // come from your own trade log (Tradovate/NinjaTrader import), never OANDA.
 var OANDA_ENV_BASE="https://api-fxpractice.oanda.com"; // practice env; swap to api-fxtrade.oanda.com only if you deliberately want a live token here
-var OANDA_SYMS={ES:"SPX500_USD",MES:"SPX500_USD",NQ:"NAS100_USD",DXY:"DXY",MNQ:"NAS100_USD",CL:"WTICO_USD",GC:"XAU_USD",NG:"NATGAS_USD",BTC:"BTCUSD_CB"};
+
+// ── Asia / London high-low lines (intraday mode): current sessions only; a line ends at the first bar that touches it (X), an untouched one runs to the right edge with an axis tag ──
+// Asia 20:00-00:00 ET, London 02:00-05:00 ET (bar times are ET wall-clock seconds). London only shows while it belongs to the current Asia cycle.
+function attachSessionHL(series,chart,getBars){
+  var ASIA="#3d6bff",LON="#f472b6",ck="",cl=[];
+  function calc(){
+    var B=getBars(),n=B?B.length:0;
+    if(!n){ck="";cl=[];return cl;}
+    var lb=B[n-1],key=n+"|"+lb.time+"|"+lb.high+"|"+lb.low+"|"+B[0].time;
+    if(key===ck)return cl;
+    ck=key;cl=[];
+    var now=lb.time,day=Math.floor(now/86400);
+    function find(h0,len){
+      for(var k=0;k<5;k++){
+        var st=(day-k)*86400+h0*3600;if(st>now)continue;
+        var en=st+len*3600,i0=-1,after=n,hh=-Infinity,ll=Infinity,i=n-1;
+        while(i>=0&&B[i].time>=st)i--;
+        for(var j=i+1;j<n&&B[j].time<en;j++){if(i0<0)i0=j;if(B[j].high>hh)hh=B[j].high;if(B[j].low<ll)ll=B[j].low;after=j+1;}
+        if(i0>=0)return {st:st,en:en,i0:i0,after:after,hh:hh,ll:ll};
+      }
+      return null;
+    }
+    var a=find(20,4),l=find(2,3);
+    if(l&&a&&l.st<a.st)l=null;
+    [["A",a,ASIA,"#ffffff"],["L",l,LON,"#041018"]].forEach(function(s){
+      var q=s[1];if(!q)return;
+      var forming=now<q.en; // still building: follows the live high / low, cannot be touched yet
+      [[true,q.hh,"H"],[false,q.ll,"L"]].forEach(function(r){
+        var hit=-1;
+        if(!forming)for(var i=q.after;i<n;i++){if(r[0]?B[i].high>=r[1]:B[i].low<=r[1]){hit=i;break;}}
+        cl.push({tag:s[0]+r[2],price:r[1],col:s[2],tc:s[3],t0:B[q.i0].time,t1:hit>=0?B[hit].time:null});
+      });
+    });
+    return cl;
+  }
+  var P={
+    paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(){},drawBackground:function(target){
+      var L=calc();if(!L.length)return;
+      target.useMediaCoordinateSpace(function(sc){
+        var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,ts=chart.timeScale(),bs=0;
+        try{bs=ts.options().barSpacing||0;}catch(e){}
+        ctx.save();
+        L.forEach(function(x){
+          var y=series.priceToCoordinate(x.price),xs=ts.timeToCoordinate(x.t0);
+          if(y==null||xs==null||y<0||y>H)return;
+          xs-=bs/2;
+          var xe=x.t1==null?W:ts.timeToCoordinate(x.t1);
+          if(xe==null||xe<0||xs>W)return;
+          var yy=Math.round(y)+0.5,a=Math.max(xs,0),b=Math.min(xe,W);
+          ctx.strokeStyle=x.col;ctx.fillStyle=x.col;ctx.lineWidth=1;ctx.setLineDash([6,6]);
+          ctx.beginPath();ctx.moveTo(a,yy);ctx.lineTo(b,yy);ctx.stroke();ctx.setLineDash([]);
+          if(xs>=0){ctx.beginPath();ctx.arc(xs,yy,2.5,0,6.2832);ctx.fill();}
+          if(x.t1!=null&&xe<=W){ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(xe-4,yy-4);ctx.lineTo(xe+4,yy+4);ctx.moveTo(xe-4,yy+4);ctx.lineTo(xe+4,yy-4);ctx.stroke();}
+        });
+        ctx.restore();
+      });
+    }};}}];},
+    priceAxisViews:function(){
+      var out=[];
+      calc().forEach(function(x){
+        if(x.t1!=null)return; // touched: line and tag are gone
+        out.push({
+          coordinate:function(){var y=series.priceToCoordinate(x.price);return y==null?-1000:y;},
+          text:function(){var t;try{t=series.priceFormatter().format(x.price);}catch(e){t=x.price.toFixed(2);}return x.tag+" "+t;},
+          textColor:function(){return x.tc;},backColor:function(){return x.col;},
+          visible:function(){return series.priceToCoordinate(x.price)!=null;},tickVisible:function(){return true;}
+        });
+      });
+      return out;
+    },
+    updateAllViews:function(){}
+  };
+  try{series.attachPrimitive(P);}catch(e){}
+}var OANDA_SYMS={ES:"SPX500_USD",MES:"SPX500_USD",NQ:"NAS100_USD",DXY:"DXY",MNQ:"NAS100_USD",CL:"WTICO_USD",GC:"XAU_USD",NG:"NATGAS_USD",BTC:"BTCUSD_CB"};
 var OANDA_GRAN={"2m":"M2","5m":"M5","15m":"M15","30m":"M30","1h":"H1","4h":"H4","8h":"H8","1d":"D","1w":"W","1m":"M","1y":"M"}; // 1y = monthly bars rolled up by year
 // ── BTC feed: Coinbase BTC-USD (24/7, true USD, public, no key), adapted to the OANDA candle JSON shape ──
 // OANDA's BTC_USD is closed outside CFD hours, so BTC bypasses OANDA entirely. Takes the same OANDA-style URL
@@ -12239,6 +12312,9 @@ function expiryEvents(sym){
           [150,500,1200].forEach(function(ms){setTimeout(function(){if(myLoadToken===_chartLoadToken&&lvlTagsPos)lvlTagsPos();},ms);});
         }).catch(_dbg);
       })();
+
+      // ── Intraday mode: Asia / London high-low of the current sessions (not BTC) ──
+      if(intraday&&!eodOnly&&sym!=="BTC"&&candles.length) attachSessionHL(series,chart,function(){return candles;});
 
       // ── Intraday mode, NQ only: 000 / 250 / 500 / 750 round levels around price ──
       if(intraday&&!eodOnly&&sym==="NQ"&&candles.length) (function(){

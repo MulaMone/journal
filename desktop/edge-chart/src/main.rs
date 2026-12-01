@@ -3848,6 +3848,73 @@ impl eframe::App for App {
                 }
             }
 
+            // ═════════ Asia / London high-low (intraday mode): only the current sessions; a line stops at the bar that touches it ═════════
+            // Asia 20:00-00:00 ET, London 02:00-05:00 ET. A touched level ends with an X and loses its price tag; an untouched one runs to the right edge.
+            // London only shows while it belongs to the current Asia cycle (a new Asia session at 20:00 clears both).
+            if intraday && !utc && n > 0 {
+                let e_now = cs[n - 1].e.max(m5.last().map_or(0, |b| b.e));
+                let src: &[Candle] = if m5.len() > 50 { &m5 } else { &cs };
+                let find = |h0: i64, len: i64| -> Option<(i64, i64, f64, f64)> {
+                    let day = e_now.div_euclid(86400);
+                    for k in 0..5i64 {
+                        let st = (day - k) * 86400 + h0 * 3600;
+                        if st > e_now {
+                            continue;
+                        }
+                        let en = st + len * 3600;
+                        let a = src.partition_point(|b| b.e < st);
+                        let z = src.partition_point(|b| b.e < en);
+                        if z > a {
+                            let hh = src[a..z].iter().fold(f64::MIN, |m, b| m.max(b.h));
+                            let ll = src[a..z].iter().fold(f64::MAX, |m, b| m.min(b.l));
+                            return Some((st, en, hh, ll));
+                        }
+                    }
+                    None
+                };
+                let asia = find(20, 4);
+                let lon = find(2, 3).filter(|l| asia.map_or(true, |a| l.0 >= a.0));
+                let mut tags: Vec<(f32, String, u32)> = vec![];
+                for (pre, sess, col) in [("A", asia, 0x3d6bffu32), ("L", lon, 0xf472b6u32)] {
+                    let Some((st, en, hh, ll)) = sess else { continue };
+                    let i0 = cs.partition_point(|b| b.e < st);
+                    if i0 >= n {
+                        continue;
+                    }
+                    let forming = e_now < en; // still building: the line follows the live high / low and cannot be touched yet
+                    let after = cs.partition_point(|b| b.e < en);
+                    for (is_hi, p) in [(true, hh), (false, ll)] {
+                        let hit = if forming { None } else { (after..n).find(|&i| if is_hi { cs[i].h >= p } else { cs[i].l <= p }) };
+                        let y = y_of(p);
+                        let xs = x_of(i0 as f32) - sp / 2.0;
+                        let xe = hit.map_or(plot.right(), |i| x_of(i as f32));
+                        if y > plot.top() && y < plot.bottom() && xe >= plot.left() && xs <= plot.right() {
+                            let yl = snapc(y);
+                            dash_h(&clip, xs.max(plot.left()), xe.min(plot.right()), yl, 6.0, 6.0, Stroke::new(hair, rgb(col)));
+                            if xs >= plot.left() {
+                                clip.circle_filled(Pos2::new(xs, yl), 2.5, rgb(col));
+                            }
+                            if hit.is_some() && xe <= plot.right() {
+                                let st2 = Stroke::new(1.5, rgb(col));
+                                clip.line_segment([Pos2::new(xe - 4.0, yl - 4.0), Pos2::new(xe + 4.0, yl + 4.0)], st2);
+                                clip.line_segment([Pos2::new(xe - 4.0, yl + 4.0), Pos2::new(xe + 4.0, yl - 4.0)], st2);
+                            }
+                        }
+                        if hit.is_none() && y > plot.top() + 9.0 && y < plot.bottom() - 9.0 {
+                            tags.push((y, format!("{}{} {}", pre, if is_hi { "H" } else { "L" }, fmt_price(p, step)), col));
+                        }
+                    }
+                }
+                tags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                let mut prev = f32::MIN;
+                for (y, txt, col) in tags {
+                    let y = if y < prev + 19.0 { prev + 19.0 } else { y };
+                    prev = y;
+                    let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                    pill(&painter, r, rgb(col), &txt, lum_text(col), FontId::monospace(11.0));
+                }
+            }
+
             // ═════════ BTC round numbers (the web chart's levels) ═════════
             // every 5000 amber (1w: 10000, 1m: 20000); 1h and lower add the 2500s in orange; intraday mode draws a line at every level
             // (solid 10000s) plus teal dotted 1250s. Outside intraday mode only the price-axis tags show.
