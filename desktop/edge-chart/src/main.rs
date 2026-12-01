@@ -4093,6 +4093,28 @@ impl eframe::App for App {
                 }
             }
 
+            // ═════════ 2m EMA 14 (NQ, intraday mode, 2m chart only) ═════════
+            if intraday && self.sym == "NQ" && tf == "2m" && cs.len() > EMA_FAST {
+                let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
+                let em = ema_of(&closes, EMA_FAST);
+                let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(cs.len() - 1))
+                    .filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v))))
+                    .collect();
+                if line.len() >= 2 {
+                    clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(0xffb020))));
+                }
+                if let Some(Some(v)) = em.last() {
+                    let (lx, ly) = (x_of((cs.len() - 1) as f32), y_of(*v));
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tag = "2m 14";
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(0xffb020));
+                    }
+                }
+            }
+
             // ═════════ BTC: EMA 50 of 5m / 1h / 1d / 1w / 8h and the 5m EMA 200 (the web chart's lines) ═════════
             if self.sym == "BTC" && !is_range {
                 let ema_src = self.shared.lock().unwrap().btc_ema.clone();

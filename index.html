@@ -12314,6 +12314,15 @@ function expiryEvents(sym){
       if(intraday&&!eodOnly&&sym==="NQ"&&candles.length) (function(){
         var COL="#1d4ed8",PER=300,bars=[],repaint=null;
         var SP=[{len:20,tag:"5m 20",col:COL,tcol:"#3b6fe0",dash:false,ema:[],pts:[]},{len:50,tag:"5m 50",col:"#ce4b05",tcol:"#ee6a1f",dash:true,ema:[],pts:[]}];
+        if(periodSec===120) SP.push({len:14,tag:"2m 14",col:"#ffb020",tcol:"#ffb020",dash:false,own:true,ema:[],pts:[]}); // 2m chart only: EMA(14) of the chart's own 2m closes
+        var o14k=null,o14p=[];
+        function own14(){
+          var k=candles.length+"|"+(candles.length?candles[candles.length-1].close:0);
+          if(k===o14k) return o14p;
+          var e=emaOf(candles.map(function(c){return {c:c.close};}),14),o=[];
+          for(var i=0;i<candles.length;i++) if(e[i]!=null) o.push({time:candles[i].time,value:e[i]});
+          o14k=k;o14p=o;return o;
+        }
         var url=function(n){return OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity=M5&price=M&count="+n;};
         function toBars(d){
           var out=[];
@@ -12339,9 +12348,10 @@ function expiryEvents(sym){
           return r;
         }
         function build(){
-          SP.forEach(function(sp){sp.ema=emaOf(bars,sp.len);sp.pts=[];});
+          SP.forEach(function(sp){if(sp.own) return;sp.ema=emaOf(bars,sp.len);sp.pts=[];});
           if(periodSec<PER){ // sub-5m chart: no steps. Same 5m smoothing, applied every candle (per-candle alpha with the same decay per unit of time), seeded from the real 5m EMA
             SP.forEach(function(sp){
+              if(sp.own) return;
               var a=1-Math.pow(1-2/(sp.len+1),periodSec/PER),j0=lastIdx(candles[0].time+1),e=(j0>=0&&sp.ema[j0]!=null)?sp.ema[j0]:candles[0].close;
               for(var i=0;i<candles.length;i++){e+=a*(candles[i].close-e);sp.pts.push({time:candles[i].time,value:e});}
             });
@@ -12351,7 +12361,7 @@ function expiryEvents(sym){
           for(var i=0;i<candles.length;i++){
             var j=lastIdx(periodSec<PER?candles[i].time+1:candles[i].time+periodSec); // sub-5m chart: the 5m bar this candle sits in (no look-ahead); 5m+ chart: newest 5m bar inside the candle (live bar included)
             if(j<0||bars[j].t<candles[i].time-PER) continue;
-            SP.forEach(function(sp){if(sp.ema[j]!=null) sp.pts.push({time:candles[i].time,value:sp.ema[j]});});
+            SP.forEach(function(sp){if(!sp.own&&sp.ema[j]!=null) sp.pts.push({time:candles[i].time,value:sp.ema[j]});});
           }
           if(repaint) repaint();
         }
@@ -12364,7 +12374,7 @@ function expiryEvents(sym){
               ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
               ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
               SP.forEach(function(sp){
-                var pts=sp.pts,pen=false,lx=null,ly=null,i,x,y;
+                var pts=sp.own?own14():sp.pts,pen=false,lx=null,ly=null,i,x,y;
                 if(pts.length<2) return;
                 ctx.strokeStyle=sp.col;ctx.lineWidth=2;ctx.lineJoin="round";ctx.setLineDash(sp.dash?[6,4]:[]);ctx.beginPath();
                 for(i=0;i<pts.length;i++){
