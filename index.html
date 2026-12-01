@@ -8446,12 +8446,16 @@ function attachSessionHL(series,chart,getBars){
       });
     }};}}];},
     priceAxisViews:function(){
-      var out=[];
-      calc().forEach(function(x){
-        if(x.t1!=null)return; // touched: line and tag are gone
+      var out=[],open=calc().filter(function(x){return x.t1==null;});
+      function nudged(x){ // keep tags >=19px apart so close levels don't hide each other
+        var a=open.map(function(o){return {o:o,y:series.priceToCoordinate(o.price)};}).filter(function(r){return r.y!=null;}).sort(function(p,q){return p.y-q.y;}),prev=-1e9,res=null;
+        a.forEach(function(r){var y=r.y<prev+19?prev+19:r.y;prev=y;if(r.o===x)res=y;});
+        return res;
+      }
+      open.forEach(function(x){
         out.push({
-          coordinate:function(){var y=series.priceToCoordinate(x.price);return y==null?-1000:y;},
-          text:function(){var t;try{t=series.priceFormatter().format(x.price);}catch(e){t=x.price.toFixed(2);}return x.tag+" "+t;},
+          coordinate:function(){var y=nudged(x);return y==null?-1000:y;},
+          text:function(){return x.tag;},
           textColor:function(){return x.tc;},backColor:function(){return x.col;},
           visible:function(){return series.priceToCoordinate(x.price)!=null;},tickVisible:function(){return true;}
         });
@@ -9497,7 +9501,7 @@ function rangeChartTab(){
       grid:{vertLines:{visible:false},horzLines:{visible:false}},
       watermark:{visible:true,text:"NQ",fontSize:isMobile()?60:110,fontFamily:"Courier New,monospace",color:"rgba(255,255,255,0.07)",horzAlign:"center",vertAlign:"center"},
       crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
-      rightPriceScale:{borderColor:"#1a3260",minimumWidth:76},
+      rightPriceScale:{borderColor:"#1a3260",minimumWidth:52},
       timeScale:{borderColor:"#1a3260",rightOffset:8,timeVisible:true,secondsVisible:false},
       handleScale:{axisDoubleClickReset:{time:false,price:false}},
     });
@@ -10596,7 +10600,7 @@ function chartTab(){
         grid:{vertLines:{color:"#1a3260"},horzLines:{color:"#1a3260",visible:sym!=="NQ"}},
         watermark:{visible:true,text:sym,fontSize:isMobile()?90:140,fontFamily:"Courier New,monospace",color:"rgba(255,255,255,0.07)",horzAlign:"center",vertAlign:"center"},
         crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
-        rightPriceScale:{borderColor:"#1a3260",minimumWidth:76},
+        rightPriceScale:{borderColor:"#1a3260",minimumWidth:52},
         trackingMode:{exitMode:LightweightCharts.TrackingModeExitMode.OnTouchEnd}, // default is OnNextTap: a long-press would lock panning until the next tap
         handleScale:{axisDoubleClickReset:{time:false,price:false}}, // library's axis double-tap reset is flaky on touch; recenter() below replaces it
         timeScale:{borderColor:"#1a3260",rightOffset:8,timeVisible:!monthlyFetch,secondsVisible:false,tickMarkFormatter:fmtTick},

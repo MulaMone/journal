@@ -3906,7 +3906,7 @@ impl eframe::App for App {
                             }
                         }
                         if hit.is_none() && y > plot.top() + 9.0 && y < plot.bottom() - 9.0 {
-                            tags.push((y, format!("{}{} {}", pre, if is_hi { "H" } else { "L" }, fmt_price(p, step)), col));
+                            tags.push((y, format!("{}{}", pre, if is_hi { "H" } else { "L" }), col));
                         }
                     }
                 }
