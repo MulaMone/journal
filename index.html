@@ -277,6 +277,7 @@ svg text{font-family:'Courier New',monospace}
 .tbl-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 
 /* ─── MOBILE PREMIUM REDESIGN ────────────────────────────────── */
+#ios-top-strip{display:none}
 #m-bnav{display:none;position:fixed;bottom:0;left:0;right:0;height:calc(80px + env(safe-area-inset-bottom));background:#071428;border-top:1px solid #1a3260;z-index:500;padding-bottom:env(safe-area-inset-bottom)}
 #m-bnav .bn-items{display:flex;height:100%;align-items:stretch}
 #m-bnav .bn-item{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer;color:#c9a84c;font-size:9px;letter-spacing:.8px;text-transform:uppercase;font-family:'Courier New',monospace;border:none;background:none;padding:0;-webkit-tap-highlight-color:transparent;transition:color .15s}
@@ -370,6 +371,7 @@ svg text{font-family:'Courier New',monospace}
   #topbar-stats{gap:8px;font-size:12px;flex-shrink:0;align-items:center;width:auto;min-width:80px;justify-content:flex-end;text-align:right;display:flex}
   #tabs{display:none!important}
   #m-bnav{display:block}
+  #ios-top-strip{display:block;position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:#071428;z-index:202;pointer-events:none}
   #content{padding:12px!important}
   .g2,.g3,.g4{grid-template-columns:1fr!important;gap:8px}
   /* Analyst tab: uniform 14px between every stacked card (cards carry their own 14px bottom margin, which stacked on the 8px grid gap) */
@@ -405,6 +407,7 @@ body.m-chart-full #topbar{top:auto!important;bottom:0;padding-top:0;padding-bott
 body.m-chart-full #app{padding-top:0!important;padding-bottom:calc(52px + env(safe-area-inset-bottom))!important}
 body.m-chart-full #content{padding:env(safe-area-inset-top) 0 0!important}
 body.m-chart-full #hf-btn{top:26px!important}
+body.m-chart-full #ios-top-strip{background:#040d1a}
 body.m-chart-full #content>div{padding:0 3px!important}
 body.m-chart-full #content>div>.rjb{padding:6px 10px 4px!important;margin:0!important;flex-wrap:nowrap!important;align-items:center}
 body.m-chart-full #chart-canvas-anchor{border:1px solid var(--border2)!important;border-radius:4px!important;box-shadow:none!important;scroll-margin-top:0!important}
@@ -500,6 +503,7 @@ html.edge-detached #topbar,html.edge-detached #tabs,html.edge-detached #m-bnav{d
   </div>
 </div>
 <div id="app">
+  <div id="ios-top-strip" aria-hidden="true"></div>
   <div id="topbar">
     <div id="topbar-left"><div class="row gap8"><span class="logo">EDGE</span><span class="logo-term">CONSOLE</span><span class="dot"></span></div><span id="topbar-nt" style="display:none;margin-left:10px;align-items:center;cursor:pointer;"></span><span id="topbar-dl" style="display:none;margin-left:10px;align-items:center;"></span></div>
     <div class="brand-name" onclick="localStorage.setItem('edge_tab',JSON.stringify('home'));var _r=false,_go=function(){if(!_r){_r=true;window.location.reload();}};setTimeout(_go,2000);try{Promise.resolve(syncToCloud()).then(_go,_go);}catch(e){_go();}" oncontextmenu="return false" onselectstart="return false" style="cursor:pointer" title="Refresh">BILLION$</div>
