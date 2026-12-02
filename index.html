@@ -35,7 +35,7 @@
     volbars:'<svg viewBox="0 0 28 22"><path d="M2 18h24" stroke="#4a566b"/><rect x="4" y="9" width="4" height="9" fill="#00e676"/><rect x="10" y="4" width="4" height="14" fill="#00e676"/><rect x="16" y="11" width="4" height="7" fill="#ff4d4d"/><rect x="22" y="6" width="4" height="12" fill="#00e676"/></svg>',
     coin:'<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" fill="'+G+'" stroke="'+GD+'" stroke-width="1.4"/><circle cx="10" cy="10" r="4.6" fill="none" stroke="'+GD+'" stroke-width="1"/></svg>'
   };
-  var SEQ=["dollar","t:NQ","gem","areaprice","candles","tape","bill","volbars","t:YM","dollar","up","t:ES","gbars","dollar","bill","btc","t:BTC","linechart","gem","dollar","heatmap","globe","t:DXY","bars","t:GOLD","silver","barsline","fx","board","pie","candles","t:RTY","volatile","barrel","t:OIL","container","flame","t:NATGAS","bank","t:10Y","up","gem","down","gbars","pct"];
+  var SEQ=["dollar","t:NQ","gem","areaprice","candles","tape","bill","volbars","t:YM","dollar","up","t:ES","t:VIX","gbars","dollar","bill","btc","t:BTC","linechart","gem","dollar","heatmap","globe","t:DXY","bars","t:GOLD","silver","barsline","fx","board","pie","candles","t:RTY","volatile","barrel","t:OIL","container","flame","t:NATGAS","bank","t:10Y","up","gem","down","gbars","pct"];
   function track(){var h="";for(var k=0;k<2;k++)SEQ.forEach(function(n){if(n.indexOf("t:")===0){var q=n.slice(2);h+='<i class="tk'+(q==="10Y"?" nd":"")+'" data-s="'+q+'"><b>'+q+'</b><u></u><em>\u2014</em></i>';}else h+='<i>'+ICO[n]+'</i>';});return h;}
   var css=
   "html.edge-tb #edge-tb{position:fixed;top:0;left:0;right:0;height:32px;z-index:100000;display:flex;align-items:stretch;background:linear-gradient(180deg,#0a1b38,#071428);border-bottom:1px solid #1a3260;font-family:'Courier New',monospace;-webkit-user-select:none;user-select:none;overflow:hidden}"+
@@ -92,6 +92,8 @@
     function pullDxy(){if(document.hidden||navigator.onLine===false)return;var t=tok();if(!t)return;Promise.all(DXYP.map(function(p){return fetch("https://api-fxpractice.oanda.com/v3/instruments/"+p[0]+"/candles?granularity=D&price=M&count=2&dailyAlignment=18&alignmentTimezone=America%2FNew_York",{headers:{Authorization:"Bearer "+t}}).then(function(r){return r.ok?r.json():null;}).then(function(d){var c=d&&d.candles;if(!c||c.length<2)return null;return [parseFloat(c[c.length-2].mid.c),parseFloat(c[c.length-1].mid.c)];}).catch(function(){return null;});})).then(function(a){var pv=1,cu=1;for(var i=0;i<a.length;i++){if(!a[i]||!(a[i][0]>0)||!(a[i][1]>0))return;pv*=Math.pow(a[i][0],DXYP[i][1]);cu*=Math.pow(a[i][1],DXYP[i][1]);}paintTk("DXY",(cu/pv-1)*100);});}
     function pull10(){if(document.hidden||navigator.onLine===false)return;if(typeof window.fetchTnxJson!=="function"||typeof window.loadYieldCurveData!=="function")return;Promise.all([window.fetchTnxJson(),window.loadYieldCurveData(false)]).then(function(a){var y=a[0]&&a[0].yieldVal,rows=(a[1]&&a[1].rows)||[],b=null,pt=new Date((a[0]&&(a[0].marketTime||a[0].sourceFetchedAt))||Date.now());if(isNaN(pt.getTime()))pt=new Date();var ld=pt.toLocaleDateString("en-CA",{timeZone:"America/New_York"});for(var i=rows.length-1;i>=0;i--){if(typeof rows[i].y10==="number"&&String(rows[i].d||"")<ld){b=rows[i].y10;break;}}if(y>0&&b>0)paintTk("10Y",(y-b)/b*100);}).catch(function(){});}
     setTimeout(pull,1500);setInterval(pull,5000);setTimeout(pullDxy,1800);setInterval(pullDxy,5000);setTimeout(pull10,4000);setInterval(pull10,30000);
+    function pullVix(){if(document.hidden||navigator.onLine===false)return;if(typeof window.edgeVixGet!=="function")return;window.edgeVixGet(false).then(function(q){if(q&&isFinite(q.pct))paintTk("VIX",q.pct);}).catch(function(){});}
+    setTimeout(pullVix,2500);setInterval(pullVix,30000);
     paintMax();
   }
   build();
@@ -3453,6 +3455,19 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   _al.att={chart:chart,sync:sync,stop:stop,openAtPrice:openAtPrice};
   sync();requestAnimationFrame(loop);
 }
+// ─── VIX quote (banner + sectors tile) ─────────────────────────
+// From the Supabase function "vix-quote" (Yahoo ^VIX proxied server-side). One shared cache so the banner and the tile never double-fetch.
+var _vixCache={t:0,d:null},_vixInflight=null;
+window.edgeVixGet=function(force){
+  if(_vixCache.d&&Date.now()-_vixCache.t<(force?8000:25000)) return Promise.resolve(_vixCache.d);
+  if(_vixInflight) return _vixInflight;
+  return _vixInflight=fetch(SUPA_URL+"/functions/v1/vix-quote",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
+    return r.json().catch(function(){return {};}).then(function(j){
+      if(!r.ok||!j||typeof j.price!=="number") throw new Error(j&&j.error?j.error:"vix-quote HTTP "+r.status);
+      _vixCache={t:Date.now(),d:j};return j;
+    });
+  }).then(function(v){_vixInflight=null;return v;},function(e){_vixInflight=null;throw e;});
+};
 // ─── SECTORS vs SPY (Analyst tab) ───────────────────────────────
 // Quotes come from the Supabase function "sector-quotes" (Finnhub free key held server-side as FINNHUB_KEY).
 var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
@@ -3502,7 +3517,17 @@ function edgeSectorsPanel(embed){
     var tiles=document.createElement("div");tiles.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;flex:none;";
     tiles.appendChild(tile("SPY (cap-weighted)",f(spy.dp),alFmtS(spy.c),spy.dp>=0?G:R));
     tiles.appendChild(tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R));
-    tiles.appendChild(tile("SPY minus RSP",f(gap),gap>.25?"big names leading":gap<-.25?"most stocks leading":"about even",null));
+    var vt=tile("VIX","\u2014","loading",null);tiles.appendChild(vt);
+    function paintVix(q){
+      var pc=isFinite(q.pct)?q.pct:null,vb=vt.children[1],vs=vt.children[2];
+      vb.textContent=q.price.toFixed(2)+" ";
+      if(pc!==null){var sp=document.createElement("span");sp.style.cssText="font-size:13px;color:"+(pc>=0?G:R)+";";sp.textContent=f(pc);vb.appendChild(sp);}
+      if(vs)vs.textContent=q.price<20?"calm \u00b7 under 20":q.price<30?"elevated \u00b7 20\u201330":"fear \u00b7 over 30";
+    }
+    if(window.edgeVixGet){
+      if(_vixCache.d)paintVix(_vixCache.d);
+      window.edgeVixGet(false).then(function(q){if(!dead&&vt.isConnected)paintVix(q);}).catch(function(){if(vt.children[2])vt.children[2].textContent="VIX unavailable";});
+    }
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
     body.appendChild(tiles);
