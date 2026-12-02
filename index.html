@@ -2982,6 +2982,11 @@ function raySetList(sym,list){
   rayCloudSoon();
 }
 function rayTomb(id){var d=ls("chart_rays_del",[]);if(!Array.isArray(d))d=[];d.push(id);try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(d.slice(-300)));}catch(e){_dbg(e);}}
+// Rays are stored on FUTURES prices. A CFD chart adds the futures->CFD gap: RAYBAS {SYM:{v,u}} (v = CFD minus futures, u = ms measured), newest wins.
+// The native GPU chart measures it live (NinjaTrader and CFD feeds side by side) and it travels with the rays.
+function rayBasAll(){var o=ls("chart_rays_bas",{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}
+function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v))return;if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0};});});return out;}
+function rayBasSave(m){var b=JSON.stringify(m),was=JSON.stringify(rayBasAll());if(b===was)return false;try{localStorage.setItem("edge_chart_rays_bas",b);}catch(e){_dbg(e);}return true;}
 function rayNotify(){_rayAtt.slice().forEach(function(a){try{a.reload();}catch(e){_dbg(e);}});}
 function rayMerge(local,cloud,del){
   var seen={},out={};
@@ -2993,7 +2998,31 @@ function rayMerge(local,cloud,del){
   Object.keys(seen).forEach(function(id){var e=seen[id];(out[e.s]=out[e.s]||[]).push(e.x);});
   return out;
 }
-function rayCloudSoon(){clearTimeout(_rayTimer);_rayTimer=setTimeout(rayCloudSync,1200);}
+function rayCloudSoon(){clearTimeout(_rayTimer);_rayTimer=setTimeout(rayCloudSync,1200);rayLinkSoon();}
+// Desktop only: the native GPU chart serves its ray file on 127.0.0.1:7882. POST our rays, merge what it answers (no sign-in, no cloud involved).
+var _rayLinkBusy=false,_rayLinkDown=0,_rayLinkT=0;
+function rayLinkSoon(){if(!window._edgeDesktop)return;clearTimeout(_rayLinkT);_rayLinkT=setTimeout(rayLinkSync,300);}
+function rayLinkSync(){
+  if(!window._edgeDesktop||_rayLinkBusy||Date.now()<_rayLinkDown) return;
+  _rayLinkBusy=true;
+  var local=rayAll(),ldel=ls("chart_rays_del",[]);if(!Array.isArray(ldel))ldel=[];
+  var ctl=typeof AbortController!=="undefined"?new AbortController():null,tm=setTimeout(function(){if(ctl)ctl.abort();},2500);
+  fetch("http://127.0.0.1:7882/rays",{method:"POST",body:JSON.stringify({rays:local,del:ldel,bas:rayBasAll()}),cache:"no-store",signal:ctl?ctl.signal:undefined}).then(function(r){
+    if(!r.ok) throw new Error("rays link "+r.status);
+    return r.json();
+  }).then(function(g){
+    if(!g||typeof g!=="object"||typeof g.rays!=="object") throw new Error("bad rays link");
+    var cur=rayAll(),cd=ls("chart_rays_del",[]);if(!Array.isArray(cd))cd=[];
+    var del=(Array.isArray(g.del)?g.del:[]).concat(cd).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(-300);
+    var merged=rayMerge(cur,g.rays||{},del),before=JSON.stringify(cur),after=JSON.stringify(merged);
+    try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(del));}catch(e){_dbg(e);}
+    var gb=rayBasSave(rayBasMerge(g.bas||{},rayBasAll()));
+    if(after!==before){try{localStorage.setItem("edge_chart_rays",after);}catch(e){_dbg(e);}}
+    if(after!==before||gb){rayNotify();rayCloudSoon();}
+    _rayLinkDown=0;
+  }).catch(function(e){_rayLinkDown=Date.now()+20000;}).then(function(){clearTimeout(tm);_rayLinkBusy=false;});
+}
+setInterval(function(){if(!document.hidden&&_rayAtt.length)rayLinkSync();},3000);
 function rayCloudSync(){
   if(_rayBusy){_rayAgain=true;return;}
   if(navigator.onLine===false) return;
@@ -3005,19 +3034,20 @@ function rayCloudSync(){
   }).then(function(rows){
     if(!Array.isArray(rows)) throw new Error("bad rays read"); // never write over the cloud copy after a failed read
     var cs=(rows.length&&rows[0].settings)||{},local=rayAll(),ldel=ls("chart_rays_del",[]);
+    var cbas=rayBasMerge(cs.bas||{},rayBasAll());if(rayBasSave(cbas))rayNotify();
     var del=(Array.isArray(cs.del)?cs.del:[]).concat(Array.isArray(ldel)?ldel:[]).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(-300);
     var merged=rayMerge(local,cs.rays||{},del),before=JSON.stringify(local),after=JSON.stringify(merged);
     try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(del));}catch(e){_dbg(e);}
     if(after!==before){try{localStorage.setItem("edge_chart_rays",after);}catch(e){_dbg(e);}rayNotify();}
-    if(JSON.stringify(cs.rays||{})===after&&JSON.stringify(cs.del||[])===JSON.stringify(del)) return;
-    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del},updated_at:new Date().toISOString()});
+    if(JSON.stringify(cs.rays||{})===after&&JSON.stringify(cs.del||[])===JSON.stringify(del)&&JSON.stringify(cs.bas||{})===JSON.stringify(cbas)) return;
+    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:new Date().toISOString()});
   }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;rayCloudSoon();}});
 }
 setInterval(function(){if(!document.hidden&&_rayAtt.length)rayCloudSync();},30000);
 // o: {chart,series,chartDiv,sym,getBars,onOpen,isDead,simple}. simple=true: this chart has no other right-click menu, so right-click opens a one-row "Add horizontal ray" menu.
 function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=o.sym,getBars=o.getBars,dead=false,menu=null;
-  var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rayFlag=false,raySwallow=0;
+  var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rPend=null,rayFlag=false,raySwallow=0;
   rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
   function save(){raySetList(sym,rays);}
   function touch(r){r.u=Date.now();save();}
@@ -3025,6 +3055,7 @@ function edgeRaysAttach(o){
   function toRealT(tm){var u=tm+etOffsetHoursAt((tm+5*3600)*1000)*3600;return tm+etOffsetHoursAt(u*1000)*3600;}
   function snap(p){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){}return +(Math.round(p/mm)*mm).toFixed(8);}
   function fmtP(p){try{return series.priceFormatter().format(p);}catch(e){return alFmt(p);}}
+  function basis(){if(!o.cfd)return 0;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // shown price = stored (futures) price + this on a CFD chart
   function axW(){try{return chart.priceScale("right").width()||52;}catch(e){return 52;}}
   function timeH(){try{return chart.timeScale().height()||26;}catch(e){return 26;}}
   function rayX(r){
@@ -3048,9 +3079,9 @@ function edgeRaysAttach(o){
     if(rcv.width!==Math.round(w*dpr)||rcv.height!==Math.round(h*dpr)){rcv.width=Math.round(w*dpr);rcv.height=Math.round(h*dpr);rcv.style.width=w+"px";rcv.style.height=h+"px";}
     var x=rcv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
     if(!rays.length) return;
-    var aw=axW(),pw=w-aw,ph=h-timeH();
+    var aw=axW(),pw=w-aw,ph=h-timeH(),bs=basis();
     rays.forEach(function(r){
-      var y=null;try{y=series.priceToCoordinate(r.p);}catch(e){}
+      var y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
       var a=rayX(r);
       if(y==null||a==null||a>pw||y<0||y>ph) return;
       x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();
@@ -3061,14 +3092,14 @@ function edgeRaysAttach(o){
       if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="left";x.textBaseline="alphabetic";x.fillText(r.txt,Math.max(a,0)+10,y-6);}
       x.restore();
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
-      x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p),pw+aw/2,y+4);
+      x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
     });
   }
   function hit(cx,cy,tol){
     if(tol==null) tol=6;
-    var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH();
+    var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH(),bs=basis();
     for(var i=rays.length-1;i>=0;i--){
-      var r=rays[i],y=null;try{y=series.priceToCoordinate(r.p);}catch(e){}
+      var r=rays[i],y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
       var a=rayX(r);if(y==null||a==null) continue;
       if(Math.abs(cy-y)<=tol&&cy<=ph&&cx>=Math.max(a,0)-tol&&cx<=pw) return r;
     }
@@ -3091,7 +3122,7 @@ function edgeRaysAttach(o){
     var tm=null;if(x!=null){try{tm=chart.timeScale().coordinateToTime(x);}catch(e){}}
     if(tm==null){var B=getBars&&getBars();if(B&&B.length) tm=B[B.length-1].time;}
     if(tm==null||typeof tm!=="number"||p==null||!isFinite(p)) return;
-    rays.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:toRealT(tm),p:snap(p),col:RAY_COLS[0],txt:"",dash:"",w:2,ext:false,u:Date.now()});
+    rays.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:toRealT(tm),p:snap(p-basis()),col:RAY_COLS[0],txt:"",dash:"",w:2,ext:false,u:Date.now()});
     save();
   }
   function addMenu(x,y){
@@ -3135,9 +3166,19 @@ function edgeRaysAttach(o){
     rayFlag=false;
     if(dead||inUi(e.target)||(e.pointerType==="mouse"&&e.button!==0)) return;
     var isT=e.pointerType&&e.pointerType!=="mouse",q=rel(e),r=hit(q[0],q[1],isT?22:6);if(!r) return;
+    if(isT){ // touch: don't grab at once (a swipe along the ray must still pan the chart); hold ~200ms to grab, tap opens the menu
+      if(rPend&&rPend.timer) clearTimeout(rPend.timer);
+      var pd={r:r,x:q[0],y:q[1],armed:false,timer:0};rPend=pd;
+      pd.timer=setTimeout(function(){
+        if(rPend!==pd||dead) return;
+        pd.armed=true;rayFlag=true;raySwallow=Date.now();chartDiv.style.touchAction="none";
+        rDrag={r:pd.r,x:pd.x,y:pd.y,moved:false,touch:true,held:true,sx:pd.r.ext?null:rayX(pd.r)};
+        try{if(navigator.vibrate) navigator.vibrate(15);}catch(er){}
+      },200);
+      return;
+    }
     rayFlag=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
-    if(isT) chartDiv.style.touchAction="none"; // touch: keep the browser from panning while a ray is held
-    rDrag={r:r,x:q[0],y:q[1],moved:false,touch:e.pointerType!=="mouse"};
+    rDrag={r:r,x:q[0],y:q[1],moved:false,touch:false,sx:r.ext?null:rayX(r)};
   },true);
   ["mousedown","touchstart"].forEach(function(ev){chartDiv.addEventListener(ev,function(e){if(rayFlag&&!inUi(e.target)) e.stopPropagation();},true);});
   chartDiv.addEventListener("touchmove",function(e){if(rDrag&&rDrag.touch){e.preventDefault();e.stopPropagation();}},{capture:true,passive:false}); // no chart pan/scroll mid ray drag
@@ -3146,10 +3187,15 @@ function edgeRaysAttach(o){
   function onMove(e){
     if(dead) return;
     var q=rel(e);
+    if(rPend&&!rPend.armed){if(Math.abs(q[0]-rPend.x)+Math.abs(q[1]-rPend.y)>8){clearTimeout(rPend.timer);rPend=null;}return;} // moved before the hold: it's a chart pan
     if(rDrag){
       if(!rDrag.moved&&Math.abs(q[0]-rDrag.x)+Math.abs(q[1]-rDrag.y)<4) return;
       rDrag.moved=true;var p=null;try{p=series.coordinateToPrice(q[1]);}catch(er){}
-      if(p!=null) rDrag.r.p=snap(p);
+      if(p!=null) rDrag.r.p=snap(p-basis());
+      if(rDrag.sx!=null){ // sideways: move the ray's start point with the finger/mouse
+        var tm=null;try{tm=chart.timeScale().coordinateToTime(rDrag.sx+(q[0]-rDrag.x));}catch(er){}
+        if(typeof tm==="number") rDrag.r.t=toRealT(tm);
+      }
       return;
     }
     if(e.pointerType&&e.pointerType!=="mouse") return;
@@ -3158,6 +3204,9 @@ function edgeRaysAttach(o){
   }
   function onUp(e){
     rayFlag=false;chartDiv.style.touchAction="";
+    if(rPend){var pd=rPend;rPend=null;clearTimeout(pd.timer);
+      if(!pd.armed){if(e.type==="pointerup"&&!dead){raySwallow=Date.now();var q0=rel(e);editMenu(pd.r,q0[0],q0[1]);}return;} // quick tap on a ray: open its menu
+    }
     if(!rDrag) return;
     var d=rDrag;rDrag=null;
     if(d.moved) touch(d.r);
@@ -3182,7 +3231,7 @@ function edgeRaysAttach(o){
 function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
   var lines=[],lineBy={},pills={},dead=false,menu=null;
-  var RAY=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:sym,getBars:getBars,onOpen:function(){hideMenu();},isDead:function(){return dead;}});
+  var RAY=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:sym,cfd:true,getBars:getBars,onOpen:function(){hideMenu();},isDead:function(){return dead;}});
   var lv=[];
   try{
     var _as=chart.addLineSeries,_rs=chart.removeSeries;
