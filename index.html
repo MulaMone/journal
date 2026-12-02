@@ -2726,7 +2726,7 @@ function alCss(){
   ".al-pn .it .sy{font-weight:700;min-width:46px}.al-pn .it .pr{font-variant-numeric:tabular-nums;font-weight:600}.al-pn .it .st{margin-left:auto;color:#9fb3d6;font-size:12px;text-align:right}"+
   ".al-pn .it .dx{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.08);color:#9fb3d6;font-size:10px;cursor:pointer;flex:none}.al-pn .it .dx:hover{background:rgba(255,92,108,.28);color:#ff8f9b}"+
   ".al-pn .em{padding:18px 8px;color:#6f86ad;text-align:center}.al-pn .ft{padding:10px 16px 14px;border-top:1px solid rgba(255,255,255,.07);font-size:12px}.al-pn .ft a{cursor:pointer;color:#22d3ee}"+
-  ".al-menu .sw{display:flex;gap:7px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}"+
+  ".al-menu .sw{display:flex;gap:7px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}.al-menu .sw b.cu{background:conic-gradient(#ff4444,#ffb020,#00e676,#22d3ee,#2f80ff,#c084fc,#ff4444);position:relative;overflow:hidden}.al-menu .sw b.cu.has{background:none}.al-menu .sw b.cu input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}"+
   ".al-menu .seg{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#9fb3d6}.al-menu .seg span.on{background:rgba(34,211,238,.18);border-color:#22d3ee;color:#e8f0ff}"+
   ".al-menu input.rt{display:block;margin:2px 10px 8px;width:calc(100% - 20px);box-sizing:border-box;background:#0b1a33;color:#e8f0ff;border:1px solid rgba(255,255,255,.14);border-radius:6px;height:30px;padding:0 8px;font:13px system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;outline:none}.al-menu input.rt:focus{border-color:#22d3ee}"+
   ".al-menu .tgl{margin-left:auto;width:34px;height:18px;border-radius:9px;background:#2a3d63;position:relative;flex:none}.al-menu .tgl::after{content:\"\";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#e8f0ff}.al-menu .tgl.on{background:#22d3ee}.al-menu .tgl.on::after{left:18px}";
@@ -2973,10 +2973,10 @@ function alPanel(onChange){
 // ─── HORIZONTAL RAYS (chart) ──────────────────────────────────────────
 // Right-click the chart > "Add horizontal ray": starts at the clicked bar and runs right (optionally left too). Right-click a ray to edit it
 // (color, text, style, width, extend left, delete), drag it to move it, tap it on touch. Used by the web chart, the 400R chart and (via the same
-// cloud row) the native GPU chart. Rays are kept per symbol as {id,t,p,col,txt,dash,w,ext,u}: t is REAL unix seconds, p the price, u the ms of the
+// cloud row) the native GPU chart. Rays are kept per symbol as {id,t,p,col,txt,ta,dash,w,ext,u}: t is REAL unix seconds, p the price, u the ms of the
 // last edit. They live in localStorage "edge_chart_rays" ({SYM:[...]}), deletes leave a tombstone in "edge_chart_rays_del", and both sync through
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
-var RAY_COLS=["#22d3ee","#ffb020","#2f80ff","#00e676","#ff4444","#c084fc","#ffffff"];
+var RAY_COLS=["#2f80ff","#ffb020","#00e676","#ff4444","#c084fc","#ffffff"];
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
 // The web chart keys its feed by OANDA name (NAS100_USD); the 400R and GPU charts say NQ. Rays are always kept under the short name.
 var RAY_SYM={NAS100_USD:"NQ",SPX500_USD:"ES",XAU_USD:"GC",WTICO_USD:"CL",NATGAS_USD:"NG",US30_USD:"YM",US2000_USD:"RTY",BTCUSD_CB:"BTC"};
@@ -3130,7 +3130,7 @@ function edgeRaysAttach(o){
       x.setLineDash(r.dash?r.dash.split(" ").map(Number):[]);
       x.beginPath();x.moveTo(Math.max(a,0),y);x.lineTo(pw,y);x.stroke();x.setLineDash([]);
       if(!r.ext&&a>=0){x.fillStyle="#040d1a";x.beginPath();x.arc(a,y,4,0,6.2832);x.fill();x.lineWidth=2;x.stroke();}
-      if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="left";x.textBaseline="alphabetic";x.fillText(r.txt,Math.max(a,0)+10,y-6);}
+      if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-6);}
       x.restore();
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
       x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
@@ -3176,18 +3176,22 @@ function edgeRaysAttach(o){
   }
   function editMenu(r,x,y){
     var m=document.createElement("div");m.className="al-menu";
-    m.innerHTML='<div class="lbl">COLOR</div><div class="sw"></div><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
+    m.innerHTML='<div class="lbl">COLOR</div><div class="sw"></div><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
     var sw=m.querySelector(".sw");
     RAY_COLS.forEach(function(c){var b=document.createElement("b");b.style.background=c;if(c===r.col)b.className="on";b.addEventListener("click",function(){r.col=c;touch(r);[].forEach.call(sw.children,function(q){q.classList.toggle("on",q===b);});});sw.appendChild(b);});
-    var inp=m.querySelector("input");inp.value=r.txt||"";
+    var cu=document.createElement("b");cu.className="cu";var ci=document.createElement("input");ci.type="color";ci.value=/^#[0-9a-f]{6}$/i.test(r.col)?r.col:"#ff7a00";cu.appendChild(ci);
+    var isC=RAY_COLS.indexOf(r.col)<0;if(isC){cu.classList.add("on","has");cu.style.background=r.col;}
+    ci.addEventListener("change",function(){touch(r);});ci.addEventListener("input",function(){r.col=ci.value;draw();cu.classList.add("has","on");cu.style.background=ci.value;[].forEach.call(sw.children,function(q){if(q!==cu)q.classList.remove("on");});});
+    sw.appendChild(cu);
+    var inp=m.querySelector("input.rt");inp.value=r.txt||"";
     inp.addEventListener("input",function(){r.txt=inp.value;touch(r);});
     ["keydown","keyup","keypress"].forEach(function(ev){inp.addEventListener(ev,function(e){e.stopPropagation();if(ev==="keydown"&&(e.key==="Enter"||e.key==="Escape")) hideMenu();});});
     [].forEach.call(m.querySelectorAll(".seg"),function(sg){
       var k=sg.getAttribute("data-k");
       [].forEach.call(sg.children,function(sp){
         var v=sp.getAttribute("data-v");
-        if((k==="d"&&v===(r.dash||""))||(k==="w"&&+v===(r.w||2))) sp.classList.add("on");
-        sp.addEventListener("click",function(){[].forEach.call(sg.children,function(q){q.classList.toggle("on",q===sp);});if(k==="d")r.dash=v;else r.w=+v;touch(r);});
+        if((k==="d"&&v===(r.dash||""))||(k==="w"&&+v===(r.w||2))||(k==="a"&&v===(r.ta||"r"))) sp.classList.add("on");
+        sp.addEventListener("click",function(){[].forEach.call(sg.children,function(q){q.classList.toggle("on",q===sp);});if(k==="d")r.dash=v;else if(k==="a")r.ta=v;else r.w=+v;touch(r);});
       });
     });
     var tg=m.querySelector(".tgl");if(r.ext) tg.classList.add("on");

@@ -1266,6 +1266,7 @@ struct Ray {
     p: f64,
     col: String,
     txt: String,
+    ta: String, // text position: "r" right (default), "c" center
     dash: String, // "" solid, "7 5" dashed, "2 4" dotted
     w: i64,
     ext: bool,
@@ -1288,7 +1289,7 @@ struct RayAdd {
     px: f64,
     t: i64,
 }
-const RAY_COLS: [&str; 7] = ["#22d3ee", "#ffb020", "#2f80ff", "#00e676", "#ff4444", "#c084fc", "#ffffff"];
+const RAY_COLS: [&str; 6] = ["#2f80ff", "#ffb020", "#00e676", "#ff4444", "#c084fc", "#ffffff"];
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
 
@@ -1297,7 +1298,7 @@ fn ray_path() -> PathBuf {
 }
 fn ray_col(s: &str) -> Color32 {
     let s = s.trim_start_matches('#');
-    u32::from_str_radix(s, 16).ok().filter(|_| s.len() == 6).map(rgb).unwrap_or(rgb(0x22d3ee))
+    u32::from_str_radix(s, 16).ok().filter(|_| s.len() == 6).map(rgb).unwrap_or(rgb(0x2f80ff))
 }
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -1308,8 +1309,9 @@ fn ray_parse(v: &serde_json::Value) -> Option<Ray> {
         id: v["id"].as_str()?.to_string(),
         t: num("t")?,
         p: v["p"].as_f64()?,
-        col: v["col"].as_str().unwrap_or("#22d3ee").to_string(),
+        col: v["col"].as_str().unwrap_or("#2f80ff").to_string(),
         txt: v["txt"].as_str().unwrap_or("").chars().take(40).collect(),
+        ta: if v["ta"].as_str() == Some("c") { "c".to_string() } else { "r".to_string() },
         dash: v["dash"].as_str().unwrap_or("").to_string(),
         w: num("w").unwrap_or(2).clamp(1, 4),
         ext: v["ext"].as_bool() == Some(true),
@@ -1347,7 +1349,7 @@ fn ray_db_json(db: &RayDb) -> serde_json::Value {
     for (sym, list) in &db.map {
         let a: Vec<serde_json::Value> = list
             .iter()
-            .map(|r| serde_json::json!({"id": r.id, "t": r.t, "p": r.p, "col": r.col, "txt": r.txt, "dash": r.dash, "w": r.w, "ext": r.ext, "u": r.u}))
+            .map(|r| serde_json::json!({"id": r.id, "t": r.t, "p": r.p, "col": r.col, "txt": r.txt, "ta": r.ta, "dash": r.dash, "w": r.w, "ext": r.ext, "u": r.u}))
             .collect();
         m.insert(sym.clone(), serde_json::Value::Array(a));
     }
@@ -3145,7 +3147,7 @@ impl App {
     fn ray_new(&mut self, t: i64, p: f64) {
         let now = now_ms();
         let id = format!("g{:x}{:x}", now, (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) & 0xfff));
-        self.rays.map.entry(self.sym.clone()).or_default().push(Ray { id, t, p, col: RAY_COLS[0].to_string(), txt: String::new(), dash: String::new(), w: 2, ext: false, u: now });
+        self.rays.map.entry(self.sym.clone()).or_default().push(Ray { id, t, p, col: RAY_COLS[0].to_string(), txt: String::new(), ta: "r".to_string(), dash: String::new(), w: 2, ext: false, u: now });
         self.rays_save();
     }
     fn ray_delete(&mut self, id: &str) {
@@ -3182,6 +3184,11 @@ impl App {
                             nr.col = c.to_string();
                         }
                     }
+                    let cc = ray_col(&nr.col);
+                    let mut c3 = [cc.r(), cc.g(), cc.b()];
+                    if u.color_edit_button_srgb(&mut c3).changed() {
+                        nr.col = format!("#{:02x}{:02x}{:02x}", c3[0], c3[1], c3[2]);
+                    }
                 });
                 u.add_space(4.0);
                 u.label(egui::RichText::new("TEXT").size(10.0).color(grey));
@@ -3189,6 +3196,15 @@ impl App {
                 if te.changed() {
                     nr.txt = m.txt.clone();
                 }
+                u.add_space(4.0);
+                u.label(egui::RichText::new("TEXT POSITION").size(10.0).color(grey));
+                u.horizontal(|u| {
+                    for (name, v) in [("Center", "c"), ("Right", "r")] {
+                        if u.selectable_label(nr.ta == v, name).clicked() {
+                            nr.ta = v.to_string();
+                        }
+                    }
+                });
                 u.add_space(4.0);
                 u.label(egui::RichText::new("STYLE").size(10.0).color(grey));
                 u.horizontal(|u| {
@@ -3220,7 +3236,7 @@ impl App {
                 }
             });
         });
-        let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p));
+        let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p) || ctx.layer_id_at(p).map_or(false, |l| l != area.response.layer_id && l.order == egui::Order::Foreground));
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !over) {
             keep = false;
         }
@@ -5032,7 +5048,7 @@ impl eframe::App for App {
                         clip.circle_stroke(Pos2::new(x_start, ys), 4.0, Stroke::new(2.0, col));
                     }
                     if !r.txt.is_empty() {
-                        clip.text(Pos2::new(xs + 10.0, ys - 6.0), Align2::LEFT_BOTTOM, &r.txt, FontId::proportional(13.0), col);
+                        clip.text(if r.ta == "c" { Pos2::new((xs + plot.right()) * 0.5, ys - 6.0) } else { Pos2::new(plot.right() - 10.0, ys - 6.0) }, if r.ta == "c" { Align2::CENTER_BOTTOM } else { Align2::RIGHT_BOTTOM }, &r.txt, FontId::proportional(13.0), col);
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                     painter.rect_filled(tag, 2.0, col);
