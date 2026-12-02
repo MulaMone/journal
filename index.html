@@ -3126,29 +3126,23 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     if(p==null) return;
     menuAt=Date.now();menuSrc=src;showMenu(cx-r.left,cy-r.top,p);
   }
+  // Touch no longer opens the menu by long-press (that gesture is the crosshair's). Android still fires "contextmenu" after a hold: swallow it.
+  var lastTouchAt=0;
+  chartDiv.addEventListener("pointerdown",function(e){if(e.pointerType&&e.pointerType!=="mouse") lastTouchAt=Date.now();},{capture:true,passive:true});
   chartDiv.addEventListener("contextmenu",function(e){
     e.preventDefault();
+    if(Date.now()-lastTouchAt<1500) return;
     openAt(e.clientX,e.clientY,"ctx");
   });
-  // iPhone never fires "contextmenu" on a long press, so do our own: hold ~0.5s without moving
-  (function(){
-    var tm=0,sx=0,sy=0,fired=false;
-    function cancel(){clearTimeout(tm);tm=0;}
-    chartDiv.addEventListener("touchstart",function(e){
-      cancel();fired=false;
-      if(e.touches.length!==1||dead) return;
-      var t=e.touches[0];sx=t.clientX;sy=t.clientY;
-      tm=setTimeout(function(){tm=0;fired=true;openAt(sx,sy,"touch");},500);
-    },{passive:true});
-    chartDiv.addEventListener("touchmove",function(e){
-      if(!tm) return;
-      var t=e.touches[0];if(!t||Math.abs(t.clientX-sx)>10||Math.abs(t.clientY-sy)>10) cancel();
-    },{passive:true});
-    chartDiv.addEventListener("touchend",function(e){cancel();if(fired&&e.cancelable){e.preventDefault();}fired=false;},{passive:false});
-    chartDiv.addEventListener("touchcancel",function(){cancel();fired=false;},{passive:true});
-    chartDiv.style.webkitTouchCallout="none";chartDiv.style.webkitUserSelect="none";chartDiv.style.userSelect="none";
-  })();
-  _al.att={chart:chart,sync:sync,stop:stop};
+  chartDiv.style.webkitTouchCallout="none";chartDiv.style.webkitUserSelect="none";chartDiv.style.userSelect="none";
+  // Opens the menu at a price: used by the crosshair's plus chip on touch.
+  function openAtPrice(pr){
+    if(dead||pr==null) return;
+    var y=null;try{y=series.priceToCoordinate(pr);}catch(e){}
+    if(y==null) return;
+    menuAt=Date.now();menuSrc="chip";showMenu(chartDiv.clientWidth-250,y,pr);
+  }
+  _al.att={chart:chart,sync:sync,stop:stop,openAtPrice:openAtPrice};
   sync();requestAnimationFrame(loop);
 }
 // ─── SECTORS vs SPY (Analyst tab) ───────────────────────────────
@@ -13475,17 +13469,37 @@ function expiryEvents(sym){
           }catch(e){}
         };
         var pin=null,trackStart=null,lastTrack=null,tracked=false;
+        // Touch: a plus chip sits on the pinned crosshair's price line, next to the price axis. Tap it to open the alert menu at that price.
+        document.querySelectorAll(".xh-alert-chip").forEach(function(n){n.remove();}); // the chart is rebuilt on every symbol / timeframe change: drop the previous chip
+        var chip=document.createElement("button");
+        chip.className="xh-alert-chip";chip.type="button";chip.setAttribute("aria-label","Alerts at crosshair price");
+        chip.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+        chip.style.cssText="position:absolute;right:0;top:0;width:28px;height:28px;margin:-14px 0 0 0;padding:0;border:0;border-radius:50%;background:#2f80ff;color:#fff;display:none;align-items:center;justify-content:center;z-index:9;touch-action:manipulation;-webkit-tap-highlight-color:transparent;box-shadow:0 1px 4px rgba(0,0,0,.45);cursor:pointer;";
+        ["pointerdown","mousedown","touchstart","dblclick","wheel"].forEach(function(ev){chip.addEventListener(ev,function(e){e.stopPropagation();},{passive:true});});
+        chip.addEventListener("click",function(e){
+          e.stopPropagation();
+          if(!pin) return;
+          var pr=null;try{pr=series.coordinateToPrice(pin.y);}catch(er){}
+          try{if(_al.att&&_al.att.chart===chart&&_al.att.openAtPrice) _al.att.openAtPrice(pr);}catch(er){_dbg(er);}
+        });
+        chartDiv.appendChild(chip);
+        function placeChip(){
+          if(!pin||window._xhairOff){chip.style.display="none";return;}
+          var w=0;try{w=chart.priceScale("right").width()||0;}catch(er){}
+          chip.style.right=(w+8)+"px";chip.style.top=pin.y+"px";chip.style.display="flex";
+        }
         var dn=null,lastTap=0,down=0,multi=false,touching=false,raf=0,fx=0,fy=0;
         // The shown crosshair is kept at a fixed SPOT ON THE SCREEN (like the mouse crosshair on desktop),
         // not on a candle — so panning the chart slides the candles under it instead of carrying it away.
         function applyPin(){
-          if(!pin) return;
+          if(!pin){chip.style.display="none";return;}
           try{
             var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);
             if(li==null||pr==null) return;
             var idx=Math.max(0,Math.min(candles.length-1,Math.round(li)));
             chart.setCrosshairPosition(pr,candles[idx].time,series);
           }catch(e){_dbg(e);}
+          placeChip();
         }
         // While the crosshair is shown, it follows the finger (also while you pan) and stays where you lift.
         function followFinger(){
@@ -13506,6 +13520,7 @@ function expiryEvents(sym){
             setXhair(!window._xhairOff);
             if(!window._xhairOff&&State.chart_link&&window._edgeXhLast&&Date.now()-window._edgeXhLast.at<5000){var X=window._edgeXhLast;try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xh",time:X.time,price:X.price,sym:X.sym});}catch(e){}} // lines back on: show the other chart's crosshair at the pointer now, no mouse move needed
             if(window._xhairOff){try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}}
+            placeChip();
           });
         }
         // the library's own long-press tracking: remember where the crosshair is
