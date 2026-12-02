@@ -11946,12 +11946,13 @@ function chartTab(){
                 (rm?[0,60,150,350,700,1300]:[120,350,700,1300]).forEach(function(ms){setTimeout(tick,ms);}); // NinjaTrader just acted: re-read now instead of waiting for the 2 s poll
               }).catch(function(){showToast("Can't reach EdgeFeed in NinjaTrader",false);pend=null;applyView();});
             }
-            // ── hotkeys: Alt+C close this trade, Alt+R reverse it, Alt+E stop to entry +10, Ctrl+E stop to exact break even, Alt+F flatten the account(s) ──
+            // ── hotkeys: Alt+C close this trade, Alt+R reverse it, Alt+E stop to entry +10, Alt+1 / Alt+2 stop to entry +20 / +40, Ctrl+E stop to exact break even, Alt+F flatten the account(s) ──
             function accts(){var a={};liveArr.forEach(function(o){if(o.k==="E"&&o.acct) a[o.acct]=1;});return Object.keys(a);}
             window.addEventListener("keydown",function(e){
               if(e.metaKey||e.repeat||(e.altKey===e.ctrlKey)) return; // Alt+C/R/E/F, or Ctrl+E (exact break even)
               var c=e.code,tg=e.target,tn=tg&&tg.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||(tg&&tg.isContentEditable)) return;
-              if(e.ctrlKey?c!=="KeyE":(c!=="KeyC"&&c!=="KeyE"&&c!=="KeyF"&&c!=="KeyR")) return;
+              var hk1=e.altKey&&(c==="Digit1"||c==="Numpad1"),hk2=e.altKey&&(c==="Digit2"||c==="Numpad2"); // Alt+1 / Alt+2: stop to entry +20 / +40 pts
+              if(e.ctrlKey?c!=="KeyE":(c!=="KeyC"&&c!=="KeyE"&&c!=="KeyF"&&c!=="KeyR"&&!hk1&&!hk2)) return;
               if(!liveArr.length) return;
               e.preventDefault();
               var now=Date.now();if(now-lastHk<1500) return;lastHk=now;
@@ -11960,7 +11961,7 @@ function chartTab(){
               else if(c==="KeyR"){if(!as.length){showToast("No open trade here",false);return;}showToast("Reversing…",true);as.forEach(function(a){send("/reverse?acct="+encodeURIComponent(a)+"&sym="+encodeURIComponent(sym));});}
               else if(c==="KeyF"){var seen={};liveArr.forEach(function(o){if(o.acct) seen[o.acct]=1;});var al=Object.keys(seen);showToast("Flat…",true);al.forEach(function(a){send("/flat?acct="+encodeURIComponent(a));});}
               else{
-                var n=0,bad=0,off=e.ctrlKey?0:BE_PTS;
+                var n=0,bad=0,off=e.ctrlKey?0:hk1?20:hk2?40:BE_PTS;
                 liveArr.forEach(function(o){
                   if(o.k!=="S"||o.avg==null) return;
                   var long=o.kk>=0,bp=long?o.avg+off:o.avg-off,wrong=curLast!=null&&(long?bp>=curLast:bp<=curLast);
@@ -20700,6 +20701,19 @@ setTimeout(function(){
 <script>
 /* ── EDGE trade panel (web chart): Ctrl+B buys, Ctrl+S sells (market, through the ATM chosen in the panel); panel collapses to a pill ──
    Talks to EdgeFeed (NinjaTrader) on 127.0.0.1:7881: GET /atms, GET /balance, POST /place. Works with the panel collapsed. Own script, touches nothing else on the page. */
+// 1 opens CHART, 2 opens ANALYST (top row or numpad, plain press; not while typing, on the lock / sign-in screen, or with an overlay open)
+(function(){try{
+window.addEventListener("keydown",function(e){
+  if(e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||e.repeat) return;
+  var c=e.code,id=(c==="Digit1"||c==="Numpad1")?"chart":(c==="Digit2"||c==="Numpad2")?"analyst":"";
+  if(!id) return;
+  var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return;
+  var lk=document.getElementById("edge-lock");if((lk&&lk.style.display!=="none")||document.getElementById("edge-signin")) return;
+  var ov=document.body.children;for(var i=0;i<ov.length;i++){var n=ov[i];if(n.nodeType!==1) continue;var cs=getComputedStyle(n);if(cs.position==="fixed"&&cs.display!=="none"&&cs.visibility!=="hidden"&&n.offsetWidth>=innerWidth*0.9&&n.offsetHeight>=innerHeight*0.9) return;}
+  if(State.tab===id) return;
+  e.preventDefault();switchTab(id);
+},true);
+}catch(err){}})();
 (function(){
 try{
 var FAM=["NQ","ES","CL","GC","NG"],CTS={NQ:["NQ","MNQ","NNQ"],ES:["ES","MES","NES"],CL:["CL","MCL","QM"],GC:["GC","MGC","1OZ","QO"],NG:["NG","MNG","QG"]},BASE="http://127.0.0.1:7881",LS="edgeTradePanel",enc=encodeURIComponent;
