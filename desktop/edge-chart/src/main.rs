@@ -5171,12 +5171,12 @@ impl eframe::App for App {
                 for o in &orders { if !o.inst.is_empty() && !insts.contains(&o.inst) { insts.push(o.inst.clone()); } }
                 for e in &ents { if !e.5.is_empty() && !insts.contains(&e.5) { insts.push(e.5.clone()); } }
                 let multi_i = insts.len() > 1;
-                // hotkeys: Alt+C close the trade, Alt+R reverse it, Alt+E stop to break even, Alt+F flatten the account(s)
+                // hotkeys: Alt+C close the trade, Alt+R reverse it, Alt+E stop to entry +10, Ctrl+E stop to exact break even, Alt+F flatten the account(s)
                 if !ctx.egui_wants_keyboard_input() && (!orders.is_empty() || !ents.is_empty()) {
-                    let (kc, ke, kf, kr) = ctx.input(|i| (i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::C), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::E), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::F), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::R)));
+                    let (kc, ke, kf, kr, kx) = ctx.input(|i| (i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::C), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::E), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::F), i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::R), i.modifiers.ctrl && !i.modifiers.alt && i.key_pressed(egui::Key::E)));
                     let pc = self.tp_cmd_now.take(); // B/Even, Reverse, Flat clicked in the TRADE panel
                     let (kc, ke, kf, kr) = (kc || pc == Some(b'c'), ke || pc == Some(b'e'), kf || pc == Some(b'f'), kr || pc == Some(b'r'));
-                    if (kc || ke || kf || kr) && self.close_sent.map_or(true, |t| t.elapsed() > Duration::from_millis(1500)) {
+                    if (kc || ke || kf || kr || kx) && self.close_sent.map_or(true, |t| t.elapsed() > Duration::from_millis(1500)) {
                         self.close_sent = Some(now_i);
                         if kc {
                             self.shared.lock().unwrap().toast = Some(("Closing trade…".to_string(), true, now_i));
@@ -5195,9 +5195,10 @@ impl eframe::App for App {
                             }
                         } else {
                             let (mut n, mut bad) = (0, 0);
+                            let off = if kx { 0.0 } else { BE_PTS }; // Ctrl+E: stop exactly at your entry
                             for o in orders.iter().filter(|o| !o.entry && o.is_stop) {
                                 let Some((avg, kk)) = o.val else { continue };
-                                let bp = if kk > 0.0 { avg + BE_PTS } else { avg - BE_PTS };
+                                let bp = if kk > 0.0 { avg + off } else { avg - off };
                                 let wrong = if kk > 0.0 { bp >= last.c } else { bp <= last.c };
                                 if wrong {
                                     bad += 1;
@@ -5207,7 +5208,7 @@ impl eframe::App for App {
                                 self.ord_pend = Some((o.id.clone(), bp, now_i));
                                 send_cmd(self.shared.clone(), ctx.clone(), format!("/move?id={}&px={}", urlenc(&o.id), fpx(bp)));
                             }
-                            let msg = if n > 0 { "Stop to entry +10 pts" } else if bad > 0 { "Break even: price isn't 10 pts past your entry yet" } else { "No stop to move" };
+                            let msg = if n > 0 { if kx { "Stop to exact break even" } else { "Stop to entry +10 pts" } } else if bad > 0 { if kx { "Break even: price isn't past your entry yet" } else { "Break even: price isn't 10 pts past your entry yet" } } else { "No stop to move" };
                             self.shared.lock().unwrap().toast = Some((msg.to_string(), n > 0, now_i));
                         }
                     }

@@ -11925,12 +11925,12 @@ function chartTab(){
                 (rm?[0,60,150,350,700,1300]:[120,350,700,1300]).forEach(function(ms){setTimeout(tick,ms);}); // NinjaTrader just acted: re-read now instead of waiting for the 2 s poll
               }).catch(function(){showToast("Can't reach EdgeFeed in NinjaTrader",false);pend=null;applyView();});
             }
-            // ── hotkeys: Alt+C close this trade, Alt+R reverse it, Alt+E stop to break even, Alt+F flatten the account(s) ──
+            // ── hotkeys: Alt+C close this trade, Alt+R reverse it, Alt+E stop to entry +10, Ctrl+E stop to exact break even, Alt+F flatten the account(s) ──
             function accts(){var a={};liveArr.forEach(function(o){if(o.k==="E"&&o.acct) a[o.acct]=1;});return Object.keys(a);}
             window.addEventListener("keydown",function(e){
-              if(!e.altKey||e.ctrlKey||e.metaKey||e.repeat) return;
+              if(e.metaKey||e.repeat||(e.altKey===e.ctrlKey)) return; // Alt+C/R/E/F, or Ctrl+E (exact break even)
               var c=e.code,tg=e.target,tn=tg&&tg.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||(tg&&tg.isContentEditable)) return;
-              if(c!=="KeyC"&&c!=="KeyE"&&c!=="KeyF"&&c!=="KeyR") return;
+              if(e.ctrlKey?c!=="KeyE":(c!=="KeyC"&&c!=="KeyE"&&c!=="KeyF"&&c!=="KeyR")) return;
               if(!liveArr.length) return;
               e.preventDefault();
               var now=Date.now();if(now-lastHk<1500) return;lastHk=now;
@@ -11939,14 +11939,14 @@ function chartTab(){
               else if(c==="KeyR"){if(!as.length){showToast("No open trade here",false);return;}showToast("Reversing…",true);as.forEach(function(a){send("/reverse?acct="+encodeURIComponent(a)+"&sym="+encodeURIComponent(sym));});}
               else if(c==="KeyF"){var seen={};liveArr.forEach(function(o){if(o.acct) seen[o.acct]=1;});var al=Object.keys(seen);showToast("Flat…",true);al.forEach(function(a){send("/flat?acct="+encodeURIComponent(a));});}
               else{
-                var n=0,bad=0;
+                var n=0,bad=0,off=e.ctrlKey?0:BE_PTS;
                 liveArr.forEach(function(o){
                   if(o.k!=="S"||o.avg==null) return;
-                  var long=o.kk>=0,bp=long?o.avg+BE_PTS:o.avg-BE_PTS,wrong=curLast!=null&&(long?bp>=curLast:bp<=curLast);
+                  var long=o.kk>=0,bp=long?o.avg+off:o.avg-off,wrong=curLast!=null&&(long?bp>=curLast:bp<=curLast);
                   if(wrong){bad++;return;}
                   n++;pend={id:o.id,px:bp,t0:Date.now(),orig:o.px};send("/move?id="+encodeURIComponent(o.id)+"&px="+bp);
                 });
-                if(n) showToast("Stop to entry +"+BE_PTS+" pts",true);else showToast(bad?"Break even: price isn't "+BE_PTS+" pts past your entry yet":"No stop to move",false);
+                if(n) showToast(off?"Stop to entry +"+off+" pts":"Stop to exact break even",true);else showToast(bad?(off?"Break even: price isn't "+off+" pts past your entry yet":"Break even: price isn't past your entry yet"):"No stop to move",false);
               }
             },true);
             function askKey(){
