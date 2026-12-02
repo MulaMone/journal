@@ -13053,36 +13053,42 @@ function expiryEvents(sym){
           attached:function(param){_rp=param.requestUpdate;},
           detached:function(){_rp=null;},
           paneViews:function(){
-            return [{
-              zOrder:function(){return "normal";},
-              renderer:function(){
-                return {
-                  draw:function(){},
-                  drawBackground:function(target){
-                    target.useMediaCoordinateSpace(function(scope){
-                      var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height;
-                      var ts=chart.timeScale(),x=ts.timeToCoordinate(t0),x1=live?W:ts.timeToCoordinate(tEnd);
-                      if(x==null||x1==null) return;
-                      if(!live) x1+=ts.options().barSpacing;
-                      ctx.save();
-                      ctx.lineWidth=1;
-                      if(x>=0&&x<=W){
-                        ctx.strokeStyle="#4aa3ff";ctx.globalAlpha=0.9;ctx.setLineDash([2,4]);
-                        ctx.beginPath();ctx.moveTo(Math.round(x)+0.5,0);ctx.lineTo(Math.round(x)+0.5,H);ctx.stroke();
-                      }
-                      var y=px==null?null:series.priceToCoordinate(px);
-                      if(y!=null&&x<=W&&x1>=0){
-                        ctx.strokeStyle="#e8f0ff";ctx.globalAlpha=0.9;ctx.setLineDash([6,4]);
-                        ctx.beginPath();ctx.moveTo(Math.max(x,0),Math.round(y)+0.5);ctx.lineTo(Math.min(x1,W),Math.round(y)+0.5);ctx.stroke();
-                        ctx.setLineDash([]);ctx.font="10px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#e8f0ff";ctx.globalAlpha=0.9;
-                        ctx.textAlign="right";ctx.fillText("NY Open",Math.min(x1,W)-4,Math.round(y)-3);
-                      }
-                      ctx.restore();
-                    });
-                  }
-                };
-              }
-            }];
+            var mk=function(vert){
+              return {
+                zOrder:function(){return vert?"bottom":"normal";}, // the 9:30 vertical line sits behind the candles; the open-price line stays on top
+                renderer:function(){
+                  return {
+                    draw:function(){},
+                    drawBackground:function(target){
+                      target.useMediaCoordinateSpace(function(scope){
+                        var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height;
+                        var ts=chart.timeScale(),x=ts.timeToCoordinate(t0),x1=live?W:ts.timeToCoordinate(tEnd);
+                        if(x==null||x1==null) return;
+                        if(!live) x1+=ts.options().barSpacing;
+                        ctx.save();
+                        ctx.lineWidth=1;
+                        if(vert){
+                          if(x>=0&&x<=W){
+                            ctx.strokeStyle="#4aa3ff";ctx.globalAlpha=0.9;ctx.setLineDash([2,4]);
+                            ctx.beginPath();ctx.moveTo(Math.round(x)+0.5,0);ctx.lineTo(Math.round(x)+0.5,H);ctx.stroke();
+                          }
+                        }else{
+                          var y=px==null?null:series.priceToCoordinate(px);
+                          if(y!=null&&x<=W&&x1>=0){
+                            ctx.strokeStyle="#e8f0ff";ctx.globalAlpha=0.9;ctx.setLineDash([6,4]);
+                            ctx.beginPath();ctx.moveTo(Math.max(x,0),Math.round(y)+0.5);ctx.lineTo(Math.min(x1,W),Math.round(y)+0.5);ctx.stroke();
+                            ctx.setLineDash([]);ctx.font="10px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#e8f0ff";ctx.globalAlpha=0.9;
+                            ctx.textAlign="right";ctx.fillText("NY Open",Math.min(x1,W)-4,Math.round(y)-3);
+                          }
+                        }
+                        ctx.restore();
+                      });
+                    }
+                  };
+                }
+              };
+            };
+            return [mk(true),mk(false)];
           }
         });
       })();
@@ -13096,7 +13102,7 @@ function expiryEvents(sym){
         series.attachPrimitive({
           paneViews:function(){
             return [{
-              zOrder:function(){return "normal";},
+              zOrder:function(){return "bottom";},
               renderer:function(){
                 return {
                   draw:function(){},
