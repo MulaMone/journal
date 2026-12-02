@@ -2975,7 +2975,14 @@ function alPanel(onChange){
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
 var RAY_COLS=["#22d3ee","#ffb020","#2f80ff","#00e676","#ff4444","#c084fc","#ffffff"];
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
-function rayAll(){var o=ls("chart_rays",{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}
+// The web chart keys its feed by OANDA name (NAS100_USD); the 400R and GPU charts say NQ. Rays are always kept under the short name.
+var RAY_SYM={NAS100_USD:"NQ",SPX500_USD:"ES",XAU_USD:"GC",WTICO_USD:"CL",NATGAS_USD:"NG",US30_USD:"YM",US2000_USD:"RTY",BTCUSD_CB:"BTC"};
+function rayAll(){
+  var o=ls("chart_rays",{});if(!o||typeof o!=="object"||Array.isArray(o))return {};
+  var ch=false;Object.keys(o).forEach(function(k){var c=RAY_SYM[k];if(c&&c!==k){o[c]=(Array.isArray(o[c])?o[c]:[]).concat(Array.isArray(o[k])?o[k]:[]);delete o[k];ch=true;}});
+  if(ch){try{localStorage.setItem("edge_chart_rays",JSON.stringify(o));}catch(e){_dbg(e);}}
+  return o;
+}
 function rayList(sym){var a=rayAll()[sym];return Array.isArray(a)?a:[];}
 function raySetList(sym,list){
   try{var o=rayAll();if(list.length)o[sym]=list;else delete o[sym];localStorage.setItem("edge_chart_rays",JSON.stringify(o));}catch(e){_dbg(e);}
@@ -2985,7 +2992,38 @@ function rayTomb(id){var d=ls("chart_rays_del",[]);if(!Array.isArray(d))d=[];d.p
 // Rays are stored on FUTURES prices. A CFD chart adds the futures->CFD gap: RAYBAS {SYM:{v,u}} (v = CFD minus futures, u = ms measured), newest wins.
 // The native GPU chart measures it live (NinjaTrader and CFD feeds side by side) and it travels with the rays.
 function rayBasAll(){var o=ls("chart_rays_bas",{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}
-function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v))return;if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0};});});return out;}
+function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v))return;if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
+// Keeps the gap fresh with NinjaTrader closed: the server-side 400R bars (CME delayed quote) are futures prices with a time, OANDA's 1m candles are the CFD. For each possible
+// quote delay d (the stored time minus d is when the price really printed) take CFD(t-d)-price over all recent bars; the right delay is the one where that difference is steadiest,
+// and the gap is its mean. NinjaTrader's exact reading (source "nt") is left alone for 30 min after it was taken.
+function rayBasFit(F,C){ // F [[t,price]], C [[minuteStart,open,close]] sorted -> {v,d,sd,n} or null
+  if(F.length<8||C.length<30)return null;
+  function at(x){var lo=0,hi=C.length-1;if(x<C[0][0]||x>C[hi][0]+60)return null;while(lo<hi){var m=(lo+hi+1)>>1;if(C[m][0]<=x)lo=m;else hi=m-1;}var c=C[lo],f=Math.min(1,(x-c[0])/60);return c[1]+(c[2]-c[1])*f;}
+  var best=null;
+  for(var d=-120;d<=1200;d+=30){var a=[];F.forEach(function(q){var y=at(q[0]-d);if(y!=null)a.push(y-q[1]);});if(a.length<8)continue;
+    var mean=a.reduce(function(x,y){return x+y;},0)/a.length,sd=Math.sqrt(a.reduce(function(x,y){return x+(y-mean)*(y-mean);},0)/a.length);
+    if(!best||sd<best.sd)best={v:mean,d:d,sd:sd,n:a.length};}
+  return best&&best.sd<=5?best:null;
+}
+var _rayBasBusy=false;
+function rayBasMeasure(){
+  if(_rayBasBusy||document.hidden||navigator.onLine===false)return;
+  var tk="";try{tk=ls("oanda_token","")||"";}catch(e){}if(!tk)return;
+  var cur=rayBasAll().NQ;if(cur&&cur.s==="nt"&&Date.now()-cur.u<1800000)return;
+  _rayBasBusy=true;
+  var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
+  Promise.all([
+    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,o&t=gte."+(now-129600)+"&order=t.asc&limit=400",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}),
+    fetch("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=2500",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("oa "+r.status);return r.json();})
+  ]).then(function(a){
+    var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.o)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
+    var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
+    var f=rayBasFit(F,C);if(!f)return;
+    var m=rayBasAll();m.NQ={v:+f.v.toFixed(2),u:Date.now(),s:"web"}; // CFD minus futures
+    if(rayBasSave(m)){rayNotify();rayCloudSoon();}
+  }).catch(_dbg).then(function(){_rayBasBusy=false;});
+}
+setTimeout(rayBasMeasure,8000);setInterval(rayBasMeasure,120000);
 function rayBasSave(m){var b=JSON.stringify(m),was=JSON.stringify(rayBasAll());if(b===was)return false;try{localStorage.setItem("edge_chart_rays_bas",b);}catch(e){_dbg(e);}return true;}
 function rayNotify(){_rayAtt.slice().forEach(function(a){try{a.reload();}catch(e){_dbg(e);}});}
 function rayMerge(local,cloud,del){
@@ -3046,7 +3084,7 @@ function rayCloudSync(){
 setInterval(function(){if(!document.hidden&&_rayAtt.length)rayCloudSync();},30000);
 // o: {chart,series,chartDiv,sym,getBars,onOpen,isDead,simple}. simple=true: this chart has no other right-click menu, so right-click opens a one-row "Add horizontal ray" menu.
 function edgeRaysAttach(o){
-  var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=o.sym,getBars=o.getBars,dead=false,menu=null;
+  var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
   var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rPend=null,rayFlag=false,raySwallow=0;
   rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
   function save(){raySetList(sym,rays);}

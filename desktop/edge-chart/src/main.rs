@@ -1275,7 +1275,7 @@ struct Ray {
 struct RayDb {
     map: BTreeMap<String, Vec<Ray>>,
     del: Vec<String>,
-    bas: BTreeMap<String, (f64, i64)>, // symbol -> (CFD price minus futures price, ms measured): rays are stored on futures prices, CFD charts add this
+    bas: BTreeMap<String, (f64, i64, String)>, // (gap, ms measured, source "nt" or "web"); symbol -> (CFD price minus futures price, ms measured): rays are stored on futures prices, CFD charts add this
 }
 struct RayMenu {
     id: String,
@@ -1322,7 +1322,8 @@ fn ray_db_from(v: &serde_json::Value) -> RayDb {
         for (sym, list) in o {
             let l: Vec<Ray> = list.as_array().map(|a| a.iter().filter_map(ray_parse).collect()).unwrap_or_default();
             if !l.is_empty() {
-                db.map.insert(sym.clone(), l);
+                let key = SYMS.iter().find(|s| s.1 == sym.as_str()).map(|s| s.0.to_string()).unwrap_or_else(|| sym.clone()); // NAS100_USD -> NQ
+                db.map.entry(key).or_default().extend(l);
             }
         }
     }
@@ -1332,7 +1333,7 @@ fn ray_db_from(v: &serde_json::Value) -> RayDb {
     if let Some(o) = v["bas"].as_object() {
         for (sym, b) in o {
             if let (Some(x), Some(u)) = (b["v"].as_f64(), b["u"].as_i64().or_else(|| b["u"].as_f64().map(|f| f as i64))) {
-                db.bas.insert(sym.clone(), (x, u));
+                db.bas.insert(sym.clone(), (x, u, b["s"].as_str().unwrap_or("nt").to_string()));
             }
         }
     }
@@ -1347,7 +1348,7 @@ fn ray_db_json(db: &RayDb) -> serde_json::Value {
             .collect();
         m.insert(sym.clone(), serde_json::Value::Array(a));
     }
-    let bas: serde_json::Map<String, serde_json::Value> = db.bas.iter().map(|(k, (v, u))| (k.clone(), serde_json::json!({"v": v, "u": u}))).collect();
+    let bas: serde_json::Map<String, serde_json::Value> = db.bas.iter().map(|(k, (v, u, src))| (k.clone(), serde_json::json!({"v": v, "u": u, "s": src}))).collect();
     serde_json::json!({"rays": m, "del": db.del, "bas": bas})
 }
 /// Newest edit wins per ray id; a tombstone removes the ray everywhere.
@@ -1385,7 +1386,7 @@ fn ray_merge(a: &RayDb, b: &RayDb) -> RayDb {
     let mut bas = a.bas.clone();
     for (k, v) in &b.bas {
         if bas.get(k).map_or(true, |o| o.1 < v.1) {
-            bas.insert(k.clone(), *v);
+            bas.insert(k.clone(), v.clone());
         }
     }
     RayDb { map, del, bas }
@@ -1506,10 +1507,10 @@ fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
             if !gap.is_finite() || gap.abs() > 2000.0 {
                 continue;
             }
-            let old = ray_read().bas.get(*sym).copied();
+            let old = ray_read().bas.get(*sym).cloned();
             if old.map_or(true, |o| (o.0 - gap).abs() > 0.5 && now_ms() - o.1 > 60_000) {
                 let mut d = RayDb::default();
-                d.bas.insert(sym.to_string(), (gap, now_ms()));
+                d.bas.insert(sym.to_string(), (gap, now_ms(), "nt".to_string()));
                 ray_commit(&d);
             }
         }
@@ -4927,6 +4928,118 @@ impl eframe::App for App {
                 painter.text(cr.center(), Align2::CENTER_CENTER, cd, FontId::monospace(13.0), rgb(0x2ec4b6));
             }
 
+            // ═════════ horizontal rays ═════════
+            self.rays_poll();
+            let rtk = if self.sym == "BTC" { 0.01 } else { tick_size(&self.sym) };
+            let rsnap = |p: f64| (p / rtk).round() * rtk;
+            let mut ray_eat = false;
+            // rays live on futures prices. On a CFD chart add the futures->CFD gap: measured live when NinjaTrader is also feeding this symbol, else the last one measured.
+            let ray_bas: f64 = if src_nt {
+                0.0
+            } else {
+                let live = {
+                    let s = self.shared.lock().unwrap();
+                    if s.force_cfd && s.nt_conns.get(&self.sym).copied().unwrap_or(0) > 0 { s.nt.get(&self.sym).and_then(|v| v.last()).map(|b| last.c - b.c) } else { None }
+                };
+                if let Some(b) = live {
+                    let old = self.rays.bas.get(&self.sym).cloned();
+                    if old.map_or(true, |o| (o.0 - b).abs() > 0.25 && now_ms() - o.1 > 5000) {
+                        self.rays.bas.insert(self.sym.clone(), (b, now_ms(), "nt".to_string()));
+                        self.rays_save();
+                    }
+                    b
+                } else {
+                    self.rays.bas.get(&self.sym).map_or(0.0, |o| o.0)
+                }
+            };
+            self.ray_bas = ray_bas;
+            if cs.len() > 0 && resp.secondary_clicked() {
+                if let Some(pp) = resp.interact_pointer_pos().filter(|p| plot.contains(*p)) {
+                    let can_enter_r = src_nt && TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up;
+                    if let Some(id) = self.ray_hit_geo(pp, plot) {
+                        let txt = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).map(|r| r.txt.clone()).unwrap_or_default();
+                        self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, armed: false });
+                        self.ray_add = None;
+                        self.tkt = None;
+                        ray_eat = true;
+                    } else if !can_enter_r {
+                        let idx = (ri - (plot.right() - pp.x) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
+                        self.ray_add = Some(RayAdd { pos: pp + Vec2::new(8.0, 6.0), px: rsnap(p_of(pp.y)) - ray_bas, t: cs[idx].t });
+                        self.ray_menu = None;
+                        ray_eat = true;
+                    }
+                }
+            }
+            if self.drag_mode == 4 {
+                if resp.dragged() {
+                    if let (Some(id), Some(pp)) = (self.ray_drag.clone(), ctx.input(|i| i.pointer.latest_pos())) {
+                        let np = rsnap(p_of(pp.y.clamp(plot.top() + 2.0, plot.bottom() - 2.0))) - ray_bas;
+                        let nx = pp.x - self.ray_grab; // sideways: the start point follows the pointer (a ray that extends left has none)
+                        let ni = (ri - (plot.right() - nx) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
+                        if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == id)) {
+                            r.p = np;
+                            if !r.ext && cs.len() > 0 {
+                                r.t = cs[ni].t;
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                if resp.drag_stopped() {
+                    if let Some(id) = self.ray_drag.take() {
+                        self.ray_touch(&id);
+                    }
+                    self.drag_mode = 0;
+                }
+            }
+            {
+                let hov: Option<String> = if self.drag_mode == 4 {
+                    self.ray_drag.clone()
+                } else {
+                    resp.hover_pos().filter(|p| plot.contains(*p) && ctx.layer_id_at(*p).map_or(true, |l| l.order == egui::Order::Background)).and_then(|p| self.ray_hit_geo(p, plot))
+                };
+                if hov.is_some() {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                let mut geo: Vec<(String, f32, f32)> = Vec::new();
+                for r in self.rays.map.get(&self.sym).map(|l| l.as_slice()).unwrap_or(&[]) {
+                    let y = y_of(r.p + ray_bas);
+                    if !(y >= plot.top() - 1.0 && y <= plot.bottom() + 1.0) {
+                        continue;
+                    }
+                    let i0 = cs.partition_point(|c| c.t <= r.t);
+                    let x_start = if r.ext || i0 == 0 { plot.left() } else { x_of((i0 - 1) as f32) };
+                    if x_start > plot.right() {
+                        continue;
+                    }
+                    let xs = x_start.max(plot.left());
+                    let col = ray_col(&r.col);
+                    let st = Stroke::new(r.w as f32 + if hov.as_deref() == Some(r.id.as_str()) { 1.0 } else { 0.0 }, col);
+                    let ys = snapc(y);
+                    match r.dash.as_str() {
+                        "7 5" => dash_h(&clip, xs, plot.right(), ys, 7.0, 5.0, st),
+                        "2 4" => dash_h(&clip, xs, plot.right(), ys, 2.0, 4.0, st),
+                        _ => {
+                            clip.hline(xs..=plot.right(), ys, st);
+                        }
+                    }
+                    if !r.ext && x_start >= plot.left() {
+                        clip.circle_filled(Pos2::new(x_start, ys), 4.0, BG);
+                        clip.circle_stroke(Pos2::new(x_start, ys), 4.0, Stroke::new(2.0, col));
+                    }
+                    if !r.txt.is_empty() {
+                        clip.text(Pos2::new(xs + 10.0, ys - 6.0), Align2::LEFT_BOTTOM, &r.txt, FontId::proportional(13.0), col);
+                    }
+                    let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                    painter.rect_filled(tag, 2.0, col);
+                    painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), BG);
+                    geo.push((r.id.clone(), xs, ys));
+                }
+                self.ray_geo = geo;
+            }
+            self.ray_menu_ui(&ctx);
+            self.ray_add_ui(&ctx);
+
             // ═════════ live orders from NinjaTrader (EdgeFeed /orders), on the futures prices of the NT candles ═════════
             // Labels sit on the left. Drag a label up or down to move the real order; the blue entry chip sits right beside them (never over the stop)
             // and its X closes the trade at market and cancels the stop and target. A waiting entry order is tan with its own X (cancels just that order).
@@ -5229,118 +5342,6 @@ impl eframe::App for App {
                         }
                     }
                 }
-
-                // ═════════ horizontal rays ═════════
-                self.rays_poll();
-                let rtk = if self.sym == "BTC" { 0.01 } else { tick_size(&self.sym) };
-                let rsnap = |p: f64| (p / rtk).round() * rtk;
-                let mut ray_eat = false;
-                // rays live on futures prices. On a CFD chart add the futures->CFD gap: measured live when NinjaTrader is also feeding this symbol, else the last one measured.
-                let ray_bas: f64 = if src_nt {
-                    0.0
-                } else {
-                    let live = {
-                        let s = self.shared.lock().unwrap();
-                        if s.force_cfd && s.nt_conns.get(&self.sym).copied().unwrap_or(0) > 0 { s.nt.get(&self.sym).and_then(|v| v.last()).map(|b| last.c - b.c) } else { None }
-                    };
-                    if let Some(b) = live {
-                        let old = self.rays.bas.get(&self.sym).copied();
-                        if old.map_or(true, |o| (o.0 - b).abs() > 0.25 && now_ms() - o.1 > 5000) {
-                            self.rays.bas.insert(self.sym.clone(), (b, now_ms()));
-                            self.rays_save();
-                        }
-                        b
-                    } else {
-                        self.rays.bas.get(&self.sym).map_or(0.0, |o| o.0)
-                    }
-                };
-                self.ray_bas = ray_bas;
-                if cs.len() > 0 && resp.secondary_clicked() {
-                    if let Some(pp) = resp.interact_pointer_pos().filter(|p| plot.contains(*p)) {
-                        let can_enter_r = src_nt && TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up;
-                        if let Some(id) = self.ray_hit_geo(pp, plot) {
-                            let txt = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).map(|r| r.txt.clone()).unwrap_or_default();
-                            self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, armed: false });
-                            self.ray_add = None;
-                            self.tkt = None;
-                            ray_eat = true;
-                        } else if !can_enter_r {
-                            let idx = (ri - (plot.right() - pp.x) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
-                            self.ray_add = Some(RayAdd { pos: pp + Vec2::new(8.0, 6.0), px: rsnap(p_of(pp.y)) - ray_bas, t: cs[idx].t });
-                            self.ray_menu = None;
-                            ray_eat = true;
-                        }
-                    }
-                }
-                if self.drag_mode == 4 {
-                    if resp.dragged() {
-                        if let (Some(id), Some(pp)) = (self.ray_drag.clone(), ctx.input(|i| i.pointer.latest_pos())) {
-                            let np = rsnap(p_of(pp.y.clamp(plot.top() + 2.0, plot.bottom() - 2.0))) - ray_bas;
-                            let nx = pp.x - self.ray_grab; // sideways: the start point follows the pointer (a ray that extends left has none)
-                            let ni = (ri - (plot.right() - nx) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
-                            if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == id)) {
-                                r.p = np;
-                                if !r.ext && cs.len() > 0 {
-                                    r.t = cs[ni].t;
-                                }
-                            }
-                            ctx.request_repaint();
-                        }
-                    }
-                    if resp.drag_stopped() {
-                        if let Some(id) = self.ray_drag.take() {
-                            self.ray_touch(&id);
-                        }
-                        self.drag_mode = 0;
-                    }
-                }
-                {
-                    let hov: Option<String> = if self.drag_mode == 4 {
-                        self.ray_drag.clone()
-                    } else {
-                        resp.hover_pos().filter(|p| plot.contains(*p) && ctx.layer_id_at(*p).map_or(true, |l| l.order == egui::Order::Background)).and_then(|p| self.ray_hit_geo(p, plot))
-                    };
-                    if hov.is_some() {
-                        ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                    }
-                    let mut geo: Vec<(String, f32, f32)> = Vec::new();
-                    for r in self.rays.map.get(&self.sym).map(|l| l.as_slice()).unwrap_or(&[]) {
-                        let y = y_of(r.p + ray_bas);
-                        if !(y >= plot.top() - 1.0 && y <= plot.bottom() + 1.0) {
-                            continue;
-                        }
-                        let i0 = cs.partition_point(|c| c.t <= r.t);
-                        let x_start = if r.ext || i0 == 0 { plot.left() } else { x_of((i0 - 1) as f32) };
-                        if x_start > plot.right() {
-                            continue;
-                        }
-                        let xs = x_start.max(plot.left());
-                        let col = ray_col(&r.col);
-                        let st = Stroke::new(r.w as f32 + if hov.as_deref() == Some(r.id.as_str()) { 1.0 } else { 0.0 }, col);
-                        let ys = snapc(y);
-                        match r.dash.as_str() {
-                            "7 5" => dash_h(&clip, xs, plot.right(), ys, 7.0, 5.0, st),
-                            "2 4" => dash_h(&clip, xs, plot.right(), ys, 2.0, 4.0, st),
-                            _ => {
-                                clip.hline(xs..=plot.right(), ys, st);
-                            }
-                        }
-                        if !r.ext && x_start >= plot.left() {
-                            clip.circle_filled(Pos2::new(x_start, ys), 4.0, BG);
-                            clip.circle_stroke(Pos2::new(x_start, ys), 4.0, Stroke::new(2.0, col));
-                        }
-                        if !r.txt.is_empty() {
-                            clip.text(Pos2::new(xs + 10.0, ys - 6.0), Align2::LEFT_BOTTOM, &r.txt, FontId::proportional(13.0), col);
-                        }
-                        let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
-                        painter.rect_filled(tag, 2.0, col);
-                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), BG);
-                        geo.push((r.id.clone(), xs, ys));
-                    }
-                    self.ray_geo = geo;
-                }
-                self.ray_menu_ui(&ctx);
-                self.ray_add_ui(&ctx);
 
                 // ═════════ new orders from the chart ═════════
                 // A: a "+" rides the crosshair at the right end of the plot; click it to open the ticket at that price.
