@@ -2992,18 +2992,18 @@ function rayTomb(id){var d=ls("chart_rays_del",[]);if(!Array.isArray(d))d=[];d.p
 // Rays are stored on FUTURES prices. A CFD chart adds the futures->CFD gap: RAYBAS {SYM:{v,u}} (v = CFD minus futures, u = ms measured), newest wins.
 // The native GPU chart measures it live (NinjaTrader and CFD feeds side by side) and it travels with the rays.
 function rayBasAll(){var o=ls("chart_rays_bas",{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}
-function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v))return;if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
+function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v)||(x.s==="web"&&(x.u||0)<1796212000000))return; /* drops the wrong gap the first web estimate saved on 2 Dec 2026 */if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
 // Keeps the gap fresh with NinjaTrader closed: the server-side 400R bars (CME delayed quote) are futures prices with a time, OANDA's 1m candles are the CFD. For each possible
 // quote delay d (the stored time minus d is when the price really printed) take CFD(t-d)-price over all recent bars; the right delay is the one where that difference is steadiest,
 // and the gap is its mean. NinjaTrader's exact reading (source "nt") is left alone for 30 min after it was taken.
-function rayBasFit(F,C){ // F [[t,price]], C [[minuteStart,open,close]] sorted -> {v,d,sd,n} or null
-  if(F.length<8||C.length<30)return null;
+function rayBasFit(F,C){ // F [[t,price]] closed-bar closes, C [[minuteStart,open,close]] sorted -> {v,d,mad,n} or null
+  if(F.length<12||C.length<30)return null;
   function at(x){var lo=0,hi=C.length-1;if(x<C[0][0]||x>C[hi][0]+60)return null;while(lo<hi){var m=(lo+hi+1)>>1;if(C[m][0]<=x)lo=m;else hi=m-1;}var c=C[lo],f=Math.min(1,(x-c[0])/60);return c[1]+(c[2]-c[1])*f;}
   var best=null;
-  for(var d=-120;d<=1200;d+=30){var a=[];F.forEach(function(q){var y=at(q[0]-d);if(y!=null)a.push(y-q[1]);});if(a.length<8)continue;
-    var mean=a.reduce(function(x,y){return x+y;},0)/a.length,sd=Math.sqrt(a.reduce(function(x,y){return x+(y-mean)*(y-mean);},0)/a.length);
-    if(!best||sd<best.sd)best={v:mean,d:d,sd:sd,n:a.length};}
-  return best&&best.sd<=5?best:null;
+  for(var d=-120;d<=1200;d+=30){var a=[];F.forEach(function(q){var y=at(q[0]-d);if(y!=null)a.push(y-q[1]);});if(a.length<12)continue;
+    a.sort(function(x,y){return x-y;});var med=a[a.length>>1],dev=a.map(function(x){return Math.abs(x-med);}).sort(function(x,y){return x-y;}),mad=dev[dev.length>>1];
+    if(!best||mad<best.mad)best={v:med,d:d,mad:mad,n:a.length};}
+  return best&&best.mad<=6?best:null;
 }
 var _rayBasBusy=false;
 function rayBasMeasure(){
@@ -3013,10 +3013,10 @@ function rayBasMeasure(){
   _rayBasBusy=true;
   var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
   Promise.all([
-    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,o&t=gte."+(now-129600)+"&order=t.asc&limit=400",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}),
+    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-129600)+"&order=t.asc&limit=400",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}),
     fetch("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=2500",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("oa "+r.status);return r.json();})
   ]).then(function(a){
-    var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.o)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
+    var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
     var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
     var f=rayBasFit(F,C);if(!f)return;
     var m=rayBasAll();m.NQ={v:+f.v.toFixed(2),u:Date.now(),s:"web"}; // CFD minus futures

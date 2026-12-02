@@ -1333,7 +1333,10 @@ fn ray_db_from(v: &serde_json::Value) -> RayDb {
     if let Some(o) = v["bas"].as_object() {
         for (sym, b) in o {
             if let (Some(x), Some(u)) = (b["v"].as_f64(), b["u"].as_i64().or_else(|| b["u"].as_f64().map(|f| f as i64))) {
-                db.bas.insert(sym.clone(), (x, u, b["s"].as_str().unwrap_or("nt").to_string()));
+                let src = b["s"].as_str().unwrap_or("nt").to_string();
+                if !(src == "web" && u < 1_796_212_000_000) { // drops the wrong gap the first web estimate saved
+                    db.bas.insert(sym.clone(), (x, u, src));
+                }
             }
         }
     }
