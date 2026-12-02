@@ -1115,6 +1115,7 @@ struct Tkt {
     px: f64,        // futures price of the order
     text: String,   // the price box
     pos: Pos2,      // where the ticket sits (screen)
+    x: f32,         // screen x it was opened at (the ray button turns it into a time)
     compact: bool,  // right-click menu: just the two order buttons, no price box
     fresh: bool,    // first frame: the price box takes the keyboard
 }
@@ -1253,6 +1254,267 @@ fn place_order(shared: Arc<Mutex<Shared>>, ctx: egui::Context, query: String, la
 // ───────────────────────── candle cache (disk + memory, delta refresh) ─────────────────────────
 type Cache = Arc<Mutex<HashMap<(String, String), Vec<Candle>>>>;
 
+// ═════════ horizontal rays: right-click the chart ═════════
+// A ray starts at the clicked bar and runs right (optionally left too). Right-click a ray to edit it, drag it to move it.
+// Rays are kept per symbol in %LOCALAPPDATA%\EDGE\chart-cache\chart-rays.json ({"rays":{"NQ":[...]},"del":[ids]}); t is REAL unix seconds, u the ms of the
+// last edit (the newest edit wins, deletes leave a tombstone). Every chart window polls that file. One window also serves it on 127.0.0.1:7882 so the EDGE
+// desktop page can swap rays with it (and from there the phone / cloud), the same way it already talks to EdgeFeed on 7881.
+#[derive(Clone, PartialEq)]
+struct Ray {
+    id: String,
+    t: i64,
+    p: f64,
+    col: String,
+    txt: String,
+    dash: String, // "" solid, "7 5" dashed, "2 4" dotted
+    w: i64,
+    ext: bool,
+    u: i64,
+}
+#[derive(Clone, Default)]
+struct RayDb {
+    map: BTreeMap<String, Vec<Ray>>,
+    del: Vec<String>,
+    bas: BTreeMap<String, (f64, i64)>, // symbol -> (CFD price minus futures price, ms measured): rays are stored on futures prices, CFD charts add this
+}
+struct RayMenu {
+    id: String,
+    pos: Pos2,
+    txt: String,
+    armed: bool,
+}
+struct RayAdd {
+    pos: Pos2,
+    px: f64,
+    t: i64,
+}
+const RAY_COLS: [&str; 7] = ["#22d3ee", "#ffb020", "#2f80ff", "#00e676", "#ff4444", "#c084fc", "#ffffff"];
+const RAY_PORT: u16 = 7882;
+static RAY_FILE: Mutex<()> = Mutex::new(());
+
+fn ray_path() -> PathBuf {
+    cache_dir().join("chart-rays.json")
+}
+fn ray_col(s: &str) -> Color32 {
+    let s = s.trim_start_matches('#');
+    u32::from_str_radix(s, 16).ok().filter(|_| s.len() == 6).map(rgb).unwrap_or(rgb(0x22d3ee))
+}
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+fn ray_parse(v: &serde_json::Value) -> Option<Ray> {
+    let num = |k: &str| v[k].as_i64().or_else(|| v[k].as_f64().map(|f| f.round() as i64));
+    Some(Ray {
+        id: v["id"].as_str()?.to_string(),
+        t: num("t")?,
+        p: v["p"].as_f64()?,
+        col: v["col"].as_str().unwrap_or("#22d3ee").to_string(),
+        txt: v["txt"].as_str().unwrap_or("").chars().take(40).collect(),
+        dash: v["dash"].as_str().unwrap_or("").to_string(),
+        w: num("w").unwrap_or(2).clamp(1, 4),
+        ext: v["ext"].as_bool() == Some(true),
+        u: num("u").unwrap_or(0),
+    })
+}
+fn ray_db_from(v: &serde_json::Value) -> RayDb {
+    let mut db = RayDb::default();
+    if let Some(o) = v["rays"].as_object() {
+        for (sym, list) in o {
+            let l: Vec<Ray> = list.as_array().map(|a| a.iter().filter_map(ray_parse).collect()).unwrap_or_default();
+            if !l.is_empty() {
+                db.map.insert(sym.clone(), l);
+            }
+        }
+    }
+    if let Some(a) = v["del"].as_array() {
+        db.del = a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+    }
+    if let Some(o) = v["bas"].as_object() {
+        for (sym, b) in o {
+            if let (Some(x), Some(u)) = (b["v"].as_f64(), b["u"].as_i64().or_else(|| b["u"].as_f64().map(|f| f as i64))) {
+                db.bas.insert(sym.clone(), (x, u));
+            }
+        }
+    }
+    db
+}
+fn ray_db_json(db: &RayDb) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    for (sym, list) in &db.map {
+        let a: Vec<serde_json::Value> = list
+            .iter()
+            .map(|r| serde_json::json!({"id": r.id, "t": r.t, "p": r.p, "col": r.col, "txt": r.txt, "dash": r.dash, "w": r.w, "ext": r.ext, "u": r.u}))
+            .collect();
+        m.insert(sym.clone(), serde_json::Value::Array(a));
+    }
+    let bas: serde_json::Map<String, serde_json::Value> = db.bas.iter().map(|(k, (v, u))| (k.clone(), serde_json::json!({"v": v, "u": u}))).collect();
+    serde_json::json!({"rays": m, "del": db.del, "bas": bas})
+}
+/// Newest edit wins per ray id; a tombstone removes the ray everywhere.
+fn ray_merge(a: &RayDb, b: &RayDb) -> RayDb {
+    let mut del = a.del.clone();
+    for d in &b.del {
+        if !del.contains(d) {
+            del.push(d.clone());
+        }
+    }
+    if del.len() > 300 {
+        del = del.split_off(del.len() - 300);
+    }
+    let mut best: HashMap<String, (String, Ray)> = HashMap::new();
+    for db in [a, b] {
+        for (sym, list) in &db.map {
+            for r in list {
+                if del.contains(&r.id) {
+                    continue;
+                }
+                let keep = best.get(&r.id).map_or(false, |(_, o)| o.u >= r.u);
+                if !keep {
+                    best.insert(r.id.clone(), (sym.clone(), r.clone()));
+                }
+            }
+        }
+    }
+    let mut map: BTreeMap<String, Vec<Ray>> = BTreeMap::new();
+    for (_, (sym, r)) in best {
+        map.entry(sym).or_default().push(r);
+    }
+    for l in map.values_mut() {
+        l.sort_by(|x, y| x.id.cmp(&y.id));
+    }
+    let mut bas = a.bas.clone();
+    for (k, v) in &b.bas {
+        if bas.get(k).map_or(true, |o| o.1 < v.1) {
+            bas.insert(k.clone(), *v);
+        }
+    }
+    RayDb { map, del, bas }
+}
+fn ray_read() -> RayDb {
+    std::fs::read_to_string(ray_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .map(|v| ray_db_from(&v))
+        .unwrap_or_default()
+}
+fn ray_mtime() -> Option<SystemTime> {
+    std::fs::metadata(ray_path()).and_then(|m| m.modified()).ok()
+}
+/// Merge `db` into the shared file and return what the file now holds.
+fn ray_commit(db: &RayDb) -> RayDb {
+    let _g = RAY_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let cur = ray_read();
+    let m = ray_merge(&cur, db);
+    if ray_db_json(&m) != ray_db_json(&cur) {
+        let _ = std::fs::create_dir_all(cache_dir());
+        let p = ray_path();
+        let tmp = p.with_extension("tmp");
+        if std::fs::write(&tmp, ray_db_json(&m).to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &p);
+        }
+    }
+    m
+}
+/// 127.0.0.1:7882  GET /rays -> the file, POST /rays (same JSON) -> merged into the file, answer = the merged file. Another window takes the port over if the owner closes.
+fn ray_server() {
+    loop {
+        let Ok(l) = TcpListener::bind(("127.0.0.1", RAY_PORT)) else {
+            std::thread::sleep(Duration::from_secs(4));
+            continue;
+        };
+        for s in l.incoming() {
+            if let Ok(st) = s {
+                std::thread::spawn(move || ray_http(st));
+            }
+        }
+    }
+}
+fn ray_http(mut st: std::net::TcpStream) {
+    use std::io::{Read, Write};
+    let _ = st.set_read_timeout(Some(Duration::from_secs(3)));
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let head_end = loop {
+        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break p;
+        }
+        if buf.len() > 65536 {
+            return;
+        }
+        match st.read(&mut tmp) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("");
+    let mut it = first.split_whitespace();
+    let (method, path) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+    let clen = lines
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(1_000_000);
+    let mut body: Vec<u8> = buf[head_end + 4..].to_vec();
+    while body.len() < clen {
+        match st.read(&mut tmp) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => body.extend_from_slice(&tmp[..n]),
+        }
+    }
+    let cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Private-Network: true\r\nCache-Control: no-store\r\nConnection: close\r\n";
+    let reply = if method == "OPTIONS" {
+        format!("HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\n\r\n")
+    } else if path.starts_with("/rays") && (method == "GET" || method == "POST") {
+        let db = if method == "POST" {
+            let v = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or(serde_json::Value::Null);
+            ray_commit(&ray_db_from(&v))
+        } else {
+            let _g = RAY_FILE.lock().unwrap_or_else(|e| e.into_inner());
+            ray_read()
+        };
+        let b = ray_db_json(&db).to_string();
+        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{cors}Content-Length: {}\r\n\r\n{b}", b.len())
+    } else {
+        format!("HTTP/1.1 404 Not Found\r\n{cors}Content-Length: 0\r\n\r\n")
+    };
+    let _ = st.write_all(reply.as_bytes());
+}
+
+/// Whenever NinjaTrader is feeding a symbol, measure CFD minus futures (same minute, last 1m close of each) and keep it in the ray file, so the
+/// CFD charts (here and on the web) can shift rays onto the CFD price. Runs in the background whatever view is open; follows the roll by itself.
+fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
+    loop {
+        std::thread::sleep(Duration::from_secs(10));
+        for (sym, inst) in SYMS.iter() {
+            if *sym == "BTC" || inst.is_empty() {
+                continue;
+            }
+            let nt = {
+                let s = shared.lock().unwrap();
+                if s.nt_conns.get(*sym).copied().unwrap_or(0) == 0 {
+                    continue;
+                }
+                s.nt.get(*sym).and_then(|v| v.iter().rev().find(|b| b.done)).map(|b| (b.t, b.c)) // last CLOSED minute: both feeds agree on it
+            };
+            let Some((nt_t, nt_c)) = nt else { continue };
+            let Ok(cs) = fetch(&base, &tok, inst, "M1", 3, align_for(sym)) else { continue };
+            let Some(c) = cs.iter().rev().find(|c| c.t == nt_t && c.done) else { continue };
+            let gap = c.c - nt_c;
+            if !gap.is_finite() || gap.abs() > 2000.0 {
+                continue;
+            }
+            let old = ray_read().bas.get(*sym).copied();
+            if old.map_or(true, |o| (o.0 - gap).abs() > 0.5 && now_ms() - o.1 > 60_000) {
+                let mut d = RayDb::default();
+                d.bas.insert(sym.to_string(), (gap, now_ms()));
+                ray_commit(&d);
+            }
+        }
+    }
+}
 fn htf_count(g: &str) -> usize {
     HTFS.iter().find(|h| h.1 == g).map(|h| h.2 as usize).unwrap_or(500)
 }
@@ -2484,6 +2746,15 @@ struct App {
     tp_cmd: Option<u8>,                                 // B/Even (e), Reverse (r) or Flat (f) clicked in the panel; run by the same code as Alt+E / Alt+R / Alt+F
     tp_cmd_now: Option<u8>,                             // the one being handled this frame
     tkt: Option<Tkt>,                                   // order ticket open on the chart (click the + on the crosshair, or right-click)
+    rays: RayDb,                                        // horizontal rays (all symbols), mirrored in chart-rays.json
+    rays_mt: Option<SystemTime>,                        // modified time of that file as we last saw it
+    rays_chk: std::time::Instant,                       // last time we looked at the file
+    ray_geo: Vec<(String, f32, f32)>,                   // last frame's rays on screen: (id, start x, y), for hit tests
+    ray_drag: Option<String>,                           // the ray being dragged
+    ray_bas: f64,                                       // futures->CFD gap in use for the rays on this chart (0 on futures charts)
+    ray_grab: f32,                                      // pointer x minus the ray's start x when the drag began
+    ray_menu: Option<RayMenu>,                          // the edit menu
+    ray_add: Option<RayAdd>,                            // the "add ray" menu (when the order ticket isn't what right-click opens)
 }
 
 impl App {
@@ -2505,6 +2776,10 @@ impl App {
             std::thread::spawn(order_stream);
             let (sh5, ctx5) = (sh.clone(), ctx.clone());
             std::thread::spawn(move || trade_poll(sh5, ctx5));
+            if has_token {
+                let (shg, bg, tg) = (sh.clone(), base.clone(), tok.clone());
+                std::thread::spawn(move || gap_poll(shg, bg, tg));
+            }
             let tx3 = tx.clone();
             std::thread::spawn(move || worker(rx, tx3, sh, ctx, base, tok));
         }
@@ -2516,6 +2791,7 @@ impl App {
         }
         let link_id = format!("{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0));
         let tp0 = trade_cfg_load();
+        std::thread::spawn(ray_server);
         let app = App {
             link_tx,
             link_rx,
@@ -2571,6 +2847,15 @@ impl App {
             tp_cmd: None,
             tp_cmd_now: None,
             tkt: None,
+            rays: ray_read(),
+            rays_mt: ray_mtime(),
+            rays_chk: std::time::Instant::now(),
+            ray_geo: Vec::new(),
+            ray_drag: None,
+            ray_bas: 0.0,
+            ray_grab: 0.0,
+            ray_menu: None,
+            ray_add: None,
         };
         app.reload();
         app
@@ -2814,6 +3099,167 @@ impl App {
             self.tp_cmd = cmd;
             ctx.request_repaint();
         }
+    }
+}
+
+impl App {
+    fn rays_poll(&mut self) {
+        if self.rays_chk.elapsed() < Duration::from_millis(1000) {
+            return;
+        }
+        self.rays_chk = std::time::Instant::now();
+        let mt = ray_mtime();
+        if mt != self.rays_mt {
+            self.rays_mt = mt;
+            if self.ray_menu.is_none() && self.ray_drag.is_none() {
+                let f = {
+                    let _g = RAY_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                    ray_read()
+                };
+                self.rays = ray_merge(&self.rays, &f);
+            }
+        }
+    }
+    fn rays_save(&mut self) {
+        self.rays = ray_commit(&self.rays);
+        self.rays_mt = ray_mtime();
+    }
+    /// which ray (if any) is under this screen point, from last frame's drawing
+    fn ray_hit_geo(&self, p: Pos2, plot: Rect) -> Option<String> {
+        if !plot.contains(p) {
+            return None;
+        }
+        self.ray_geo.iter().rev().find(|(_, x0, y)| (p.y - *y).abs() <= 6.0 && p.x >= *x0 - 6.0).map(|g| g.0.clone())
+    }
+    fn ray_touch(&mut self, id: &str) {
+        let now = now_ms();
+        if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == id)) {
+            r.u = now;
+        }
+        self.rays_save();
+    }
+    fn ray_new(&mut self, t: i64, p: f64) {
+        let now = now_ms();
+        let id = format!("g{:x}{:x}", now, (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) & 0xfff));
+        self.rays.map.entry(self.sym.clone()).or_default().push(Ray { id, t, p, col: RAY_COLS[0].to_string(), txt: String::new(), dash: String::new(), w: 2, ext: false, u: now });
+        self.rays_save();
+    }
+    fn ray_delete(&mut self, id: &str) {
+        if let Some(l) = self.rays.map.get_mut(&self.sym) {
+            l.retain(|r| r.id != id);
+        }
+        self.rays.map.retain(|_, l| !l.is_empty());
+        if !self.rays.del.iter().any(|d| d == id) {
+            self.rays.del.push(id.to_string());
+        }
+        self.rays_save();
+    }
+    fn ray_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut m) = self.ray_menu.take() else { return };
+        let Some(r0) = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == m.id)).cloned() else { return };
+        let mut nr = r0.clone();
+        let mut keep = true;
+        let mut del = false;
+        let grey = rgb(0x6f86ad);
+        let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(10.0).inner_margin(egui::Margin::same(10));
+        let area = egui::Area::new(egui::Id::new("ray_menu")).order(egui::Order::Foreground).fixed_pos(m.pos).show(ctx, |u| {
+            frame.show(u, |u| {
+                u.set_width(224.0);
+                u.label(egui::RichText::new("COLOR").size(10.0).color(grey));
+                u.horizontal(|u| {
+                    u.spacing_mut().item_spacing.x = 7.0;
+                    for c in RAY_COLS {
+                        let (rc, rs) = u.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                        u.painter().circle_filled(rc.center(), 9.0, ray_col(c));
+                        if nr.col == c {
+                            u.painter().circle_stroke(rc.center(), 10.5, Stroke::new(2.0, Color32::WHITE));
+                        }
+                        if rs.clicked() {
+                            nr.col = c.to_string();
+                        }
+                    }
+                });
+                u.add_space(4.0);
+                u.label(egui::RichText::new("TEXT").size(10.0).color(grey));
+                let te = u.add(egui::TextEdit::singleline(&mut m.txt).hint_text("Add text").char_limit(40).desired_width(f32::INFINITY));
+                if te.changed() {
+                    nr.txt = m.txt.clone();
+                }
+                u.add_space(4.0);
+                u.label(egui::RichText::new("STYLE").size(10.0).color(grey));
+                u.horizontal(|u| {
+                    for (name, v) in [("Solid", ""), ("Dashed", "7 5"), ("Dotted", "2 4")] {
+                        if u.selectable_label(nr.dash == v, name).clicked() {
+                            nr.dash = v.to_string();
+                        }
+                    }
+                });
+                u.add_space(4.0);
+                u.label(egui::RichText::new("WIDTH").size(10.0).color(grey));
+                u.horizontal(|u| {
+                    for w in 1..=4i64 {
+                        if u.selectable_label(nr.w == w, w.to_string()).clicked() {
+                            nr.w = w;
+                        }
+                    }
+                });
+                u.add_space(4.0);
+                u.checkbox(&mut nr.ext, "Extend left");
+                u.add_space(4.0);
+                let dl = egui::Button::new(egui::RichText::new(if m.armed { "Click again to confirm" } else { "Delete ray" }).color(rgb(0xff8f9b))).fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x5a2a33))).min_size(Vec2::new(u.available_width(), 26.0));
+                if u.add(dl).clicked() {
+                    if m.armed {
+                        del = true;
+                    } else {
+                        m.armed = true;
+                    }
+                }
+            });
+        });
+        let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p));
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !over) {
+            keep = false;
+        }
+        if del {
+            self.ray_delete(&m.id);
+            keep = false;
+        } else if nr != r0 {
+            let id = m.id.clone();
+            if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == id)) {
+                *r = nr;
+            }
+            self.ray_touch(&id);
+        }
+        if keep {
+            self.ray_menu = Some(m);
+        }
+        ctx.request_repaint();
+    }
+    fn ray_add_ui(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.ray_add.take() else { return };
+        let mut keep = true;
+        let mut add = false;
+        let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(8.0).inner_margin(egui::Margin::same(8));
+        let area = egui::Area::new(egui::Id::new("ray_add")).order(egui::Order::Foreground).fixed_pos(a.pos).show(ctx, |u| {
+            frame.show(u, |u| {
+                let b = egui::Button::new(egui::RichText::new(format!("Add horizontal ray at {}", fmt_price(a.px + self.ray_bas, tick_size(&self.sym)))).monospace().size(14.0).color(Color32::WHITE)).fill(rgb(0x0a1424)).stroke(Stroke::new(1.5, rgb(0x22d3ee)));
+                if u.add(b).clicked() {
+                    add = true;
+                }
+            });
+        });
+        let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p));
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !over) {
+            keep = false;
+        }
+        if add {
+            self.ray_new(a.t, a.px);
+            keep = false;
+        }
+        if keep {
+            self.ray_add = Some(a);
+        }
+        ctx.request_repaint();
     }
 }
 
@@ -3289,7 +3735,13 @@ impl eframe::App for App {
             if resp.drag_started() {
                 let o = ctx.input(|i| i.pointer.press_origin());
                 let shift = ctx.input(|i| i.modifiers.shift);
-                self.drag_mode = if o.map_or(false, |p| p.x > plot.right()) { 2 } else if shift { 3 } else { 1 };
+                let on_ray = if o.map_or(false, |p| p.x > plot.right()) { None } else { o.and_then(|p| self.ray_hit_geo(p, plot)) };
+                self.drag_mode = if o.map_or(false, |p| p.x > plot.right()) { 2 } else if on_ray.is_some() { 4 } else if shift { 3 } else { 1 };
+                self.ray_grab = match (&on_ray, o) {
+                    (Some(id), Some(p)) => self.ray_geo.iter().find(|g| &g.0 == id).map_or(0.0, |g| p.x - g.1),
+                    _ => 0.0,
+                };
+                self.ray_drag = on_ray;
                 self.meas = None;
                 self.meas_w = 0.0;
                 self.meas_p0 = if self.drag_mode == 3 { o } else { None };
@@ -4778,6 +5230,118 @@ impl eframe::App for App {
                     }
                 }
 
+                // ═════════ horizontal rays ═════════
+                self.rays_poll();
+                let rtk = if self.sym == "BTC" { 0.01 } else { tick_size(&self.sym) };
+                let rsnap = |p: f64| (p / rtk).round() * rtk;
+                let mut ray_eat = false;
+                // rays live on futures prices. On a CFD chart add the futures->CFD gap: measured live when NinjaTrader is also feeding this symbol, else the last one measured.
+                let ray_bas: f64 = if src_nt {
+                    0.0
+                } else {
+                    let live = {
+                        let s = self.shared.lock().unwrap();
+                        if s.force_cfd && s.nt_conns.get(&self.sym).copied().unwrap_or(0) > 0 { s.nt.get(&self.sym).and_then(|v| v.last()).map(|b| last.c - b.c) } else { None }
+                    };
+                    if let Some(b) = live {
+                        let old = self.rays.bas.get(&self.sym).copied();
+                        if old.map_or(true, |o| (o.0 - b).abs() > 0.25 && now_ms() - o.1 > 5000) {
+                            self.rays.bas.insert(self.sym.clone(), (b, now_ms()));
+                            self.rays_save();
+                        }
+                        b
+                    } else {
+                        self.rays.bas.get(&self.sym).map_or(0.0, |o| o.0)
+                    }
+                };
+                self.ray_bas = ray_bas;
+                if cs.len() > 0 && resp.secondary_clicked() {
+                    if let Some(pp) = resp.interact_pointer_pos().filter(|p| plot.contains(*p)) {
+                        let can_enter_r = src_nt && TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up;
+                        if let Some(id) = self.ray_hit_geo(pp, plot) {
+                            let txt = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).map(|r| r.txt.clone()).unwrap_or_default();
+                            self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, armed: false });
+                            self.ray_add = None;
+                            self.tkt = None;
+                            ray_eat = true;
+                        } else if !can_enter_r {
+                            let idx = (ri - (plot.right() - pp.x) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
+                            self.ray_add = Some(RayAdd { pos: pp + Vec2::new(8.0, 6.0), px: rsnap(p_of(pp.y)) - ray_bas, t: cs[idx].t });
+                            self.ray_menu = None;
+                            ray_eat = true;
+                        }
+                    }
+                }
+                if self.drag_mode == 4 {
+                    if resp.dragged() {
+                        if let (Some(id), Some(pp)) = (self.ray_drag.clone(), ctx.input(|i| i.pointer.latest_pos())) {
+                            let np = rsnap(p_of(pp.y.clamp(plot.top() + 2.0, plot.bottom() - 2.0))) - ray_bas;
+                            let nx = pp.x - self.ray_grab; // sideways: the start point follows the pointer (a ray that extends left has none)
+                            let ni = (ri - (plot.right() - nx) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
+                            if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == id)) {
+                                r.p = np;
+                                if !r.ext && cs.len() > 0 {
+                                    r.t = cs[ni].t;
+                                }
+                            }
+                            ctx.request_repaint();
+                        }
+                    }
+                    if resp.drag_stopped() {
+                        if let Some(id) = self.ray_drag.take() {
+                            self.ray_touch(&id);
+                        }
+                        self.drag_mode = 0;
+                    }
+                }
+                {
+                    let hov: Option<String> = if self.drag_mode == 4 {
+                        self.ray_drag.clone()
+                    } else {
+                        resp.hover_pos().filter(|p| plot.contains(*p) && ctx.layer_id_at(*p).map_or(true, |l| l.order == egui::Order::Background)).and_then(|p| self.ray_hit_geo(p, plot))
+                    };
+                    if hov.is_some() {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                    }
+                    let mut geo: Vec<(String, f32, f32)> = Vec::new();
+                    for r in self.rays.map.get(&self.sym).map(|l| l.as_slice()).unwrap_or(&[]) {
+                        let y = y_of(r.p + ray_bas);
+                        if !(y >= plot.top() - 1.0 && y <= plot.bottom() + 1.0) {
+                            continue;
+                        }
+                        let i0 = cs.partition_point(|c| c.t <= r.t);
+                        let x_start = if r.ext || i0 == 0 { plot.left() } else { x_of((i0 - 1) as f32) };
+                        if x_start > plot.right() {
+                            continue;
+                        }
+                        let xs = x_start.max(plot.left());
+                        let col = ray_col(&r.col);
+                        let st = Stroke::new(r.w as f32 + if hov.as_deref() == Some(r.id.as_str()) { 1.0 } else { 0.0 }, col);
+                        let ys = snapc(y);
+                        match r.dash.as_str() {
+                            "7 5" => dash_h(&clip, xs, plot.right(), ys, 7.0, 5.0, st),
+                            "2 4" => dash_h(&clip, xs, plot.right(), ys, 2.0, 4.0, st),
+                            _ => {
+                                clip.hline(xs..=plot.right(), ys, st);
+                            }
+                        }
+                        if !r.ext && x_start >= plot.left() {
+                            clip.circle_filled(Pos2::new(x_start, ys), 4.0, BG);
+                            clip.circle_stroke(Pos2::new(x_start, ys), 4.0, Stroke::new(2.0, col));
+                        }
+                        if !r.txt.is_empty() {
+                            clip.text(Pos2::new(xs + 10.0, ys - 6.0), Align2::LEFT_BOTTOM, &r.txt, FontId::proportional(13.0), col);
+                        }
+                        let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                        painter.rect_filled(tag, 2.0, col);
+                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), BG);
+                        geo.push((r.id.clone(), xs, ys));
+                    }
+                    self.ray_geo = geo;
+                }
+                self.ray_menu_ui(&ctx);
+                self.ray_add_ui(&ctx);
+
                 // ═════════ new orders from the chart ═════════
                 // A: a "+" rides the crosshair at the right end of the plot; click it to open the ticket at that price.
                 // B: right-click anywhere in the plot opens the same ticket as a small menu.
@@ -4807,10 +5371,10 @@ impl eframe::App for App {
                             }
                             if bsp.clicked() {
                                 let px = snap_px(bc.y);
-                                self.tkt = Some(Tkt { px, text: fmt_price(px, tk), pos: Pos2::new(plot.right() - 270.0, bc.y), compact: false, fresh: true });
-                            } else if resp.secondary_clicked() {
+                                self.tkt = Some(Tkt { px, text: fmt_price(px, tk), pos: Pos2::new(plot.right() - 270.0, bc.y), x: bc.x, compact: false, fresh: true });
+                            } else if resp.secondary_clicked() && !ray_eat {
                                 let px = snap_px(pp.y);
-                                self.tkt = Some(Tkt { px, text: fmt_price(px, tk), pos: pp + Vec2::new(10.0, 6.0), compact: true, fresh: false });
+                                self.tkt = Some(Tkt { px, text: fmt_price(px, tk), pos: pp + Vec2::new(10.0, 6.0), x: pp.x, compact: true, fresh: false });
                             }
                         }
                     }
@@ -4825,6 +5389,7 @@ impl eframe::App for App {
                         let pos = Pos2::new(t.pos.x.clamp(plot.left() + 4.0, (plot.right() - 250.0).max(plot.left() + 4.0)), t.pos.y.clamp(plot.top() + 4.0, (plot.bottom() - 190.0).max(plot.top() + 4.0)));
                         let mut keep = true;
                         let mut fire: Option<(bool, bool)> = None;
+                        let mut ray_pick = false;
                         let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(8.0).inner_margin(egui::Margin::same(10));
                         let area = egui::Area::new(egui::Id::new("tkt_area")).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |u| {
                             frame.show(u, |u| {
@@ -4868,6 +5433,12 @@ impl eframe::App for App {
                                         fire = Some((buy, stop));
                                     }
                                 }
+                                if t.compact {
+                                    let b = egui::Button::new(egui::RichText::new("Add horizontal ray").monospace().size(14.0).color(Color32::WHITE)).fill(rgb(0x0a1424)).stroke(Stroke::new(1.5, rgb(0x22d3ee))).min_size(Vec2::new(u.available_width(), 30.0));
+                                    if u.add(b).clicked() {
+                                        ray_pick = true;
+                                    }
+                                }
                                 u.add_space(2.0);
                                 u.label(egui::RichText::new(&foot).monospace().size(11.0).color(grey));
                             });
@@ -4878,6 +5449,11 @@ impl eframe::App for App {
                         }
                         if let Some((buy, stop)) = fire {
                             self.ticket_place(&ctx, buy, stop, t.px, last.c);
+                            keep = false;
+                        }
+                        if ray_pick && cs.len() > 0 {
+                            let idx = (ri - (plot.right() - t.x) / sp).round().clamp(0.0, (cs.len() - 1) as f32) as usize;
+                            self.ray_new(cs[idx].t, t.px);
                             keep = false;
                         }
                         if keep {
