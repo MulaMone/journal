@@ -93,6 +93,7 @@
     function pull10(){if(document.hidden||navigator.onLine===false)return;if(typeof window.fetchTnxJson!=="function"||typeof window.loadYieldCurveData!=="function")return;Promise.all([window.fetchTnxJson(),window.loadYieldCurveData(false)]).then(function(a){var y=a[0]&&a[0].yieldVal,rows=(a[1]&&a[1].rows)||[],b=null,pt=new Date((a[0]&&(a[0].marketTime||a[0].sourceFetchedAt))||Date.now());if(isNaN(pt.getTime()))pt=new Date();var ld=pt.toLocaleDateString("en-CA",{timeZone:"America/New_York"});for(var i=rows.length-1;i>=0;i--){if(typeof rows[i].y10==="number"&&String(rows[i].d||"")<ld){b=rows[i].y10;break;}}if(y>0&&b>0)paintTk("10Y",(y-b)/b*100);}).catch(function(){});}
     setTimeout(pull,1500);setInterval(pull,5000);setTimeout(pullDxy,1800);setInterval(pullDxy,5000);setTimeout(pull10,4000);setInterval(pull10,30000);
     function pullVix(){if(document.hidden||navigator.onLine===false)return;if(typeof window.edgeVixGet!=="function")return;window.edgeVixGet(false).then(function(q){if(q&&isFinite(q.pct))paintTk("VIX",q.pct);}).catch(function(){});}
+    window.edgePaintVix=function(q){if(q&&isFinite(q.pct))paintTk("VIX",q.pct);};
     setTimeout(pullVix,2500);setInterval(pullVix,30000);
     paintMax();
   }
@@ -3464,7 +3465,7 @@ window.edgeVixGet=function(force){
   return _vixInflight=fetch(SUPA_URL+"/functions/v1/vix-quote",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
     return r.json().catch(function(){return {};}).then(function(j){
       if(!r.ok||!j||typeof j.price!=="number") throw new Error(j&&j.error?j.error:"vix-quote HTTP "+r.status);
-      _vixCache={t:Date.now(),d:j};return j;
+      _vixCache={t:Date.now(),d:j};try{if(window.edgePaintVix)window.edgePaintVix(j);}catch(e){}return j;
     });
   }).then(function(v){_vixInflight=null;return v;},function(e){_vixInflight=null;throw e;});
 };
@@ -3526,7 +3527,7 @@ function edgeSectorsPanel(embed){
     }
     if(window.edgeVixGet){
       if(_vixCache.d)paintVix(_vixCache.d);
-      window.edgeVixGet(false).then(function(q){if(!dead&&vt.isConnected)paintVix(q);}).catch(function(){if(vt.children[2])vt.children[2].textContent="VIX unavailable";});
+      window.edgeVixGet(true).then(function(q){if(!dead&&vt.isConnected)paintVix(q);}).catch(function(){if(vt.children[2])vt.children[2].textContent="VIX unavailable";});
     }
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
