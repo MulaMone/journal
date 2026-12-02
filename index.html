@@ -3064,12 +3064,13 @@ function edgeRaysAttach(o){
       x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p),pw+aw/2,y+4);
     });
   }
-  function hit(cx,cy){
+  function hit(cx,cy,tol){
+    if(tol==null) tol=6;
     var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH();
     for(var i=rays.length-1;i>=0;i--){
       var r=rays[i],y=null;try{y=series.priceToCoordinate(r.p);}catch(e){}
       var a=rayX(r);if(y==null||a==null) continue;
-      if(Math.abs(cy-y)<=6&&cy<=ph&&cx>=Math.max(a,0)-6&&cx<=pw) return r;
+      if(Math.abs(cy-y)<=tol&&cy<=ph&&cx>=Math.max(a,0)-tol&&cx<=pw) return r;
     }
     return null;
   }
@@ -3133,11 +3134,13 @@ function edgeRaysAttach(o){
   chartDiv.addEventListener("pointerdown",function(e){
     rayFlag=false;
     if(dead||inUi(e.target)||(e.pointerType==="mouse"&&e.button!==0)) return;
-    var q=rel(e),r=hit(q[0],q[1]);if(!r) return;
+    var isT=e.pointerType&&e.pointerType!=="mouse",q=rel(e),r=hit(q[0],q[1],isT?22:6);if(!r) return;
     rayFlag=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
+    if(isT) chartDiv.style.touchAction="none"; // touch: keep the browser from panning while a ray is held
     rDrag={r:r,x:q[0],y:q[1],moved:false,touch:e.pointerType!=="mouse"};
   },true);
   ["mousedown","touchstart"].forEach(function(ev){chartDiv.addEventListener(ev,function(e){if(rayFlag&&!inUi(e.target)) e.stopPropagation();},true);});
+  chartDiv.addEventListener("touchmove",function(e){if(rDrag&&rDrag.touch){e.preventDefault();e.stopPropagation();}},{capture:true,passive:false}); // no chart pan/scroll mid ray drag
   chartDiv.addEventListener("click",function(e){if(raySwallow&&Date.now()-raySwallow<600&&!inUi(e.target)){raySwallow=0;e.stopPropagation();e.preventDefault();}},true);
   if(o.simple) chartDiv.addEventListener("contextmenu",function(e){e.preventDefault();context(e);});
   function onMove(e){
@@ -3154,7 +3157,7 @@ function edgeRaysAttach(o){
     if(hv!==rHover){rHover=hv;chartDiv.style.cursor=hv?"ns-resize":"";}
   }
   function onUp(e){
-    rayFlag=false;
+    rayFlag=false;chartDiv.style.touchAction="";
     if(!rDrag) return;
     var d=rDrag;rDrag=null;
     if(d.moved) touch(d.r);
