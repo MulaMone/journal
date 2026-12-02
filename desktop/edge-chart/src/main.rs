@@ -1664,8 +1664,14 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
         shared.lock().unwrap().status = s.to_string();
         ctx.request_repaint();
     };
+    // NinjaTrader pushes a line per tick and the whole history in chunks. Each Req::Nt used to rebuild every series from up to 150k
+    // 1-minute bars (clone + 3-4 aggregations), so a burst queued up behind itself and the chart lagged far behind NinjaTrader.
+    // Now a burst is coalesced: at most one rebuild per NT_GAP, and a skipped one is replayed as soon as the queue is quiet.
+    const NT_GAP: Duration = Duration::from_millis(100);
+    let mut nt_last = std::time::Instant::now() - Duration::from_secs(10);
+    let mut nt_dirty = false;
     loop {
-        match rx.recv_timeout(Duration::from_secs(2)) {
+        match rx.recv_timeout(if nt_dirty { NT_GAP } else { Duration::from_secs(2) }) {
             Ok(Req::Load { sym, tf, htf }) => {
                 // daily / 5m / HTF data belong to the symbol, not the timeframe: keep them when only the timeframe changes
                 let cfd_now = shared.lock().unwrap().force_cfd;
@@ -1834,6 +1840,12 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 }
             }
             Ok(Req::Nt { sym }) => {
+                if nt_last.elapsed() < NT_GAP {
+                    nt_dirty = true; // rebuilt from the latest data when the burst pauses (Timeout arm below)
+                    continue;
+                }
+                nt_last = std::time::Instant::now();
+                nt_dirty = false;
                 if let Some((cs, _)) = cur.clone() {
                     if cs == sym {
                         let hg = htf_cur.as_ref().filter(|h| h.0 == sym).map(|h| h.1.clone());
@@ -1868,6 +1880,15 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                if nt_dirty {
+                    // a skipped NinjaTrader update is still waiting: apply it now (the series are rebuilt from everything received so far)
+                    nt_dirty = false;
+                    if let Some((s, _)) = cur.clone() {
+                        nt_last = std::time::Instant::now() - NT_GAP;
+                        let _ = tx_self.send(Req::Nt { sym: s });
+                    }
+                    continue;
+                }
                 if nt_active {
                     continue; // NinjaTrader is the live source; no OANDA polling
                 }
