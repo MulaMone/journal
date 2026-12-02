@@ -3547,7 +3547,7 @@ function edgeSectorsPanel(embed){
     var dir=document.createElement("div");dir.style.flex="none";body.appendChild(dir);
     function paintDir(){
       if(!dir.isConnected) return;
-      var dm=isMobile(),big=embed&&!dm,OFF=["XLK","XLC","XLY","XLF","XLI","XLB"],DEF=["XLV","XLP","XLRE","XLU"],mm={};rows.forEach(function(r){mm[r.t]=r.v;});
+      var dm=isMobile(),big=false,OFF=["XLK","XLC","XLY","XLF","XLI","XLB"],DEF=["XLV","XLP","XLRE","XLU"],mm={};rows.forEach(function(r){mm[r.t]=r.v;});
       function av(l){var a=l.filter(function(t){return mm[t]!==undefined;}).map(function(t){return mm[t];});return a.length?a.reduce(function(x,y){return x+y;},0)/a.length:null;}
       var oa=av(OFF),da=av(DEF),rot=(oa!==null&&da!==null)?oa-da:null;
       var vq=_vixCache.d,vp=vq&&typeof vq.pct==="number"&&isFinite(vq.pct)?vq.pct:null,vl=vq&&typeof vq.price==="number"?vq.price:null;
@@ -3765,7 +3765,7 @@ function edgeSectorsPopup(){
   var ov=document.createElement("div");ov.id="sec-pop";
   ov.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(2,5,13,.82);display:flex;align-items:center;justify-content:center;";
   var bx=document.createElement("div");
-  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"92vw")+";height:"+(m?"100%":"92vh")+";"+(m?"box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"");
+  bx.style.cssText="background:var(--panel,#050b1a);border:1px solid var(--accent,#22d3ee);border-radius:"+(m?"0":"6px")+";display:flex;flex-direction:column;overflow:hidden;width:"+(m?"100%":"98vw")+";height:"+(m?"100%":"98vh")+";"+(m?"box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);":"");
   var hd=document.createElement("div");hd.style.cssText="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--ca,#14294d);flex-wrap:nowrap;";
   var ttl=document.createElement("div");ttl.style.cssText="flex:1;min-width:0;font-size:"+(m?"12px":"13px")+";letter-spacing:"+(m?"1px":"3px")+";color:var(--accent,#22d3ee);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";ttl.textContent=m?"S&P 500":"S&P 500 — Sectors & Heatmap";
   var tabs=[["SECTORS"],["HEATMAP"]].map(function(t,i){var b=document.createElement("button");b.className="btn";b.style.padding=m?"6px 9px":"";b.textContent=t[0];b.onclick=function(){show(i);};return b;});
