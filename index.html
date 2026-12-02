@@ -92,8 +92,8 @@
     function pullDxy(){if(document.hidden||navigator.onLine===false)return;var t=tok();if(!t)return;Promise.all(DXYP.map(function(p){return fetch("https://api-fxpractice.oanda.com/v3/instruments/"+p[0]+"/candles?granularity=D&price=M&count=2&dailyAlignment=18&alignmentTimezone=America%2FNew_York",{headers:{Authorization:"Bearer "+t}}).then(function(r){return r.ok?r.json():null;}).then(function(d){var c=d&&d.candles;if(!c||c.length<2)return null;return [parseFloat(c[c.length-2].mid.c),parseFloat(c[c.length-1].mid.c)];}).catch(function(){return null;});})).then(function(a){var pv=1,cu=1;for(var i=0;i<a.length;i++){if(!a[i]||!(a[i][0]>0)||!(a[i][1]>0))return;pv*=Math.pow(a[i][0],DXYP[i][1]);cu*=Math.pow(a[i][1],DXYP[i][1]);}paintTk("DXY",(cu/pv-1)*100);});}
     function pull10(){if(document.hidden||navigator.onLine===false)return;if(typeof window.fetchTnxJson!=="function"||typeof window.loadYieldCurveData!=="function")return;Promise.all([window.fetchTnxJson(),window.loadYieldCurveData(false)]).then(function(a){var y=a[0]&&a[0].yieldVal,rows=(a[1]&&a[1].rows)||[],b=null,pt=new Date((a[0]&&(a[0].marketTime||a[0].sourceFetchedAt))||Date.now());if(isNaN(pt.getTime()))pt=new Date();var ld=pt.toLocaleDateString("en-CA",{timeZone:"America/New_York"});for(var i=rows.length-1;i>=0;i--){if(typeof rows[i].y10==="number"&&String(rows[i].d||"")<ld){b=rows[i].y10;break;}}if(y>0&&b>0)paintTk("10Y",(y-b)/b*100);}).catch(function(){});}
     setTimeout(pull,1500);setInterval(pull,5000);setTimeout(pullDxy,1800);setInterval(pullDxy,5000);setTimeout(pull10,4000);setInterval(pull10,30000);
-    function pullVix(){if(document.hidden||navigator.onLine===false)return;if(typeof window.edgeVixGet!=="function")return;window.edgeVixGet(false).then(function(q){if(q&&isFinite(q.pct))paintTk("VIX",q.pct);}).catch(function(){});}
-    window.edgePaintVix=function(q){if(q&&isFinite(q.pct))paintTk("VIX",q.pct);};
+    var _vixLast=0;function pullVix(){if(document.hidden||navigator.onLine===false)return;if(typeof window.edgeVixGet!=="function")return;if(typeof window.edgeEtClock==="function"){var c=window.edgeEtClock();if(!(c.d>=1&&c.d<=5&&c.m>=190&&c.m<=980)&&Date.now()-_vixLast<900000)return;}_vixLast=Date.now();window.edgeVixGet(false).then(function(q){if(q&&typeof q.pct==="number"&&isFinite(q.pct))paintTk("VIX",q.pct);}).catch(function(){});}
+    window.edgePaintVix=function(q){if(q&&typeof q.pct==="number"&&isFinite(q.pct))paintTk("VIX",q.pct);};
     setTimeout(pullVix,2500);setInterval(pullVix,30000);
     paintMax();
   }
@@ -3458,6 +3458,13 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
 }
 // ─── VIX quote (banner + sectors tile) ─────────────────────────
 // From the Supabase function "vix-quote" (Yahoo ^VIX proxied server-side). One shared cache so the banner and the tile never double-fetch.
+// Eastern-time clock for market-hours polling: d = weekday (0 Sun..6 Sat), m = minutes since midnight ET.
+function edgeEtClock(){
+  try{var o={};new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",weekday:"short",hour:"numeric",minute:"numeric",hour12:false}).formatToParts(new Date()).forEach(function(x){o[x.type]=x.value;});
+    return {d:["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].indexOf(o.weekday),m:(parseInt(o.hour,10)%24)*60+parseInt(o.minute,10)};}
+  catch(e){return {d:3,m:600};}
+}
+window.edgeEtClock=edgeEtClock;
 var _vixCache={t:0,d:null},_vixInflight=null;
 window.edgeVixGet=function(force){
   if(_vixCache.d&&Date.now()-_vixCache.t<(force?8000:25000)) return Promise.resolve(_vixCache.d);
@@ -3474,7 +3481,7 @@ window.edgeVixGet=function(force){
 var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
 var _secCache={t:0,d:null},_secInflight=null,_secBackoff=0;
 function secFetch(force){
-  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:55000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute and one refresh costs 13, so never hit it more than once a minute
+  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:18000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute and one refresh costs 13, so a refresh every 20s (39 calls a minute) is the fastest that keeps headroom
   if(_secInflight) return _secInflight;
   if(Date.now()<_secBackoff&&_secCache.d) return Promise.resolve(_secCache.d); // after a 429, keep showing the last data until the wait is over
   return _secInflight=fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
@@ -3520,7 +3527,7 @@ function edgeSectorsPanel(embed){
     tiles.appendChild(tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R));
     var vt=tile("VIX","\u2014","loading",null);tiles.appendChild(vt);
     function paintVix(q){
-      var pc=isFinite(q.pct)?q.pct:null,vb=vt.children[1],vs=vt.children[2];
+      var pc=typeof q.pct==="number"&&isFinite(q.pct)?q.pct:null,vb=vt.children[1],vs=vt.children[2];
       vb.textContent=q.price.toFixed(2)+" ";
       if(pc!==null){var sp=document.createElement("span");sp.style.cssText="font-size:13px;color:"+(pc>=0?G:R)+";";sp.textContent=f(pc);vb.appendChild(sp);}
       if(vs)vs.textContent=q.price<20?"calm \u00b7 under 20":q.price<30?"elevated \u00b7 20\u201330":"fear \u00b7 over 30";
@@ -3566,11 +3573,13 @@ function edgeSectorsPanel(embed){
     }).then(function(){
       if(dead) return;
       var closed=last&&last.quotes&&last.quotes.SPY&&last.quotes.SPY.age>3600;
+      // Finnhub only prints SPY 9:30-16:00 ET: poll every 20s from 9:25 to 16:05 on weekdays (after 10:00 a stale quote means a holiday), otherwise wake at the next open or check every 15 min at most
+      function nextMs(){var c=edgeEtClock(),live=c.d>=1&&c.d<=5&&c.m>=565&&c.m<=965&&(c.m<600||!closed);if(live)return 20000;return Math.min(900000,c.d>=1&&c.d<=5&&c.m<565?(565-c.m)*60000+5000:900000);}
       timer=setTimeout(function tt(){
         if(!wrap.isConnected){dead=true;return;}
-        if(document.hidden){timer=setTimeout(tt,closed?300000:60000);return;} // a background tab or phone does not poll Finnhub
+        if(document.hidden){timer=setTimeout(tt,Math.max(nextMs(),60000));return;} // a background tab or phone does not poll Finnhub
         load(false);
-      },closed?300000:60000);
+      },nextMs());
     });
   }
   paint();load(false);
