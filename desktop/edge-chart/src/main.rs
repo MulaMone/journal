@@ -4953,7 +4953,7 @@ impl eframe::App for App {
                 clip.rect_filled(bar, 0.0, rgb(0x12233a));
                 clip.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar_w * (done_t as f32 / RANGE_TICKS as f32), 8.0)), 0.0, rgb(0x3b82f6));
                 x += bar_w + gap;
-                clip.text(Pos2::new(x, cy), Align2::LEFT_CENTER, t_pct, small13, rgb(0xc9d6e6));
+                clip.text(Pos2::new(x, cy), Align2::LEFT_CENTER, t_pct, small13, rgb(0x00e676));
                 x += w_pct + gap;
                 clip.line_segment([Pos2::new(x, by - 15.0), Pos2::new(x, by - 1.0)], Stroke::new(1.0, rgb(0x2a3d57)));
                 clip.text(Pos2::new(rx, by), Align2::RIGHT_BOTTOM, txt, big, rgb(0x00e5ff));
