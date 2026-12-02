@@ -4937,7 +4937,7 @@ impl eframe::App for App {
             let rsnap = |p: f64| (p / rtk).round() * rtk;
             let mut ray_eat = false;
             // rays live on futures prices. On a CFD chart add the futures->CFD gap: measured live when NinjaTrader is also feeding this symbol, else the last one measured.
-            let ray_bas: f64 = if src_nt {
+            let ray_bas: f64 = if src_nt || is_range { // the 400R chart is always on futures bars (NinjaTrader's or Supabase's), whatever feed the other charts use
                 0.0
             } else {
                 let live = {
@@ -5010,8 +5010,9 @@ impl eframe::App for App {
                     if !(y >= plot.top() - 1.0 && y <= plot.bottom() + 1.0) {
                         continue;
                     }
-                    let i0 = cs.partition_point(|c| c.t <= r.t);
-                    let x_start = if r.ext || i0 == 0 { plot.left() } else { x_of((i0 - 1) as f32) };
+                    // time bars are stamped with their OPEN time, range bars with the time they CLOSED: the bar holding time t is the last one opened by t / the first one closing at or after t
+                    let ib = if is_range { cs.partition_point(|c| c.t < r.t) } else { cs.partition_point(|c| c.t <= r.t).saturating_sub(1) };
+                    let x_start = if r.ext || (!is_range && cs.partition_point(|c| c.t <= r.t) == 0) { plot.left() } else { x_of(ib.min(cs.len() - 1) as f32) };
                     if x_start > plot.right() {
                         continue;
                     }
