@@ -28,7 +28,7 @@ const RIGHT_GAP_BARS: f32 = 8.0;
 const RANGE_TICKS: f64 = 400.0; // the "400R" chart: every bar spans this many ticks (NQ/ES tick = 0.25 -> 100 points)
 const EMA_FAST: usize = 14;
 const EMA_SLOW: usize = 50;
-const D_EMA_FAST: usize = 14; // daily chart, shown with the FVG button: blue
+const D_EMA_FAST: usize = 14; // daily chart, shown with the FVG button: blue (purple on the intraday chart)
 const D_EMA_SLOW: usize = 31; // red
 const BIG_SWING: usize = 5; // 400R: big swings (NinjaTrader's Swing indicator, strength 5) = solid lines
 const SMALL_SWING: usize = 2; // 400R: small swings = stars
@@ -2233,6 +2233,55 @@ fn ema_points(cs: &[Candle], m5: &[Candle], len: usize, per: i64) -> Vec<(usize,
     pts
 }
 
+/// Daily EMA(len) on an intraday chart, no steps. Each day's line runs from the previous daily EMA to that day's daily EMA (so it lands exactly on the
+/// daily chart's value at every daily close); today's line ends on the LIVE daily EMA (the forming daily bar). `ds` = daily bars, `cs` = chart candles.
+fn d_ema_pts(cs: &[Candle], ds: &[Candle], len: usize, per: i64) -> Vec<(usize, f64)> {
+    let mut pts = vec![];
+    let done: Vec<&Candle> = ds.iter().filter(|d| d.done).collect();
+    if cs.is_empty() || ds.is_empty() || done.len() <= len + 1 {
+        return pts;
+    }
+    let base = ds[ds.len() - 1].e.rem_euclid(86400); // daily bars start at this ET time of day (17:00 or 18:00)
+    let key = |e: i64| (e - base).div_euclid(86400);
+    let keys: Vec<i64> = done.iter().map(|d| key(d.e)).collect();
+    let closes: Vec<f64> = done.iter().map(|d| d.c).collect();
+    let em = ema_of(&closes, len);
+    let k = 2.0 / (len as f64 + 1.0);
+    let n = cs.len();
+    let (dk_last, last_c) = (key(cs[n - 1].e), cs[n - 1].c);
+    let mut gl = vec![0i64; n]; // last candle time of each candle's day
+    let mut cur = 0i64;
+    for i in (0..n).rev() {
+        if i == n - 1 || key(cs[i].e) != key(cs[i + 1].e) {
+            cur = cs[i].e;
+        }
+        gl[i] = cur;
+    }
+    for i in 0..n {
+        let dk = key(cs[i].e);
+        let j = keys.partition_point(|&q| q < dk); // first completed daily bar of this day or later
+        if j < 1 {
+            continue;
+        }
+        let Some(prev) = em[j - 1] else { continue };
+        let tgt = if j < keys.len() && keys[j] == dk {
+            match em[j] {
+                Some(v) => v,
+                None => continue,
+            }
+        } else if dk == dk_last {
+            (1.0 - k) * prev + k * last_c // today: the live (forming) daily EMA
+        } else {
+            continue; // a day with no daily bar (holiday gap)
+        };
+        let t0 = dk * 86400 + base + if base == 17 * 3600 { 3600 } else { 0 };
+        let den = gl[i] + per - t0;
+        let f = if den <= 0 { 1.0 } else { (((cs[i].e + per - t0) as f64) / den as f64).clamp(0.0, 1.0) };
+        pts.push((i, prev + f * (tgt - prev)));
+    }
+    pts
+}
+
 /// NinjaTrader's Swing indicator (same rules as its source), run on the completed bars. Prices within `eps` count as equal, like ApproxCompare.
 /// Returns (high line per bar, low line per bar, confirmed swing-high bars, confirmed swing-low bars).
 /// The lines follow NinjaTrader's plot: only the latest swing is shown, a newer swing replaces it, and a bar that trades through it clears it.
@@ -4135,6 +4184,7 @@ impl eframe::App for App {
                 }
             }
 
+            let mut ema_tag_ys: Vec<f32> = vec![]; // tag rows already used by the intraday EMA tags (the daily EMA tags step clear of them)
             // ═════════ 5m EMA 20 / 50 (NQ, intraday mode) ═════════
             if intraday && self.sym == "NQ" && m5.len() > 50 {
                 for (len, tag, col, tcol, dashed) in [(20usize, "5m 20", 0x1d4ed8u32, 0x3b6fe0u32, false), (50, "5m 50", 0xce4b05, 0xee6a1f, true)] {
@@ -4165,6 +4215,7 @@ impl eframe::App for App {
                             }
                             clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                             clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(tcol));
+                            ema_tag_ys.push(ly);
                         }
                     }
                 }
@@ -4188,6 +4239,42 @@ impl eframe::App for App {
                         let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                         clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(0xffb020));
+                        ema_tag_ys.push(ly);
+                    }
+                }
+            }
+
+            // ═════════ Daily EMA 14 (purple) + 31 (red) on the intraday chart (NQ): the daily chart's lines, smooth, ending on the live daily EMA ═════════
+            if intraday && self.sym == "NQ" && !is_range && !ds.is_empty() {
+                let mut dtags: Vec<(f32, Color32, &str)> = vec![];
+                for (len, col, tag) in [(D_EMA_FAST, 0xa855f7u32, "D 14"), (D_EMA_SLOW, 0xff3b3bu32, "D 31")] {
+                    let pts = d_ema_pts(&cs, &ds, len, secs);
+                    let line: Vec<Pos2> = pts
+                        .iter()
+                        .filter(|(i, _)| *i + 1 >= first_vis && *i <= last_vis + 1)
+                        .map(|(i, v)| Pos2::new(x_of(*i as f32), y_of(*v)))
+                        .collect();
+                    if line.len() >= 2 {
+                        clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(col))));
+                    }
+                    if let Some((_, v)) = pts.last() {
+                        dtags.push((y_of(*v), rgb(col), tag));
+                    }
+                }
+                dtags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                for t in dtags.iter_mut() {
+                    while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
+                        t.0 += 15.0; // step down until the row is free
+                    }
+                    ema_tag_ys.push(t.0);
+                }
+                let lx = x_of((cs.len() - 1) as f32);
+                for (ly, col, tag) in dtags {
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
                     }
                 }
             }

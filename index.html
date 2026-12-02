@@ -3507,12 +3507,13 @@ function hfOpen(){
   var items=hfHigh().slice(0,8),prevSeen=_hf.seen;
   var m=isMobile();
   var p=document.createElement("div");
-  p.style.cssText="position:fixed;z-index:300;right:"+(m?"8px":"10px")+";top:calc("+(m?52:54)+"px + env(safe-area-inset-top,0px) + 4px);width:"+(m?"calc(100vw - 16px)":"420px")+";max-height:70vh;overflow:auto;background:var(--panel,#0d1e38);border:1px solid #ff4444;border-radius:4px;box-shadow:0 8px 24px #000a;font-family:'Courier New',monospace;";
+  p.style.cssText="position:fixed;z-index:300;right:"+(m?"8px":"10px")+";top:calc("+(m?52:54)+"px + env(safe-area-inset-top,0px) + 4px);width:"+(m?"calc(100vw - 16px)":"420px")+";max-height:70vh;display:flex;flex-direction:column;overflow:hidden;background:var(--panel,#0d1e38);border:1px solid #ff4444;border-radius:4px;box-shadow:0 8px 24px #000a;font-family:'Courier New',monospace;";
   var h=document.createElement("div");h.style.cssText="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);font-size:10px;letter-spacing:2px;color:#ff6b6b;";
   var ht=document.createElement("span");ht.textContent="📰 HIGH IMPACT";var hx=document.createElement("span");hx.textContent="✕";hx.style.cssText="cursor:pointer;padding:2px 6px;";hx.onclick=hfClose;
-  h.appendChild(ht);h.appendChild(hx);p.appendChild(h);
+  h.appendChild(ht);h.appendChild(hx);h.style.flex="0 0 auto";p.appendChild(h);
+  var lst=document.createElement("div");lst.style.cssText="flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;";p.appendChild(lst); // only the headlines scroll; the OPEN FULL NEWS TAB link below stays pinned in view (it sat below the fold on phones)
   var TAGC={FED:"#00d4d4",MACRO:"#ffcc44",GEOPOL:"#ff6b6b",OIL:"#ff8c00",EARNINGS:"#7ddc7d"};
-  if(!items.length){var e=document.createElement("div");e.style.cssText="padding:14px 12px;font-size:12px;color:var(--text3);";e.textContent="No high-impact headlines in the last 12 hours.";p.appendChild(e);}
+  if(!items.length){var e=document.createElement("div");e.style.cssText="padding:14px 12px;font-size:12px;color:var(--text3);";e.textContent="No high-impact headlines in the last 12 hours.";lst.appendChild(e);}
   items.forEach(function(it){
     var row=document.createElement("div");row.style.cssText="display:block;padding:9px 12px;border-bottom:1px solid var(--border);border-left:3px solid #ff4444;cursor:"+(it.url?"pointer":"default")+";"+(it.ts>prevSeen?"background:#1a0f14;":"");
     row.onclick=function(){if(it.url)window.open(it.url,"_blank","noopener,noreferrer");};
@@ -3522,9 +3523,9 @@ function hfOpen(){
     var ag=document.createElement("span");ag.textContent=hfAgo(it.ts);ag.style.cssText="color:var(--text3);";
     top.appendChild(tg);top.appendChild(sr);top.appendChild(ag);
     var tt=document.createElement("div");tt.textContent=it.title;tt.style.cssText="font-size:13px;line-height:1.4;color:var(--text);overflow-wrap:anywhere;";
-    row.appendChild(top);row.appendChild(tt);p.appendChild(row);
+    row.appendChild(top);row.appendChild(tt);lst.appendChild(row);
   });
-  var ft=document.createElement("div");ft.textContent="OPEN FULL NEWS TAB →";ft.style.cssText="padding:9px 12px;text-align:center;color:var(--ca,#ff8c00);font-size:10px;letter-spacing:2px;cursor:pointer;background:#ff8c0012;";
+  var ft=document.createElement("div");ft.textContent="OPEN FULL NEWS TAB →";ft.style.cssText="flex:0 0 auto;border-top:1px solid #ff8c0055;padding:9px 12px;text-align:center;color:var(--ca,#ff8c00);font-size:10px;letter-spacing:2px;cursor:pointer;background:#ff8c0012;";
   ft.onclick=function(){hfClose();try{switchTab("news");}catch(e){}};
   p.appendChild(ft);
   document.body.appendChild(p);_hf.pop=p;
@@ -12497,6 +12498,46 @@ function expiryEvents(sym){
         var COL="#1d4ed8",PER=300,bars=[],repaint=null;
         var SP=[{len:20,tag:"5m 20",col:COL,tcol:"#3b6fe0",dash:false,ema:[],pts:[]},{len:50,tag:"5m 50",col:"#ce4b05",tcol:"#ee6a1f",dash:true,ema:[],pts:[]}];
         if(periodSec===120) SP.push({len:14,tag:"2m 14",col:"#ffb020",tcol:"#ffb020",dash:false,own:true,ema:[],pts:[]}); // 2m chart only: EMA(14) of the chart's own 2m closes
+        // Daily EMA 14 (purple) + 31 (red), same lines as the daily chart. No steps: each day's line runs from the previous daily EMA to that day's
+        // daily EMA (so it lands exactly on the daily chart's value at every daily close); today's line ends on the LIVE daily EMA (the forming daily bar).
+        var DS=[{len:14,tag:"D 14",col:"#a855f7",tcol:"#a855f7",dash:false,pts:[]},{len:31,tag:"D 31",col:"#ff3b3b",tcol:"#ff3b3b",dash:false,pts:[]}];
+        var dBars=null,dKey=null,dLoadAt=0,AH=dailyAlign*3600;
+        function dayKey(t){return Math.floor((t-AH)/86400);}
+        function dlyCalc(){
+          if(!dBars||!candles.length) return;
+          var n=candles.length,key=n+"|"+candles[n-1].close+"|"+dBars.length+"|"+dBars[dBars.length-1].c+"|"+dBars[dBars.length-1].done;
+          var dkLast=dayKey(candles[n-1].time);
+          if(dBars[dBars.length-1].k<dkLast&&Date.now()-dLoadAt>20000){dLoadAt=Date.now();dlyLoad();} // a new trading day started since the daily bars were fetched (5pm ET roll-over): refetch now, not in up to 5 minutes
+          if(key===dKey) return;dKey=key;
+          var done=dBars.filter(function(b){return b.done;}),keys=done.map(function(b){return b.k;}),lastC=candles[n-1].close;
+          var gl=new Array(n),cur=0,i,j;
+          for(i=n-1;i>=0;i--){if(i===n-1||dayKey(candles[i].time)!==dayKey(candles[i+1].time)) cur=candles[i].time;gl[i]=cur;}
+          DS.forEach(function(sp){
+            sp.pts=[];if(done.length<=sp.len+1) return;
+            var e=emaOf(done.map(function(b){return {c:b.c};}),sp.len),k=2/(sp.len+1);
+            for(i=0;i<n;i++){
+              var dk=dayKey(candles[i].time),lo=0,hi=keys.length;
+              while(lo<hi){var m=(lo+hi)>>1;if(keys[m]<dk) lo=m+1;else hi=m;}
+              j=lo; // first completed daily bar of this day or later; j-1 = the one before
+              if(j<1||e[j-1]==null) continue;
+              var prev=e[j-1],tgt;
+              if(j<keys.length&&keys[j]===dk){if(e[j]==null) continue;tgt=e[j];}
+              else if(dk===dkLast) tgt=(1-k)*prev+k*lastC; // today: the live (forming) daily EMA
+              else continue; // a day with no daily bar (holiday gap)
+              var t0=dk*86400+AH+(dailyAlign===17?3600:0),den=gl[i]+periodSec-t0,f=den<=0?1:Math.min(1,Math.max(0,(candles[i].time+periodSec-t0)/den));
+              sp.pts.push({time:candles[i].time,value:prev+f*(tgt-prev)});
+            }
+          });
+        }
+        function dlyLoad(){
+          chartFetchJson(OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity=D&price=M&count=250&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York")).then(function(d){
+            if(myLoadToken!==_chartLoadToken) return;
+            var out=[];((d&&d.candles)||[]).forEach(function(c){if(!c.mid) return;var u=Math.floor(new Date(c.time).getTime()/1000);out.push({k:dayKey(u-etOff(u)),c:parseFloat(c.mid.c),done:c.complete!==false});});
+            if(out.length){dBars=out;dKey=null;if(repaint) repaint();}
+          }).catch(_dbg);
+        }
+        dlyLoad();
+        var dlyTimer=setInterval(function(){if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(dlyTimer);return;}dlyLoad();},300000); // picks up the 5pm ET roll-over
         var o14k=null,o14p=[];
         function own14(){
           var k=candles.length+"|"+(candles.length?candles[candles.length-1].close:0);
@@ -12555,7 +12596,9 @@ function expiryEvents(sym){
               var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale();
               ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
               ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
-              SP.forEach(function(sp){
+              try{dlyCalc();}catch(e){_dbg(e);}
+              var tg=[];
+              SP.concat(DS).forEach(function(sp){
                 var pts=sp.own?own14():sp.pts,pen=false,lx=null,ly=null,i,x,y;
                 if(pts.length<2) return;
                 ctx.strokeStyle=sp.col;ctx.lineWidth=2;ctx.lineJoin="round";ctx.setLineDash(sp.dash?[6,4]:[]);ctx.beginPath();
@@ -12566,11 +12609,14 @@ function expiryEvents(sym){
                   lx=x;ly=y;
                 }
                 ctx.stroke();ctx.setLineDash([]);
-                if(lx!=null&&ly>=8&&ly<=H-8){ // tag at the end of the line
-                  var tw=ctx.measureText(sp.tag).width,tx=lx+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
-                  ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,ly-7,tw+4,14);
-                  ctx.fillStyle=sp.tcol;ctx.fillText(sp.tag,tx,ly); // 20 tag text a touch lighter than its line so it reads on the dark box
-                }
+                if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:sp.tag,tcol:sp.tcol}); // tag at the end of the line
+              });
+              tg.sort(function(a,b){return a.y-b.y;});
+              for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15; // lines that end close together: keep their tags from covering each other
+              tg.forEach(function(t){
+                var tw=ctx.measureText(t.tag).width,tx=t.x+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
+                ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
+                ctx.fillStyle=t.tcol;ctx.fillText(t.tag,tx,t.y); // 20 tag text a touch lighter than its line so it reads on the dark box
               });
               ctx.restore();
             });
