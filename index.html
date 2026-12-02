@@ -3538,11 +3538,31 @@ function edgeSectorsPanel(embed){
     }
     if(window.edgeVixGet){
       if(_vixCache.d)paintVix(_vixCache.d);
-      window.edgeVixGet(true).then(function(q){if(!dead&&vt.isConnected)paintVix(q);}).catch(function(){if(vt.children[2])vt.children[2].textContent="VIX unavailable";});
+      window.edgeVixGet(true).then(function(q){if(!dead&&vt.isConnected){paintVix(q);paintDir();}}).catch(function(){if(vt.children[2])vt.children[2].textContent="VIX unavailable";});
     }
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
     body.appendChild(tiles);
+    // ─── MARKET DIRECTION banner: 4 votes (SPY trend, sectors up, offense-minus-defense, VIX move). Energy is shown but not scored.
+    var dir=document.createElement("div");dir.style.flex="none";body.appendChild(dir);
+    function paintDir(){
+      if(!dir.isConnected) return;
+      var dm=isMobile(),OFF=["XLK","XLC","XLY","XLF","XLI","XLB"],DEF=["XLV","XLP","XLRE","XLU"],mm={};rows.forEach(function(r){mm[r.t]=r.v;});
+      function av(l){var a=l.filter(function(t){return mm[t]!==undefined;}).map(function(t){return mm[t];});return a.length?a.reduce(function(x,y){return x+y;},0)/a.length:null;}
+      var oa=av(OFF),da=av(DEF),rot=(oa!==null&&da!==null)?oa-da:null;
+      var vq=_vixCache.d,vp=vq&&typeof vq.pct==="number"&&isFinite(vq.pct)?vq.pct:null,vl=vq&&typeof vq.price==="number"?vq.price:null;
+      var tr=spy.dp>=.25?1:spy.dp<=-.25?-1:0,br=rows.length&&up/rows.length>=.72?1:rows.length&&up/rows.length<=.28?-1:0,ro=rot===null?0:rot>=.3?1:rot<=-.3?-1:0;
+      var vx=(vp!==null&&vp<=-3)?1:((vp!==null&&vp>=3)||(vl!==null&&vl>=30))?-1:0;
+      var sc=tr+br+ro+vx,v=sc>=3?"BULLISH":sc<=-3?"BEARISH":(Math.abs(spy.dp)<.15&&Math.abs(sc)<=1)?"CHOP":"MIXED";
+      var col=v==="BULLISH"?G:v==="BEARISH"?R:v==="MIXED"?"#ffab00":"#8aa0c0";
+      var why={BULLISH:"Index, breadth, offense and volatility all agree. Buyers are broad.",BEARISH:"Index down, few sectors green, defensives leading, VIX rising. Sellers are broad.",MIXED:"Signals disagree. Direction is unconfirmed until breadth or rotation lines up.",CHOP:"Index flat and no signal has a lean. No directional edge, expect two-way trade."}[v];
+      var sig=[["SPY TREND",tr,f(spy.dp)+" today"],["BREADTH",br,up+" of "+rows.length+" sectors up"],["ROTATION",ro,rot===null?"n/a":"offense "+f(rot)+" vs defense"],["VIX",vx,vl===null?"n/a":vp===null?vl.toFixed(1):vl.toFixed(1)+" \u00b7 "+f(vp,1)]];
+      var m="";for(var i=-4;i<=4;i++){if(!i)continue;var on=(sc>0&&i>0&&i<=sc)||(sc<0&&i<0&&i>=sc);m+='<i style="width:14px;height:6px;border-radius:2px;display:block;background:'+(on?col:"var(--border)")+'"></i>'+(i===-1?'<span style="width:6px"></span>':"");}
+      var chips=sig.map(function(x){var c=x[1]>0?G:x[1]<0?R:"#8aa0c0";return '<div style="background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:7px 9px;"><div style="font-size:10px;letter-spacing:1.2px;color:var(--text3);">'+x[0]+'</div><div style="font-size:13px;font-weight:700;margin-top:1px;color:'+c+';">'+(x[1]>0?"▲ Bullish":x[1]<0?"▼ Bearish":"● Neutral")+'</div><div style="font-size:10px;color:#9fb3d6;margin-top:1px;">'+x[2]+'</div></div>';}).join("");
+      var gap=rsp.dp-spy.dp,wn=Math.abs(gap)>=.4?(gap<0?"Narrow move: RSP trails SPY by "+Math.abs(gap).toFixed(2)+"%. A few mega caps are doing the work.":"Broad move: RSP leads SPY by "+gap.toFixed(2)+"%. The average stock is outperforming."):"";
+      dir.innerHTML='<div style="display:grid;grid-template-columns:'+(dm?"1fr":"minmax(0,1fr) minmax(0,1.9fr)")+';gap:'+(dm?"10px":"14px")+';background:var(--panel);border:1px solid var(--border2);border-left:4px solid '+col+';border-radius:0 4px 4px 0;padding:'+(dm?"10px 12px":"12px 14px")+';margin-bottom:'+(wn?"6px":"12px")+';"><div><div style="font-size:10px;letter-spacing:1.5px;color:var(--text3);">MARKET DIRECTION</div><div style="font-size:'+(dm?"24":"28")+'px;font-weight:700;letter-spacing:3px;color:'+col+';margin:2px 0;">'+v+'</div><div style="display:flex;gap:3px;align-items:center;margin:6px 0;">'+m+'<span style="font-size:10px;color:var(--text3);margin-left:6px;">score '+(sc>0?"+":"")+sc+'/4</span></div><div style="font-size:11px;color:#9fb3d6;line-height:1.5;">'+why+'</div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">'+chips+'</div></div>'+(wn?'<div style="font-size:11px;color:#ffab00;margin:0 0 10px;">'+wn+'</div>':"");
+    }
+    paintDir();
     var all=rows.map(function(r){return {t:r.t,n:r.n,c:q[r.t].c,v:r.v,b:0};});
     all.push({t:"SPY",n:"S&P 500 · cap-weighted",c:spy.c,v:spy.dp,b:1});
     all.sort(function(a,b){return b.v-a.v;});
