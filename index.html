@@ -3494,6 +3494,7 @@ function vxnGet(){
 // Quotes come from the Supabase function "sector-quotes" (Finnhub free key held server-side as FINNHUB_KEY).
 var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
 var _secCache={t:0,d:null},_secInflight=null,_secBackoff=0;
+try{var _secSaved=JSON.parse(localStorage.getItem("edge_sec_last"));if(_secSaved&&_secSaved.d&&_secSaved.d.quotes)_secCache=_secSaved;}catch(e){} // last quotes survive a restart
 function secFetch(force){
   if(_secCache.d&&Date.now()-_secCache.t<(force?8000:28000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute: S&P + NQ cost 32 (16 every 30s) and the heat map's top 15 companies 16
   if(_secInflight) return _secInflight;
@@ -3502,12 +3503,12 @@ function secFetch(force){
     return r.json().catch(function(){return {};}).then(function(j){
       if(!r.ok){var er=new Error(j&&(j.error||j.message)||("HTTP "+r.status));er.status=r.status;throw er;}
       if(!j||!j.quotes) throw new Error(j&&j.error?j.error:j&&j.rows?"sector-quotes is returning heat map data: redeploy the sector-quotes function from sector-quotes/index.ts":"no quotes in the response");
-      _secCache={t:Date.now(),d:j};_secBackoff=0;return j;
+      _secCache={t:Date.now(),d:j};_secBackoff=0;try{localStorage.setItem("edge_sec_last",JSON.stringify(_secCache));}catch(e){}return j;
     });
   }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
 }
 function edgeSectorsPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,last=null,failed=false,dirClose=false,dirNq=false;
+  var wrap=document.createElement("div"),dead=false,timer=0,last=_secCache.d,stale=!!last&&Date.now()-_secCache.t>=28000,failed=false,dirClose=false,dirNq=false;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
@@ -3553,6 +3554,7 @@ function edgeSectorsPanel(embed){
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
     body.appendChild(tiles);
+    if(stale){var upd=document.createElement("div");upd.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:#ffab00;";upd.textContent="Showing saved quotes from "+new Date(_secCache.t).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET"+(failed?"":" \u00b7 updating\u2026");body.appendChild(upd);}
     if(!last.live&&!failed){var src=document.createElement("div");src.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:#ffab00;";src.textContent="Delayed about 15 minutes";body.appendChild(src);}
     // ─── MARKET DIRECTION banner: 4 votes (SPY trend, sectors up, offense-minus-defense, VIX move). Energy is shown but not scored.
     var dir=document.createElement("div");dir.style.flex="none";body.appendChild(dir);
@@ -3625,7 +3627,7 @@ function edgeSectorsPanel(embed){
   function alFmtS(p){return (+p).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
   function load(force){
     clearTimeout(timer);
-    secFetch(force).then(function(j){last=j;failed=false;if(!dead)paint();}).catch(function(e){
+    secFetch(force).then(function(j){last=j;stale=Date.now()-_secCache.t>=120000;failed=false;if(!dead)paint();}).catch(function(e){
       if(dead) return;
       if(last){failed=true;paint();var wn=document.createElement("div");wn.style.cssText="color:#ffab00;font-size:11px;padding:6px 0;flex:none;";wn.textContent="Showing the last good quotes: refresh failed ("+(e&&e.message||e)+"). Retrying.";body.insertBefore(wn,body.firstChild);return;}
       last=null;body.innerHTML="";var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
@@ -3642,7 +3644,7 @@ function edgeSectorsPanel(embed){
       },nextMs());
     });
   }
-  paint();load(false);
+  paint();if(last)setTimeout(function(){if(!dead&&stale&&!failed)paint();},0);load(false); // repaint once attached so the direction banner fills from saved quotes
   return wrap;
 }
 // ─── S&P 500 HEATMAP (TradingView free widget, ~15 min delayed for non-subscribers) ───
