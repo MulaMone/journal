@@ -3553,7 +3553,7 @@ function edgeSectorsPanel(embed){
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
     body.appendChild(tiles);
-    var src=document.createElement("div");src.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:"+(last.live?"var(--text3)":"#ffab00")+";";src.textContent=last.live?"Live (Finnhub)":"Delayed about 15 minutes";if(!failed)body.appendChild(src);
+    if(!last.live&&!failed){var src=document.createElement("div");src.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:#ffab00;";src.textContent="Delayed about 15 minutes";body.appendChild(src);}
     // ─── MARKET DIRECTION banner: 4 votes (SPY trend, sectors up, offense-minus-defense, VIX move). Energy is shown but not scored.
     var dir=document.createElement("div");dir.style.flex="none";body.appendChild(dir);
     function paintDir(){
@@ -3588,8 +3588,8 @@ function edgeSectorsPanel(embed){
         col=v==="BULLISH"?G:v==="BEARISH"?R:v==="MIXED"?"#ffab00":"#8aa0c0";pre=early||miss;
         if(pre){sc=0;v="\u2014";col="#8aa0c0";why=early?"Starts at the 9:30 ET open.":"No NQ quotes (redeploy sector-quotes).";sig.forEach(function(x){x[1]=0;x[2]="\u2014";});}
       }
-      var nqSrc=dirNq&&!failed?'<div style="font-size:11px;margin-top:6px;color:'+(last.liveNq?"var(--text3)":"#ffab00")+';">'+(last.liveNq?"Live (Finnhub)":"Delayed about 15 minutes")+'</div>':"";
-      var pick='<div style="display:flex;gap:6px;margin-top:6px;">'+["ES","NQ"].map(function(n){var on=(n==="NQ")===dirNq;return '<button type="button" data-mkt="'+n+'" aria-pressed="'+on+'" style="padding:3px 16px;font-size:12px;border-radius:4px;cursor:pointer;background:var(--bg3);border:1px solid '+(on?"#22d3ee":"var(--border2)")+';color:'+(on?"#22d3ee":"#8aa0c0")+';">'+n+'</button>';}).join("")+'</div>';
+      var nqSrc=dirNq&&!failed&&!last.liveNq?'<div style="font-size:11px;margin-top:6px;color:'+"#ffab00"+';">Delayed about 15 minutes</div>':"";
+      var pick='<div style="display:flex;gap:6px;margin-top:6px;">'+["ES","NQ"].map(function(n){var on=(n==="NQ")===dirNq;return '<button type="button" data-mkt="'+n+'" aria-pressed="'+on+'" style="padding:3px 16px;font-size:12px;border-radius:4px;cursor:pointer;background:var(--bg3);border:1px solid '+(on?(n==="ES"?"#C8202F":"#22d3ee"):"var(--border2)")+';color:'+(on?(n==="ES"?"#C8202F":"#22d3ee"):"#8aa0c0")+';">'+n+'</button>';}).join("")+'</div>';
       var m="";for(var i=-4;i<=4;i++){if(!i)continue;var on=(sc>0&&i>0&&i<=sc)||(sc<0&&i<0&&i>=sc);m+='<i style="width:'+(big?20:14)+'px;height:'+(big?10:6)+'px;border-radius:2px;display:block;background:'+(on?col:"var(--border)")+'"></i>'+(i===-1?'<span style="width:6px"></span>':"");}
       var chips=sig.map(function(x){var c=x[1]>0?G:x[1]<0?R:"#8aa0c0";return '<div style="background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:'+(big?"16px 18px":"7px 9px")+';"><div style="font-size:'+(big?13:10)+'px;letter-spacing:1.2px;color:var(--text3);">'+x[0]+'</div><div style="font-size:'+(big?20:13)+'px;font-weight:700;margin-top:'+(big?4:1)+'px;color:'+c+';">'+(x[1]>0?"▲ Bullish":x[1]<0?"▼ Bearish":"● Neutral")+'</div><div style="font-size:'+(big?13:10)+'px;color:#9fb3d6;margin-top:'+(big?4:1)+'px;">'+x[2]+'</div></div>';}).join("");
       var gap=rsp.dp-spy.dp,wn=!dirNq&&!pre&&Math.abs(gap)>=.4?(gap<0?"Narrow move: RSP trails SPY by "+Math.abs(gap).toFixed(2)+"%. A few mega caps are doing the work.":"Broad move: RSP leads SPY by "+gap.toFixed(2)+"%. The average stock is outperforming."):"";
