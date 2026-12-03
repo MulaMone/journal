@@ -3480,22 +3480,12 @@ window.edgeVixGet=function(force){
     });
   }).then(function(v){_vixInflight=null;return v;},function(e){_vixInflight=null;throw e;});
 };
-// VXN (Nasdaq-100 volatility) for the NQ banner: same function as VIX with ?sym=vxn
-var _vxnCache={t:0,d:null},_vxnInflight=null;
-function vxnGet(){
-  if(_vxnCache.d&&Date.now()-_vxnCache.t<25000) return Promise.resolve(_vxnCache.d);
-  if(_vxnInflight) return _vxnInflight;
-  return _vxnInflight=fetch(SUPA_URL+"/functions/v1/vix-quote?sym=vxn",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){return r.json();}).then(function(j){
-    if(!j||j.symbol!=="^VXN"||typeof j.price!=="number") throw new Error("no VXN quote");
-    _vxnCache={t:Date.now(),d:j};return j;
-  }).then(function(v){_vxnInflight=null;return v;},function(e){_vxnInflight=null;_vxnCache={t:0,d:null};throw e;});
-}
 // ─── SECTORS vs SPY (Analyst tab) ───────────────────────────────
 // Quotes come from the Supabase function "sector-quotes" (Finnhub free key held server-side as FINNHUB_KEY).
 var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
 var _secCache={t:0,d:null},_secInflight=null,_secBackoff=0;
 function secFetch(force){
-  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:28000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute: S&P + NQ cost 32 (16 every 30s) and the heat map's top 15 companies 16
+  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:18000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute: sectors cost 39 (13 every 20s) and the heat map's top 15 companies 16
   if(_secInflight) return _secInflight;
   if(Date.now()<_secBackoff&&_secCache.d) return Promise.resolve(_secCache.d); // after a 429, keep showing the last data until the wait is over
   return _secInflight=fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
@@ -3507,7 +3497,7 @@ function secFetch(force){
   }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
 }
 function edgeSectorsPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,last=null,failed=false,dirClose=false,dirNq=false;
+  var wrap=document.createElement("div"),dead=false,timer=0,last=null,failed=false,dirClose=false;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
@@ -3533,7 +3523,7 @@ function edgeSectorsPanel(embed){
       var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
       er.textContent="Sector quotes failed: "+((spy&&spy.error)||(rsp&&rsp.error)||"no SPY/RSP price")+".";body.appendChild(er);return;
     }
-    var G="#089950",R="#f23645";
+    var G="#00b862",R="#ff4444";
     var rows=[];SEC_NAMES.forEach(function(s){var x=q[s[0]];if(x&&!x.error&&isFinite(x.dp))rows.push({t:s[0],n:s[1],v:x.dp});});
     var gap=spy.dp-rsp.dp,up=rows.filter(function(r){return r.v>0;}).length;
     var tiles=document.createElement("div");tiles.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;flex:none;";
@@ -3553,7 +3543,7 @@ function edgeSectorsPanel(embed){
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
     body.appendChild(tiles);
-    if(!last.live&&!failed){var src=document.createElement("div");src.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:#ffab00;";src.textContent="Delayed about 15 minutes";body.appendChild(src);}
+    var src=document.createElement("div");src.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:"+(last.live?"var(--text3)":"#ffab00")+";";src.textContent=last.live?"Live (Finnhub)":"Delayed about 15 minutes";if(!failed)body.appendChild(src);
     // ─── MARKET DIRECTION banner: 4 votes (SPY trend, sectors up, offense-minus-defense, VIX move). Energy is shown but not scored.
     var dir=document.createElement("div");dir.style.flex="none";body.appendChild(dir);
     function paintDir(){
@@ -3575,30 +3565,13 @@ function edgeSectorsPanel(embed){
       var sig=[["SPY TREND",tr,f(spy.dp)],["BREADTH",br,up+" of "+rows.length+" sectors up"],["ROTATION",ro,rot===null?"n/a":"offense "+f(rot)+" vs defense"],["VIX",vx,vl===null?"n/a":vp===null?vl.toFixed(1):vl.toFixed(1)+" \u00b7 "+f(vp,1)]];
       var et=new Date().toLocaleTimeString("en-GB",{timeZone:"America/New_York",hour12:false}).split(":"),early=(+et[0])*60+(+et[1])<570,pre=early||!isFinite(spy.dp)||!isFinite(rsp.dp);
       if(pre){sc=0;v="\u2014";col="#8aa0c0";why=early?"Starts at the 9:30 ET open.":"No SPY/RSP open in the quotes (redeploy sector-quotes).";sig.forEach(function(x){x[1]=0;x[2]="\u2014";});}
-      if(dirNq){
-        var qq=fo(q.QQQ),qe=fo(q.QQQE),sm=fo(q.SMH),lead=sm-qq,nx=_vxnCache.d;
-        var np=nx?(dirClose?(isFinite(nx.pct)&&nx.pct!==null?nx.pct:null):(nx.open>0?(nx.price/nx.open-1)*100:null)):null,nl=nx?nx.price:null;
-        tr=qq>=.35?1:qq<=-.35?-1:0;br=qe>=.35?1:qe<=-.35?-1:0;ro=lead>=.5?1:lead<=-.5?-1:0;vx=np===null?0:np<=-3?1:np>=3?-1:0;
-        sc=tr+br+ro+vx;v=sc>=3?"BULLISH":sc<=-3?"BEARISH":(Math.abs(qq)<.2&&!tr&&!br&&!ro&&!vx)?"CHOP":"MIXED";
-        why={BULLISH:"Index, breadth, semis and volatility agree. Buyers are broad.",BEARISH:"Index, breadth, semis and volatility point down. Sellers are broad.",MIXED:"Signals disagree. Direction is unconfirmed until breadth or semis line up.",CHOP:"Index flat and no signal has a lean. No directional edge, expect two-way trade."}[v];
-        if(Math.abs(sc)===3)why=(sc>0?"Three of four signals are bullish":"Three of four signals are bearish")+", the fourth is neutral.";
-        if(v==="MIXED"){var n4=[tr,br,ro,vx];if(!(n4.indexOf(1)>=0&&n4.indexOf(-1)>=0))why="Not enough signals lean one way. Direction is unconfirmed.";}
-        sig=[["QQQ TREND",tr,isFinite(qq)?f(qq):"n/a"],["BREADTH (QQQE)",br,isFinite(qe)?"equal weight "+f(qe):"n/a"],["SEMIS (SMH vs QQQ)",ro,isFinite(lead)?f(lead):"n/a"],["VXN",vx,nl===null?"n/a":np===null?nl.toFixed(1):nl.toFixed(1)+" \u00b7 "+f(np,1)]];
-        var miss=!isFinite(qq)||!isFinite(qe)||!isFinite(sm);
-        col=v==="BULLISH"?G:v==="BEARISH"?R:v==="MIXED"?"#ffab00":"#8aa0c0";pre=early||miss;
-        if(pre){sc=0;v="\u2014";col="#8aa0c0";why=early?"Starts at the 9:30 ET open.":"No NQ quotes (redeploy sector-quotes).";sig.forEach(function(x){x[1]=0;x[2]="\u2014";});}
-      }
-      var nqSrc=dirNq&&!failed&&!last.liveNq?'<div style="font-size:11px;margin-top:6px;color:'+"#ffab00"+';">Delayed about 15 minutes</div>':"";
-      var pick='<div style="display:flex;gap:6px;margin-top:6px;">'+["ES","NQ"].map(function(n){var on=(n==="NQ")===dirNq;return '<button type="button" data-mkt="'+n+'" aria-pressed="'+on+'" style="padding:3px 16px;font-size:12px;border-radius:4px;cursor:pointer;background:var(--bg3);border:1px solid '+(on?(n==="ES"?"#C8202F":"#22d3ee"):"var(--border2)")+';color:'+(on?(n==="ES"?"#C8202F":"#22d3ee"):"#8aa0c0")+';">'+n+'</button>';}).join("")+'</div>';
       var m="";for(var i=-4;i<=4;i++){if(!i)continue;var on=(sc>0&&i>0&&i<=sc)||(sc<0&&i<0&&i>=sc);m+='<i style="width:'+(big?20:14)+'px;height:'+(big?10:6)+'px;border-radius:2px;display:block;background:'+(on?col:"var(--border)")+'"></i>'+(i===-1?'<span style="width:6px"></span>':"");}
       var chips=sig.map(function(x){var c=x[1]>0?G:x[1]<0?R:"#8aa0c0";return '<div style="background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:'+(big?"16px 18px":"7px 9px")+';"><div style="font-size:'+(big?13:10)+'px;letter-spacing:1.2px;color:var(--text3);">'+x[0]+'</div><div style="font-size:'+(big?20:13)+'px;font-weight:700;margin-top:'+(big?4:1)+'px;color:'+c+';">'+(x[1]>0?"▲ Bullish":x[1]<0?"▼ Bearish":"● Neutral")+'</div><div style="font-size:'+(big?13:10)+'px;color:#9fb3d6;margin-top:'+(big?4:1)+'px;">'+x[2]+'</div></div>';}).join("");
-      var gap=rsp.dp-spy.dp,wn=!dirNq&&!pre&&Math.abs(gap)>=.4?(gap<0?"Narrow move: RSP trails SPY by "+Math.abs(gap).toFixed(2)+"%. A few mega caps are doing the work.":"Broad move: RSP leads SPY by "+gap.toFixed(2)+"%. The average stock is outperforming."):"";
-      dir.innerHTML='<div style="display:grid;grid-template-columns:'+(dm?"1fr":"minmax(0,1fr) minmax(0,1.9fr)")+';gap:'+(dm?"10px":big?"28px":"14px")+';background:var(--panel);border:1px solid var(--border2);border-left:4px solid '+col+';border-radius:0 4px 4px 0;padding:'+(dm?"10px 12px":big?"26px 28px":"12px 14px")+';margin-bottom:'+(wn?"6px":"12px")+';"><div><div style="font-size:'+(big?13:10)+'px;letter-spacing:1.5px;color:var(--text3);">MARKET DIRECTION \u00b7 <span style="color:#ffffff;">'+(dirClose?"FROM PRIOR CLOSE":"FROM OPEN")+'</span></div>'+pick+'<div style="display:flex;align-items:center;gap:8px;font-size:11px;margin:6px 0;"><span style="color:'+(dirClose?"#8aa0c0":"#22d3ee")+';">OPEN</span><button type="button" role="switch" aria-checked="'+dirClose+'" aria-label="Measure from prior close" style="width:44px;height:22px;padding:0;border-radius:11px;position:relative;cursor:pointer;background:var(--bg3);border:1px solid '+(dirClose?"#ff9500":"#22d3ee")+';"><span style="position:absolute;top:2px;left:'+(dirClose?24:2)+'px;width:16px;height:16px;border-radius:50%;background:'+(dirClose?"#ff9500":"#22d3ee")+';"></span></button><span style="color:'+(dirClose?"#ff9500":"#8aa0c0")+';">CLOSE</span></div><div style="font-size:'+(dm?"24":big?"52":"28")+'px;font-weight:700;letter-spacing:3px;color:'+col+';margin:2px 0;">'+v+'</div><div style="display:flex;gap:4px;align-items:center;margin:'+(big?"12px":"6px")+' 0;">'+m+'<span style="font-size:'+(big?13:10)+'px;color:var(--text3);margin-left:8px;">score '+(sc>0?"+":"")+sc+'/4</span></div><div style="font-size:'+(big?15:11)+'px;color:#9fb3d6;line-height:1.5;">'+why+'</div>'+nqSrc+'</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:'+(big?"14px":"8px")+';">'+chips+'</div></div>'+(wn?'<div style="font-size:'+(big?13:11)+'px;color:#ffab00;margin:0 0 10px;">'+wn+'</div>':"");
+      var gap=rsp.dp-spy.dp,wn=!pre&&Math.abs(gap)>=.4?(gap<0?"Narrow move: RSP trails SPY by "+Math.abs(gap).toFixed(2)+"%. A few mega caps are doing the work.":"Broad move: RSP leads SPY by "+gap.toFixed(2)+"%. The average stock is outperforming."):"";
+      dir.innerHTML='<div style="display:grid;grid-template-columns:'+(dm?"1fr":"minmax(0,1fr) minmax(0,1.9fr)")+';gap:'+(dm?"10px":big?"28px":"14px")+';background:var(--panel);border:1px solid var(--border2);border-left:4px solid '+col+';border-radius:0 4px 4px 0;padding:'+(dm?"10px 12px":big?"26px 28px":"12px 14px")+';margin-bottom:'+(wn?"6px":"12px")+';"><div><div style="font-size:'+(big?13:10)+'px;letter-spacing:1.5px;color:var(--text3);">MARKET DIRECTION \u00b7 <span style="color:#ffffff;">'+(dirClose?"FROM PRIOR CLOSE":"FROM OPEN")+'</span></div><div style="display:flex;align-items:center;gap:8px;font-size:11px;margin:6px 0;"><span style="color:'+(dirClose?"#8aa0c0":"#22d3ee")+';">OPEN</span><button type="button" role="switch" aria-checked="'+dirClose+'" aria-label="Measure from prior close" style="width:44px;height:22px;padding:0;border-radius:11px;position:relative;cursor:pointer;background:var(--bg3);border:1px solid '+(dirClose?"#ff9500":"#22d3ee")+';"><span style="position:absolute;top:2px;left:'+(dirClose?24:2)+'px;width:16px;height:16px;border-radius:50%;background:'+(dirClose?"#ff9500":"#22d3ee")+';"></span></button><span style="color:'+(dirClose?"#ff9500":"#8aa0c0")+';">CLOSE</span></div><div style="font-size:'+(dm?"24":big?"52":"28")+'px;font-weight:700;letter-spacing:3px;color:'+col+';margin:2px 0;">'+v+'</div><div style="display:flex;gap:4px;align-items:center;margin:'+(big?"12px":"6px")+' 0;">'+m+'<span style="font-size:'+(big?13:10)+'px;color:var(--text3);margin-left:8px;">score '+(sc>0?"+":"")+sc+'/4</span></div><div style="font-size:'+(big?15:11)+'px;color:#9fb3d6;line-height:1.5;">'+why+'</div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:'+(big?"14px":"8px")+';">'+chips+'</div></div>'+(wn?'<div style="font-size:'+(big?13:11)+'px;color:#ffab00;margin:0 0 10px;">'+wn+'</div>':"");
       dir.querySelector('[role="switch"]').onclick=function(){dirClose=!dirClose;paintDir();};
-      Array.prototype.forEach.call(dir.querySelectorAll("[data-mkt]"),function(b){b.onclick=function(){dirNq=b.getAttribute("data-mkt")==="NQ";paintDir();if(dirNq)pullVxn();};});
     }
-    function pullVxn(){var re=function(){if(!dead&&dirNq)paintDir();},had=!!_vxnCache.d;vxnGet().then(re,function(){if(had)re();});}
-    paintDir();if(dirNq)pullVxn();
+    paintDir();
     var all=rows.map(function(r){return {t:r.t,n:r.n,c:q[r.t].c,v:r.v,b:0};});
     all.push({t:"SPY",n:"S&P 500 · cap-weighted",c:spy.c,v:spy.dp,b:1});
     all.sort(function(a,b){return b.v-a.v;});
@@ -3618,7 +3591,7 @@ function edgeSectorsPanel(embed){
       var dv=document.createElement("div");dv.style.cssText="text-align:right;font-weight:700;font-variant-numeric:tabular-nums;color:"+col+";";dv.textContent=f(r.v);
       var vs=document.createElement("div");
       if(r.b){vs.style.cssText="text-align:right;color:var(--text3);";vs.textContent="—";}
-      else{var g=r.v-spy.dp,gc=g>=0?G:R,al=Math.min(1,Math.abs(g)/2)*0.28;vs.style.cssText="text-align:right;color:"+gc+";background:"+(g>=0?"rgba(8,153,80,":"rgba(242,54,69,")+al.toFixed(2)+");border-radius:3px;padding:2px 4px;font-variant-numeric:tabular-nums;";vs.textContent=f(g);}
+      else{var g=r.v-spy.dp,gc=g>=0?G:R,al=Math.min(1,Math.abs(g)/2)*0.28;vs.style.cssText="text-align:right;color:"+gc+";background:"+(g>=0?"rgba(0,184,98,":"rgba(255,68,68,")+al.toFixed(2)+");border-radius:3px;padding:2px 4px;font-variant-numeric:tabular-nums;";vs.textContent=f(g);}
       row.appendChild(nm);if(!mob)row.appendChild(pr);row.appendChild(bw);row.appendChild(dv);row.appendChild(vs);body.appendChild(row);
     });
   }
@@ -3633,8 +3606,8 @@ function edgeSectorsPanel(embed){
     }).then(function(){
       if(dead) return;
       var closed=last&&last.quotes&&last.quotes.SPY&&last.quotes.SPY.age>3600;
-      // Finnhub only prints SPY 9:30-16:00 ET: poll every 30s from 9:25 to 16:05 on weekdays (after 10:00 a stale quote means a holiday), otherwise wake at the next open or check every 15 min at most
-      function nextMs(){var c=edgeEtClock(),live=c.d>=1&&c.d<=5&&c.m>=565&&c.m<=965&&(c.m<600||!closed);if(live)return 30000;return Math.min(900000,c.d>=1&&c.d<=5&&c.m<565?(565-c.m)*60000+5000:900000);}
+      // Finnhub only prints SPY 9:30-16:00 ET: poll every 20s from 9:25 to 16:05 on weekdays (after 10:00 a stale quote means a holiday), otherwise wake at the next open or check every 15 min at most
+      function nextMs(){var c=edgeEtClock(),live=c.d>=1&&c.d<=5&&c.m>=565&&c.m<=965&&(c.m<600||!closed);if(live)return 20000;return Math.min(900000,c.d>=1&&c.d<=5&&c.m<565?(565-c.m)*60000+5000:900000);}
       timer=setTimeout(function tt(){
         if(!wrap.isConnected){dead=true;return;}
         if(document.hidden){timer=setTimeout(tt,Math.max(nextMs(),60000));return;} // a background tab or phone does not poll Finnhub
@@ -3683,7 +3656,7 @@ function hmOwn(host,hpx,nt){
   var cv=document.createElement("canvas");cv.style.cssText="width:100%;height:100%;display:block;";host.appendChild(cv);
   var tip=document.createElement("div");tip.style.cssText="position:absolute;pointer-events:none;display:none;z-index:5;background:#0a1424;border:1px solid #1e3d73;border-radius:4px;padding:7px 10px;font:12px 'Courier New',monospace;color:#e8f0ff;white-space:nowrap;box-shadow:0 4px 12px #000a;";host.appendChild(tip);
   var data=null,tiles=[],secs=[],dead=false,W=0,H=0;
-  function col(c){var a=Math.abs(c);if(a<0.5) return "#303030";var n=a<2.5?0:a<4.5?1:2;return (c>0?["#1b3326","#056636","#089950"]:["#801922","#b22833","#f23645"])[n];}
+  function col(c){var k=Math.max(-1,Math.min(1,c/3)),a=Math.abs(k);if(Math.abs(c)<0.05) return "#3a3f4b";var t=k>0?[20,160,90]:[205,50,55],b=[58,63,75];return "rgb("+Math.round(b[0]+(t[0]-b[0])*a)+","+Math.round(b[1]+(t[1]-b[1])*a)+","+Math.round(b[2]+(t[2]-b[2])*a)+")";}
   function fmtCap(v){return v>=1e12?(v/1e12).toFixed(2)+"T":(v/1e9).toFixed(1)+"B";}
   function build(){
     W=host.clientWidth||800;H=host.clientHeight||hpx;
