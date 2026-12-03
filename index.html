@@ -3531,7 +3531,7 @@ function edgeSectorsPanel(embed){
     tiles.appendChild(tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R));
     var vt=tile("VIX","\u2014","loading",null);tiles.appendChild(vt);
     function paintVix(q){
-      var pc=q.open>0?(q.price/q.open-1)*100:null,vb=vt.children[1],vs=vt.children[2];
+      var pc=typeof q.pct==="number"&&isFinite(q.pct)?q.pct:null,vb=vt.children[1],vs=vt.children[2];
       vb.textContent=q.price.toFixed(2)+" ";
       if(pc!==null){var sp=document.createElement("span");sp.style.cssText="font-size:13px;color:"+(pc>=0?G:R)+";";sp.textContent=f(pc);vb.appendChild(sp);}
       if(vs)vs.textContent=q.price<20?"calm \u00b7 under 20":q.price<30?"elevated \u00b7 20\u201330":"fear \u00b7 over 30";
