@@ -3684,7 +3684,7 @@ function hmOwn(host,hpx,nt){
         cx.fillText(nm,sc.r[0]+4,sc.r[1]+9);}
     });
     var d=new Date(data.t*1000),ts="";try{ts=d.toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"})+" ET";}catch(e){}
-    nt.textContent="Live from TradingView's scanner (about 15 minutes delayed). Updated "+ts+" · refreshes every minute.";
+    nt.textContent=(data.live?(data.live===data.liveOf?"Top 15 companies live":data.live+" of "+data.liveOf+" top tickers live")+" · others about 15 minutes delayed.":"Live prices unavailable: all about 15 minutes delayed.")+" Updated "+ts+" · refreshes every minute.";
   }
   cv.addEventListener("mousemove",function(e){
     var b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,f=null;
