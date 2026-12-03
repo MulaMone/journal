@@ -3485,7 +3485,7 @@ window.edgeVixGet=function(force){
 var SEC_NAMES=[["XLK","Technology"],["XLC","Communication"],["XLY","Cons. discretionary"],["XLF","Financials"],["XLI","Industrials"],["XLB","Materials"],["XLV","Health care"],["XLP","Staples"],["XLRE","Real estate"],["XLU","Utilities"],["XLE","Energy"]];
 var _secCache={t:0,d:null},_secInflight=null,_secBackoff=0;
 function secFetch(force){
-  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:18000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute and one refresh costs 13, so a refresh every 20s (39 calls a minute) is the fastest that keeps headroom
+  if(_secCache.d&&Date.now()-_secCache.t<(force?8000:18000)) return Promise.resolve(_secCache.d); // the Finnhub free key allows 60 calls a minute: sectors cost 39 (13 every 20s) and the heat map's top 15 companies 16
   if(_secInflight) return _secInflight;
   if(Date.now()<_secBackoff&&_secCache.d) return Promise.resolve(_secCache.d); // after a 429, keep showing the last data until the wait is over
   return _secInflight=fetch(SUPA_URL+"/functions/v1/sector-quotes",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY}}).then(function(r){
@@ -3497,7 +3497,7 @@ function secFetch(force){
   }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
 }
 function edgeSectorsPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,last=null;
+  var wrap=document.createElement("div"),dead=false,timer=0,last=null,failed=false;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
@@ -3543,6 +3543,7 @@ function edgeSectorsPanel(embed){
     var tb=tile("Sectors up",up+" of "+rows.length,"",null),sq=document.createElement("div");sq.style.cssText="display:flex;gap:3px;margin-top:6px;";
     rows.forEach(function(r){var s=document.createElement("span");s.style.cssText="width:11px;height:11px;border-radius:2px;background:"+(r.v>0?G:R);sq.appendChild(s);});tb.appendChild(sq);tiles.appendChild(tb);
     body.appendChild(tiles);
+    var src=document.createElement("div");src.style.cssText="font-size:11px;margin:-4px 0 10px;flex:none;color:"+(last.live?"var(--text3)":"#ffab00")+";";src.textContent=last.live?"Live (Finnhub)":"Delayed about 15 minutes";if(!failed)body.appendChild(src);
     // ─── MARKET DIRECTION banner: 4 votes (SPY trend, sectors up, offense-minus-defense, VIX move). Energy is shown but not scored.
     var dir=document.createElement("div");dir.style.flex="none";body.appendChild(dir);
     function paintDir(){
@@ -3589,9 +3590,9 @@ function edgeSectorsPanel(embed){
   function alFmtS(p){return (+p).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
   function load(force){
     clearTimeout(timer);
-    secFetch(force).then(function(j){last=j;if(!dead)paint();}).catch(function(e){
+    secFetch(force).then(function(j){last=j;failed=false;if(!dead)paint();}).catch(function(e){
       if(dead) return;
-      if(last){paint();var wn=document.createElement("div");wn.style.cssText="color:#ffab00;font-size:11px;padding:6px 0;flex:none;";wn.textContent="Showing the last good quotes: refresh failed ("+(e&&e.message||e)+"). Retrying.";body.insertBefore(wn,body.firstChild);return;}
+      if(last){failed=true;paint();var wn=document.createElement("div");wn.style.cssText="color:#ffab00;font-size:11px;padding:6px 0;flex:none;";wn.textContent="Showing the last good quotes: refresh failed ("+(e&&e.message||e)+"). Retrying.";body.insertBefore(wn,body.firstChild);return;}
       last=null;body.innerHTML="";var er=document.createElement("div");er.style.cssText="color:#ff6b6b;font-size:12px;padding:8px 0;";
       er.textContent="Sector quotes failed: "+(e&&e.message||e)+". Check that the sector-quotes function is deployed.";body.appendChild(er);
     }).then(function(){
@@ -3703,7 +3704,7 @@ function hmOwn(host,hpx,nt){
     if(dead) return;
     if(!host.isConnected){dead=true;return;}
     if(document.hidden) return;
-    hmFetch(false).then(function(j){if(j!==data){data=j;tiles=[];paint();}}).catch(function(){nt.textContent="Refresh failed: showing the last data. Retrying.";});
+    hmFetch(false).then(function(j){if(j!==data){data=j;tiles=[];paint();}}).catch(function(){if(data)data.live=0;nt.textContent="Refresh failed: showing the last data. Retrying.";});
   }
   var iv=setInterval(function(){if(dead||!host.isConnected){dead=true;clearInterval(iv);return;}tick();},60000);
   return hmFetch(true).then(function(j){data=j;tiles=[];paint();});
