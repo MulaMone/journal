@@ -16904,6 +16904,21 @@ function paintTnxBadge(data){
   }
 }
 
+// True when at least one full trading day (before today, ET) has passed with no Treasury print after lastIso.
+// Skips weekends, market holidays, and Columbus / Veterans Day (bond market closed, stocks open).
+function ycPrintStale(lastIso,now){
+  var et=new Date((now||new Date()).toLocaleString("en-US",{timeZone:"America/New_York"}));
+  var today=Date.UTC(et.getFullYear(),et.getMonth(),et.getDate());
+  for(var t=Date.parse(lastIso+"T00:00:00Z")+86400000;t<today;t+=86400000){
+    var d=new Date(t),y=d.getUTCFullYear(),m=d.getUTCMonth(),day=d.getUTCDate(),w=d.getUTCDay();
+    if(w===0||w===6) continue;
+    if(msStockHol(y)[m+"-"+day]) continue;               // stock holidays (the schedule marks many as "early" for futures)
+    if(m===9&&w===1&&day>=8&&day<=14) continue;           // Columbus Day
+    if(m===10&&(day===11||(day===12&&w===1))) continue;   // Veterans Day (Monday after when it falls on Sunday)
+    return true;
+  }
+  return false;
+}
 function buildYieldLevelView(fieldKey,label,rangeKey,data,isM){
   var series=data.rows.map(function(r){
     var v=r[fieldKey];
@@ -16921,7 +16936,8 @@ function buildYieldLevelView(fieldKey,label,rangeKey,data,isM){
   var card=div();card.style.cssText="background:var(--panel);border:1px solid var(--border);border-left:3px solid "+col+";border-radius:4px;padding:16px 18px;margin-bottom:14px;position:relative;";card.className="a-g2card";
   var l=div();
   l.innerHTML="<div style='font-size:12px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;margin-bottom:6px;'>"+assetLabelHTML(label)+"</div>"
-    +"<div style='font-size:30px;font-weight:700;font-family:Courier New,monospace;color:#ffffff;'>"+latest.v.toFixed(2)+"%"+assetEmojiHTML(label)+"</div>"
+    +"<div style='font-size:30px;font-weight:700;font-family:Courier New,monospace;color:#ffffff;'>"+latest.v.toFixed(2)+"%"+assetEmojiHTML(label)
+    +(ycPrintStale(latest.l)?"<span style='display:"+(isM?"table":"inline-block")+";margin-left:"+(isM?"0":"14px")+";vertical-align:middle;font-size:11px;font-weight:400;letter-spacing:1px;color:#ffbf00;border:1px solid #ffbf00;padding:3px 9px;border-radius:3px;'>STALE · LAST PRINT "+latest.l.slice(5,7)+"/"+latest.l.slice(8,10)+"</span>":"")+"</div>"
     +"<div style='font-size:13px;font-family:Courier New,monospace;color:"+(chg>=0?"#00e676":"#ff4444")+";margin-top:2px;'>"+(chg>=0?"+":"−")+Math.abs(chg).toFixed(2)+"% vs prior print</div>";
   card.appendChild(l);
   // Tap the EOD print -> daily 10Y yield chart (Treasury history, no OANDA).
