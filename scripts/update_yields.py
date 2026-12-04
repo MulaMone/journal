@@ -20,6 +20,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 # How many years of history to keep, including the current year.
@@ -39,6 +40,47 @@ def year_url(year):
         f"daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve"
         f"&field_tdr_date_value={year}&page&_format=csv"
     )
+
+
+# Fallback: Treasury's XML feed, used when the CSV download fails for a year.
+XML_MAP = {"BC_3MONTH": "m3", "BC_2YEAR": "y2", "BC_5YEAR": "y5", "BC_10YEAR": "y10", "BC_30YEAR": "y30"}
+
+
+def xml_url(year):
+    return (
+        "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+        f"pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value={year}"
+    )
+
+
+def parse_xml(text):
+    rows = []
+    for node in ET.fromstring(text).iter():
+        if not node.tag.endswith("}properties"):
+            continue
+        f = {c.tag.split("}")[-1]: (c.text or "").strip() for c in node}
+        try:
+            out = {"d": datetime.strptime(f.get("NEW_DATE", "")[:10], "%Y-%m-%d").date().isoformat()}
+            for src, dst in XML_MAP.items():
+                out[dst] = float(f.get(src, ""))
+        except ValueError:
+            continue
+        rows.append(out)
+    return rows
+
+
+def fetch_year(year):
+    for name, url, parser in (("CSV", year_url(year), parse), ("XML", xml_url(year), parse_xml)):
+        try:
+            rows = parser(fetch_csv(url))
+        except (urllib.error.URLError, TimeoutError, ET.ParseError) as e:
+            print(f"{year} {name} failed: {e}", file=sys.stderr)
+            continue
+        if rows:
+            print(f"{year}: {len(rows)} rows from {name}")
+            return rows
+        print(f"{year} {name}: no rows parsed", file=sys.stderr)
+    return []
 
 
 def fetch_csv(url):
@@ -79,17 +121,9 @@ def main():
     by_date = {}
     years_ok = 0
     for year in years:
-        try:
-            text = fetch_csv(year_url(year))
-        except (urllib.error.URLError, TimeoutError) as e:
-            # One bad year (network hiccup, or a very old year Treasury
-            # doesn't serve this way) shouldn't block updating the rest —
-            # just skip it and keep whatever years did come through.
-            print(f"Skipping {year}: {e}", file=sys.stderr)
-            continue
-        rows = parse(text)
+        # One bad year shouldn't block updating the rest.
+        rows = fetch_year(year)
         if not rows:
-            print(f"Skipping {year}: no rows parsed", file=sys.stderr)
             continue
         years_ok += 1
         for r in rows:
@@ -100,6 +134,16 @@ def main():
         # failed or Treasury's page format changed.
         print("No rows parsed for any year — aborting without touching " + OUTPUT_PATH, file=sys.stderr)
         sys.exit(1)
+
+    if years_ok < len(years):
+        # keep history already on disk for any year that failed this run
+        try:
+            with open(OUTPUT_PATH) as f:
+                for r in json.load(f).get("rows", []):
+                    if r["d"][:4] >= str(years[0]):
+                        by_date.setdefault(r["d"], r)
+        except (OSError, ValueError):
+            pass
 
     rows = sorted(by_date.values(), key=lambda r: r["d"])
     payload = {"fetchedAt": datetime.now(timezone.utc).isoformat(), "rows": rows}
