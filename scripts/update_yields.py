@@ -83,6 +83,34 @@ def fetch_year(year):
     return []
 
 
+# Backup: FRED's keyless CSV (same constant-maturity series, can post a day later).
+FRED_MAP = {"DGS3MO": "m3", "DGS2": "y2", "DGS5": "y5", "DGS10": "y10", "DGS30": "y30"}
+
+
+def fetch_fred(start_year):
+    by_date = {}
+    for sid, key in FRED_MAP.items():
+        url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={start_year}-01-01"
+        try:
+            lines = list(csv.reader(io.StringIO(fetch_csv(url))))
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            print(f"FRED {sid} failed: {e}", file=sys.stderr)
+            return []
+        n = 0
+        for line in lines[1:]:
+            try:
+                d = datetime.strptime(line[0], "%Y-%m-%d").date().isoformat()
+                val = float(line[1])
+            except (ValueError, IndexError):
+                continue  # holidays are blank or "."
+            by_date.setdefault(d, {"d": d})[key] = val
+            n += 1
+        if not n:
+            print(f"FRED {sid}: no rows parsed", file=sys.stderr)
+            return []
+    return [r for r in by_date.values() if len(r) == len(FRED_MAP) + 1]
+
+
 def fetch_csv(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -128,6 +156,13 @@ def main():
         years_ok += 1
         for r in rows:
             by_date[r["d"]] = r  # dedupe by date; later years win on overlap
+
+    fred_rows = []
+    if years_ok < len(years):
+        fred_rows = fetch_fred(years[0])
+        print(f"FRED backup: {len(fred_rows)} rows")
+        for r in fred_rows:
+            by_date.setdefault(r["d"], r)  # Treasury wins where both have a date
 
     if not by_date:
         # Don't overwrite a good file with an empty one if every fetch
