@@ -33,12 +33,20 @@ OUTPUT_PATH = "data/yields.json"
 FIELD_MAP = {"3 Mo": "m3", "2 Yr": "y2", "5 Yr": "y5", "10 Yr": "y10", "30 Yr": "y30"}
 
 
-def year_url(year):
-    return (
-        "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-        f"daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve"
-        f"&field_tdr_date_value={year}&page&_format=csv"
-    )
+# Treasury moved these files around 2026-12-01; the old daily-treasury-rates.csv URL now 404s.
+BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+ARCHIVE = BASE + "daily-treasury-rate-archives/par-yield-curve-rates-{}.csv"
+CURRENT_MONTH = BASE + "current-month/par-yield-curve/csv/current-month.csv"
+
+
+def source_urls(years):
+    """2023 and older live in one combined file; 2024 on has a file per year."""
+    urls = []
+    if years[0] <= 2023:
+        urls.append(("1990-2023", ARCHIVE.format("1990-2023")))
+    urls += [(str(y), ARCHIVE.format(y)) for y in years if y >= 2024]
+    urls.append(("current month", CURRENT_MONTH))  # last, so it wins on overlap
+    return urls
 
 
 def fetch_csv(url):
@@ -50,8 +58,10 @@ def fetch_csv(url):
 def parse(text):
     reader = csv.DictReader(io.StringIO(text))
     rows = []
-    for row in reader:
-        date_str = row.get("Date", "")
+    for raw in reader:
+        # the combined archive uses lowercase headers ("date", "10 yr")
+        row = {(k or "").strip().lower(): v for k, v in raw.items()}
+        date_str = row.get("date") or ""
         try:
             d = datetime.strptime(date_str, "%m/%d/%Y").date()
         except ValueError:
@@ -59,7 +69,7 @@ def parse(text):
         out = {"d": d.isoformat()}
         ok = True
         for src, dst in FIELD_MAP.items():
-            val = (row.get(src) or "").strip()
+            val = (row.get(src.lower()) or "").strip()
             if not val:
                 ok = False
                 break
@@ -77,35 +87,51 @@ def main():
     current_year = datetime.now().year
     years = range(current_year - YEARS_BACK + 1, current_year + 1)
     by_date = {}
-    years_ok = 0
-    for year in years:
+    fresh = False  # did this run get any current-year data?
+    failed = []
+    for name, url in source_urls(years):
         try:
-            text = fetch_csv(year_url(year))
+            rows = parse(fetch_csv(url))
         except (urllib.error.URLError, TimeoutError) as e:
-            # One bad year (network hiccup, or a very old year Treasury
-            # doesn't serve this way) shouldn't block updating the rest —
-            # just skip it and keep whatever years did come through.
-            print(f"Skipping {year}: {e}", file=sys.stderr)
+            print(f"Skipping {name}: {e}", file=sys.stderr)
+            failed.append(name)
             continue
-        rows = parse(text)
+        rows = [r for r in rows if int(r["d"][:4]) >= years[0]]
         if not rows:
-            print(f"Skipping {year}: no rows parsed", file=sys.stderr)
+            print(f"Skipping {name}: no rows parsed", file=sys.stderr)
+            failed.append(name)
             continue
-        years_ok += 1
+        print(f"{name}: {len(rows)} rows, latest {max(r['d'] for r in rows)}")
+        if name in (str(current_year), "current month"):
+            fresh = True
         for r in rows:
-            by_date[r["d"]] = r  # dedupe by date; later years win on overlap
+            by_date[r["d"]] = r  # dedupe by date; later sources win on overlap
 
     if not by_date:
         # Don't overwrite a good file with an empty one if every fetch
         # failed or Treasury's page format changed.
         print("No rows parsed for any year — aborting without touching " + OUTPUT_PATH, file=sys.stderr)
         sys.exit(1)
+    if not fresh:
+        # fail loudly instead of committing a "new" file with no new data
+        print("No current-year data — aborting without touching " + OUTPUT_PATH, file=sys.stderr)
+        sys.exit(1)
+
+    if failed:
+        # keep history already on disk for anything that failed this run
+        try:
+            with open(OUTPUT_PATH) as f:
+                for r in json.load(f).get("rows", []):
+                    if int(r["d"][:4]) >= years[0]:
+                        by_date.setdefault(r["d"], r)
+        except (OSError, ValueError):
+            pass
 
     rows = sorted(by_date.values(), key=lambda r: r["d"])
     payload = {"fetchedAt": datetime.now(timezone.utc).isoformat(), "rows": rows}
     with open(OUTPUT_PATH, "w") as f:
         json.dump(payload, f, separators=(",", ":"))
-    print(f"Wrote {len(rows)} rows across {years_ok}/{len(years)} years to {OUTPUT_PATH}")
+    print(f"Wrote {len(rows)} rows to {OUTPUT_PATH}, latest {rows[-1]['d']}")
 
 
 if __name__ == "__main__":
