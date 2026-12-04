@@ -3961,7 +3961,9 @@ window.addEventListener("load",function(){setTimeout(hfInit,1500);});
 var FX_PAIRS=[["EUR_USD","EUR",1],["GBP_USD","GBP",1],["AUD_USD","AUD",1],["NZD_USD","NZD",1],["USD_JPY","JPY",-1],["USD_CAD","CAD",-1],["USD_CHF","CHF",-1]];
 var FX_EXTRA=["SPX500_USD","XAU_USD","WTICO_USD","USD_SEK"]; // risk-gauge inputs (USD_SEK completes the DXY basket)
 var FX_CCY=["USD","EUR","GBP","JPY","CHF","CAD","AUD","NZD"];
-var _fxCache={t:0,q:null},_fxTick={};
+var _fxCache={t:0,q:null},_fxTick={},_fxTnx=null;
+try{var _fxSaved=JSON.parse(localStorage.getItem("edge_fx_last"));if(_fxSaved&&_fxSaved.q&&FX_PAIRS.every(function(p){return _fxSaved.q[p[0]];})){_fxCache={t:_fxSaved.t,q:_fxSaved.q};_fxTnx=_fxSaved.tnx||null;}}catch(e){} // last prices survive a restart
+function fxSave(){if(!_fxCache.q) return;try{localStorage.setItem("edge_fx_last",JSON.stringify({t:_fxCache.t,q:_fxCache.q,tnx:_fxTnx}));}catch(e){}}
 function fxFetchPair(inst,tok){
   var url=OANDA_ENV_BASE+"/v3/instruments/"+inst+"/candles?granularity=D&price=M&count=3";
   return fetchWithTimeout(url,{headers:{Authorization:"Bearer "+tok}},8000).then(function(r){
@@ -4050,7 +4052,7 @@ function fxLoad(force){
   var q={};
   var core=Promise.all(FX_PAIRS.map(function(p){return fxFetchPair(p[0],tok).then(function(v){q[p[0]]=v;});}));
   var extra=Promise.all(FX_EXTRA.map(function(i){return fxFetchPair(i,tok).then(function(v){q[i]=v;}).catch(function(){});})); // a missing gauge input must never break the FX view
-  return Promise.all([core,extra]).then(function(){_fxCache={t:Date.now(),q:q};return q;});
+  return Promise.all([core,extra]).then(function(){_fxCache={t:Date.now(),q:q};fxSave();return q;});
 }
 function fxStreamFresh(inst){
   return typeof _oFeed!=="undefined"&&_oFeed.mids&&_oFeed.mids[inst]!=null&&_fxTick[inst]&&Date.now()-_fxTick[inst]<60000;
@@ -4078,7 +4080,7 @@ function fxLoadTnx(){
 }
 function fxRateTxt(r){return r<0.05?r.toFixed(5):r>=50?r.toFixed(2):r.toFixed(4);}
 function edgeFxStripPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,gen=0,m=isMobile(),base=null,tnx=null,tnxTimer=0,paintT=0,sub=null;
+  var wrap=document.createElement("div"),dead=false,timer=0,gen=0,m=isMobile(),base=_fxCache.q,tnx=_fxTnx,tnxTimer=0,paintT=0,sub=null,stale=!!base&&Date.now()-_fxCache.t>=120000,failed=false;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="flex:1;min-width:0;";ht.textContent="Currency Strength";
@@ -4206,6 +4208,7 @@ function edgeFxStripPanel(embed){
     left.style.cssText=m?"margin-bottom:6px;":"padding-right:16px;border-right:1px solid var(--border);display:flex;flex-direction:column;";
     right.style.cssText=m?"":"padding-left:16px;display:flex;flex-direction:column;min-height:0;";
     var st=status();if(st) right.appendChild(st);
+    if(stale){var upd=document.createElement("div");upd.style.cssText="font-size:11px;margin:0 0 10px;color:#ffab00;";upd.textContent="Showing saved prices from "+new Date(_fxCache.t).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET"+(failed?" \u00b7 refresh failed":" \u00b7 updating\u2026");right.appendChild(upd);}
     paintGauge(left,fxRisk(q,bp));
     paintStrip(right,fxStrength(q));
     paintGrid(right,fxCross(q));
@@ -4213,7 +4216,7 @@ function edgeFxStripPanel(embed){
   }
   function loadT(){
     clearTimeout(tnxTimer);
-    fxLoadTnx().then(function(t){if(!dead){tnx=t;paint();}}).then(function(){
+    fxLoadTnx().then(function(t){if(t){_fxTnx=t;fxSave();}if(!dead){tnx=t||tnx;paint();}}).then(function(){
       if(dead) return;
       tnxTimer=setTimeout(function(){if(!wrap.isConnected){dead=true;unsub();return;}loadT();},30000);
     });
@@ -4221,9 +4224,10 @@ function edgeFxStripPanel(embed){
   function load(force){
     clearTimeout(timer);
     var my=++gen; // a newer load (refresh click) supersedes this one, so only one timer loop ever runs
-    fxLoad(force).then(function(q){if(!dead&&my===gen){base=q;paint();}}).catch(function(e){
+    fxLoad(force).then(function(q){if(!dead&&my===gen){base=q;stale=false;failed=false;paint();}}).catch(function(e){
       if(dead||my!==gen) return;
-      if(!base) msg(/no OANDA token/.test(e&&e.message||"")?"Set your OANDA token in Settings → Live Data to show currency strength.":"Currency strength failed: "+(e&&e.message||e),"#ff6b6b");
+      if(base){failed=true;stale=true;paint();}
+      else msg(/no OANDA token/.test(e&&e.message||"")?"Set your OANDA token in Settings → Live Data to show currency strength.":"Currency strength failed: "+(e&&e.message||e),"#ff6b6b");
     }).then(function(){
       if(dead||my!==gen) return;
       // no token yet (still syncing, or just saved in Settings): look again in 3 s instead of waiting a minute
@@ -4246,7 +4250,8 @@ function edgeFxStripPanel(embed){
     }
   }catch(e){}
   rb.onclick=function(){load(true);};wrap._refresh=function(){load(true);};
-  msg("Loading…");load(false);loadT();
+  if(base)paint();else msg("Loading…");
+  load(false);loadT();
   return wrap;
 }
 function edgeFxIcon(){
