@@ -2631,12 +2631,7 @@ window.edgeNtBars=function(csv,mtime){
   var key=String(mtime||"");
   if(_rbFileBusy||!key||key===_rbFileSeen)return;
   var res=rbParseFile(csv);
-  if(!res.err&&!_rbFoundShown){ // once per app start: proves the desktop app can see the file
-    _rbFoundShown=true;
-    var lt=res.rows[res.rows.length-1].t,when="";
-    try{when=" · last bar "+new Date((lt-etOffsetHoursAt(lt*1000)*3600)*1000).toISOString().slice(0,16).replace("T"," ")+" ET";}catch(e){}
-    rbFileToast("NinjaTrader 400R file found: "+(res.code||"no contract")+" · "+res.rows.length.toLocaleString()+" bars"+when);
-  }
+  if(!res.err)_rbFoundShown=true; // file is readable: no "missing" warning, and no popup for success
   try{if(localStorage.getItem("edge_rb_auto_mt")===key){_rbFileSeen=key;return;}}catch(e){}
   if(res.err){_rbFileSeen=key;rbFileToast("400R file ignored: "+res.err+".",true);return;}
   var fi=rbCodeInfo(res.code);
