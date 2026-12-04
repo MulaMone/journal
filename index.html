@@ -12565,15 +12565,18 @@ function expiryEvents(sym){
         else {pcGran="D";pcLbl="PDC";pcSec=86400;}
         // Draw one separate line series per period (so levels never join diagonally),
         // each run out to the next period's first candle; only the newest carries the tag.
-        var pcSeries=[];
+        var pcSeries=[],pcOld={}; // pcOld: lines already on screen, by content, so identical ones are kept instead of redrawn
         function drawGroups(groups,fld,color,tag){
           groups.forEach(function(g,gi){
             if(g[fld]==null||!isFinite(g[fld])) return;
             var isCur=gi===groups.length-1;
             var data=g.times.map(function(t){return {time:t,value:g[fld]};});
             if(!isCur) data.push({time:groups[gi+1].times[0],value:g[fld]});
+            var k=color+"|"+((tag&&isCur)?tag:"")+"|"+JSON.stringify(data);
+            if(pcOld[k]&&pcOld[k].length){pcSeries.push(pcOld[k].pop());return;}
             var ps=chart.addLineSeries({color:color,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,title:(tag&&isCur)?tag:"",lastValueVisible:!!(tag&&isCur),priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
             ps.setData(data);
+            ps._k=k;
             pcSeries.push(ps);
           });
         }
@@ -12644,10 +12647,13 @@ function expiryEvents(sym){
             curG2.times.push(c.time);
           });
           if(groups.length){
-            // draw the exact levels first, then drop the instant-paint ones, so the line never disappears between the two
-            var _oldPc=pcSeries;
+            // keep the lines that already match, draw the changed ones, then drop the stale ones, so a line never disappears in between
+            var _prev=pcSeries;
+            pcOld={};_prev.forEach(function(x){(pcOld[x._k]||(pcOld[x._k]=[])).push(x);});
             pcSeries=[];
             drawAll(groups);
+            var _oldPc=_prev.filter(function(x){return pcSeries.indexOf(x)<0;});
+            if(!_oldPc.length&&pcSeries.length===_prev.length) return; // exact levels match what is on screen: nothing to redraw
             _oldPc.forEach(function(x){try{chart.removeSeries(x);}catch(e){_dbg(e);}});
             if(chart._pmRedraw) chart._pmRedraw(); // keep prev-month lines (8h) on top of the fresh weekly ones
             if(_chartLive&&_chartLive.chart===chart&&_chartLive.reapply) _chartLive.reapply();
@@ -12662,18 +12668,21 @@ function expiryEvents(sym){
         var memKey=oandaInst+"|"+dailyAlign;
         function drawPw(groups){
           if(!groups||!groups.length) return;
-          var old=pwSeries;pwSeries=[];
+          var old=pwSeries,have={};pwSeries=[];
+          old.forEach(function(x){(have[x._k]||(have[x._k]=[])).push(x);});
           [["c","#b8c4d9","PWC"],["h","#00b862","PWH"],["l","#ff4444","PWL"]].forEach(function(f){
             groups.forEach(function(g,gi){
               if(g[f[0]]==null||!isFinite(g[f[0]])) return;
               var isCur=gi===groups.length-1;
               var data=g.times.map(function(t){return {time:t,value:g[f[0]]};});
               if(!isCur) data.push({time:groups[gi+1].times[0],value:g[f[0]]});
+              var k=f[0]+"|"+isCur+"|"+JSON.stringify(data);
+              if(have[k]&&have[k].length){pwSeries.push(have[k].pop());return;} // same line already drawn
               var ps=chart.addLineSeries({color:f[1],lineWidth:2,visible:showPw,lineStyle:LightweightCharts.LineStyle.Dashed,title:(isCur&&f[0]!=="c")?f[2]:"",lastValueVisible:(isCur&&f[0]!=="c"),priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
-              ps.setData(data);pwSeries.push(ps);
+              ps.setData(data);ps._k=k;pwSeries.push(ps);
             });
           });
-          old.forEach(function(x){try{chart.removeSeries(x);}catch(e){_dbg(e);}});
+          old.forEach(function(x){if(pwSeries.indexOf(x)<0) try{chart.removeSeries(x);}catch(e){_dbg(e);}});
         }
         function fromHs(hs){
           var groups=[],hi=0,curG=null,curHi=-1;
