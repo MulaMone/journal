@@ -4207,8 +4207,11 @@ function edgeFxStripPanel(embed){
     var left=document.createElement("div"),right=document.createElement("div");
     left.style.cssText=m?"margin-bottom:6px;":"padding-right:16px;border-right:1px solid var(--border);display:flex;flex-direction:column;";
     right.style.cssText=m?"":"padding-left:16px;display:flex;flex-direction:column;min-height:0;";
-    var st=status();if(st) right.appendChild(st);
-    if(stale){var upd=document.createElement("div");upd.style.cssText="font-size:11px;margin:0 0 10px;color:#ffab00;";upd.textContent="Showing saved prices from "+new Date(_fxCache.t).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET"+(failed?" \u00b7 refresh failed":" \u00b7 updating\u2026");right.appendChild(upd);}
+    // one fixed-height line, always there, so nothing below moves when LIVE or the saved-prices note comes and goes
+    var line=document.createElement("div");line.style.cssText="display:flex;align-items:center;gap:12px;height:16px;flex:none;margin:0 0 10px;overflow:hidden;white-space:nowrap;";
+    var st=status();if(st){st.style.margin="0";st.style.flex="none";line.appendChild(st);}
+    right.appendChild(line);
+    if(stale){var upd=document.createElement("div");upd.style.cssText="font-size:11px;color:#ffab00;min-width:0;overflow:hidden;text-overflow:ellipsis;";upd.textContent=(m?"Saved ":"Showing saved prices from ")+new Date(_fxCache.t).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET"+(failed?" \u00b7 refresh failed":" \u00b7 updating\u2026");line.appendChild(upd);}
     paintGauge(left,fxRisk(q,bp));
     paintStrip(right,fxStrength(q));
     paintGrid(right,fxCross(q));
