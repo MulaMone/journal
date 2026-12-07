@@ -9881,13 +9881,39 @@ function rangeChartTab(){
     }
     return {hp:hp,lp:lp,ph:ph,pl:pl};
   }
-  function ntEarly(cs,eps){ // early swing candidate (dash stage before the strength-2 star): newest closed bar i+1 closed through bar i's extreme, 5 bars before i all lower/higher; lives until the next bar closes or the forming bar trades through it
+  function ntEarly(cs,eps,left){ // early swing candidate, left = bars before i that must be lower (5 strong, 2 weak) (dash stage before the strength-2 star): newest closed bar i+1 closed through bar i's extreme, 5 bars before i all lower/higher; lives until the next bar closes or the forming bar trades through it
     var n=cs.length;while(n>0&&!cs[n-1].done)n--;
-    var out={h:null,l:null};if(n<7)return out;
+    var out={h:null,l:null};if(n<left+2)return out;
     var i=n-2,b=cs[i],nx=cs[i+1],f=cs[n]||null,j,hi=true,lo=true;
-    for(j=i-5;j<i;j++){if(!(cs[j].high<b.high-eps))hi=false;if(!(cs[j].low>b.low+eps))lo=false;}
+    for(j=i-left;j<i;j++){if(!(cs[j].high<b.high-eps))hi=false;if(!(cs[j].low>b.low+eps))lo=false;}
     if(hi&&nx.high<=b.high+eps&&nx.close<b.low&&(!f||f.high<=b.high+eps))out.h=i;
     if(lo&&nx.low>=b.low-eps&&nx.close>b.high&&(!f||f.low>=b.low-eps))out.l=i;
+    return out;
+  }
+  function ntSignals(cs,e14,e50,eps,maxN){ // M = 3 closes in a row the same way; T = weak 2-bar dash WITH the 14/50 trend; both on closed bars, one trade per signal type and direction at a time, stop = the trigger bar's other end
+    var n=cs.length;while(n>0&&!cs[n-1].done)n--;
+    var out=[],open={},t,d,i,j,c,b,x,cand,key,t0=Math.max(60,n-(maxN||700));
+    for(t=t0;t<n;t++){
+      b=cs[t];i=t-1;cand=[];
+      if(e14[t]!=null&&e50[t]!=null){
+        if(cs[i-2].low>cs[i].low+eps&&cs[i-1].low>cs[i].low+eps&&b.low>=cs[i].low-eps&&b.close>cs[i].high&&e14[t]>e50[t]&&b.close>e50[t])cand.push([1,"T"]);
+        if(cs[i-2].high<cs[i].high-eps&&cs[i-1].high<cs[i].high-eps&&b.high<=cs[i].high+eps&&b.close<cs[i].low&&e14[t]<e50[t]&&b.close<e50[t])cand.push([-1,"T"]);
+      }
+      if(b.close>b.open&&cs[t-1].close>cs[t-1].open&&cs[t-2].close>cs[t-2].open)cand.push([1,"M"]);
+      if(b.close<b.open&&cs[t-1].close<cs[t-1].open&&cs[t-2].close<cs[t-2].open)cand.push([-1,"M"]);
+      for(c=0;c<cand.length;c++){
+        d=cand[c][0];key=cand[c][1]+d;if(t<=(open[key]===undefined?-1:open[key]))continue;
+        var stop=d>0?b.low-0.25:b.high+0.25,risk=Math.abs(b.close-stop),m=0,hit=false,end=cs.length-1;
+        if(risk<1)continue;
+        for(j=t+1;j<cs.length;j++){
+          x=cs[j];var lowFirst=(x.high-x.close)<(x.close-x.low),hs=d>0?x.low<=stop:x.high>=stop,fav=d>0?x.high-b.close:b.close-x.low;
+          if(hs){if((d>0?lowFirst:!lowFirst)===false&&fav>m)m=fav;hit=true;end=j;break;}
+          if(fav>m)m=fav;
+        }
+        open[key]=hit?end:1e9;
+        out.push({i:t,d:d,k:cand[c][1],stop:stop,end:end,hit:hit,r:m/risk});
+      }
+    }
     return out;
   }
   function runsOf(pl){var out=[];for(var i=0;i<pl.length;i++){var v=pl[i];if(v==null)continue;var r=out[out.length-1];if(r&&r.b+1===i&&Math.abs(r.v-v)<1e-9)r.b=i;else out.push({a:i,b:i,v:v});}return out;}
@@ -10067,14 +10093,21 @@ function rangeChartTab(){
     var mk=[];
     sm.ph.forEach(function(k){mk.push({time:RB[k].time,position:"aboveBar",color:"#ff2a2a",shape:"circle",size:0,text:"★"});});
     sm.pl.forEach(function(k){mk.push({time:RB[k].time,position:"belowBar",color:"#1fe05a",shape:"circle",size:0,text:"★"});});
-    var er=ntEarly(RB,0.125);
-    if(!OV.dh){var mkL=function(c){return chart.addLineSeries({color:c,lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});};OV.dh=mkL("#ff4444");OV.dl=mkL("#00e676");}
-    [[er.h,OV.dh,"high","aboveBar","#ff4444","SH?"],[er.l,OV.dl,"low","belowBar","#00e676","SL?"]].forEach(function(e){
+    var er=ntEarly(RB,0.125,5),ew=ntEarly(RB,0.125,2);
+    if(!OV.dh){var mkL=function(c,w,st){return chart.addLineSeries({color:c,lineWidth:w,lineStyle:st,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});};
+      OV.dh=mkL("#ff4444",2,2);OV.dl=mkL("#00e676",2,2);OV.wh=mkL("#a33232",1,1);OV.wl=mkL("#0f8a4d",1,1);} // strong = bright dashed, weak = thin dotted
+    [[er.h,OV.dh,"high","aboveBar","#ff4444","SH?",true],[er.l,OV.dl,"low","belowBar","#00e676","SL?",true],
+     [ew.h===er.h?null:ew.h,OV.wh,"high","aboveBar","#a33232","sh",false],[ew.l===er.l?null:ew.l,OV.wl,"low","belowBar","#0f8a4d","sl",false]].forEach(function(e){
       if(e[0]==null){e[1].setData([]);return;}
       var v=RB[e[0]][e[2]];
       e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
-      mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:"\u25CB "+e[5]+" "+v.toFixed(2)});
+      mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)});
     });
+    var sg=ntSignals(RB,e14,e50,0.125).slice(-20); // M / T trade signals: arrow on the trigger bar, pink stop line to the bar that hit it (or the newest bar while still open)
+    if(!OV.sp)OV.sp=[];
+    while(OV.sp.length<sg.length)OV.sp.push(chart.addLineSeries({color:"#ff6ec7",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}));
+    OV.sp.forEach(function(sp,k){var g=sg[k];if(!g||g.end<=g.i){sp.setData([]);return;}sp.setData([{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}]);});
+    sg.forEach(function(g){mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?"#4ac3ff":"#c878ff",shape:g.d>0?"arrowUp":"arrowDown",text:g.k+" "+(g.hit?(g.r>=1?"ran "+g.r.toFixed(1)+"R":"stopped"):g.r.toFixed(1)+"R so far")});});
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
     // previous day / week levels, one dashed line per period at the prior period's close / high / low (same as the regular chart); tags on the newest only
