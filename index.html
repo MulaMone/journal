@@ -3457,10 +3457,13 @@ function edgeRaysAttach(o){
   return api;
 }
 // Called from the web chart each time a chart is built.
-function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
+function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
   var lines=[],lineBy={},pills={},dead=false,menu=null;
-  var RAY=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:sym,cfd:true,getBars:getBars,onOpen:function(){hideMenu();},isDead:function(){return dead;}});
+  // fut (400R): alerts stay stored and checked on the CFD price; this chart shows them on futures = CFD price minus fut.gap(). The chart's own rays layer is reused.
+  function gap(){return fut?fut.gap():0;}
+  var lastGap=gap();
+  var RAY=fut?fut.ray:edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:sym,cfd:true,getBars:getBars,onOpen:function(){hideMenu();},isDead:function(){return dead;}});
   var lv=[];
   try{
     var _as=chart.addLineSeries,_rs=chart.removeSeries;
@@ -3482,7 +3485,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
       try{var o=e.s.options();if(o&&o.visible===false) return;}catch(x){}
       seen[e.t]=e;
     });
-    Object.keys(seen).forEach(function(k){var e=seen[k],v=Math.round(e.v*100)/100,c="#9fb3d6";try{c=e.s.options().color||c;}catch(x){}if(v!==l)out.push({t:k,v:v,c:c});});
+    Object.keys(seen).forEach(function(k){var e=seen[k],v=Math.round(e.v*100)/100,c="#9fb3d6";try{c=e.s.options().color||c;}catch(x){}if(v+gap()!==l)out.push({t:k,v:v,c:c});});
     return out.sort(function(a,b){return b.v-a.v;});
   }
   function lastPx(){var v=_al.last[inst];if(isFinite(v))return v;v=getLast&&getLast();return isFinite(v)?v:NaN;}
@@ -3496,7 +3499,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     var d=document.createElement("div"),ic=document.createElement("span"),t=document.createElement("span"),x=document.createElement("span"),drag=false,dragPx=null;
     d.className="al-pill";
     ic.innerHTML=AL_BELL.replace('width="16" height="16"','width="12" height="12"');
-    t.textContent=arrow(a.dir)+alFmt(a.px);t.style.color=a.dir>0?"#2ee6a6":"#ff7a88";
+    t.textContent=arrow(a.dir)+alFmt(a.px-gap());t.style.color=a.dir>0?"#2ee6a6":"#ff7a88";
     x.className="x";x.textContent="\u2715";x.title="Delete alert";
     ["pointerdown","mousedown","touchstart"].forEach(function(ev){x.addEventListener(ev,function(e){e.stopPropagation();});});
     x.addEventListener("click",function(e){e.stopPropagation();alDel(a.id);sync();});
@@ -3511,7 +3514,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
       var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
       if(p==null) return;
       var l=lastPx();
-      dragPx=p;d.style.top=(e.clientY-r.top)+"px";try{if(lineBy[a.id])lineBy[a.id].applyOptions({price:Math.round(p*100)/100});}catch(er){_dbg(er);}t.textContent=(isFinite(l)?arrow(p>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
+      dragPx=p+gap();d.style.top=(e.clientY-r.top)+"px";try{if(lineBy[a.id])lineBy[a.id].applyOptions({price:Math.round(p*100)/100});}catch(er){_dbg(er);}t.textContent=(isFinite(l)?arrow(dragPx>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
     });
     var end=function(){
       if(!drag) return;
@@ -3527,7 +3530,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   function place(){
     mine().forEach(function(a){
       var p=pills[a.id];if(!p||p._drag) return;
-      var y=null;try{y=series.priceToCoordinate(a.px);}catch(e){}
+      var y=null;try{y=series.priceToCoordinate(a.px-gap());}catch(e){}
       if(y==null||y<0||y>chartDiv.clientHeight-30){p.style.display="none";return;}
       p.style.display="flex";
       if(p._y!==y){p._y=y;p.style.top=y+"px";}
@@ -3536,8 +3539,9 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   function sync(){
     if(dead) return;
     clearUI();
+    var g=lastGap=gap();if(g==null) return;
     mine().forEach(function(a){
-      try{lines.push(lineBy[a.id]=series.createPriceLine({price:a.px,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""}));}catch(e){_dbg(e);}
+      try{lines.push(lineBy[a.id]=series.createPriceLine({price:a.px-g,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""}));}catch(e){_dbg(e);}
       pills[a.id]=mkPill(a);
     });
     place();
@@ -3561,15 +3565,17 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
   var scanT=setInterval(barScan,2000);
   function loop(){
     if(dead) return;
-    if(!chartDiv.isConnected||(typeof _chartLive!=="undefined"&&_chartLive&&_chartLive.chart!==chart)){stop();return;}
-    place();RAY.draw();requestAnimationFrame(loop);
+    if(!chartDiv.isConnected||(fut?fut.dead():(typeof _chartLive!=="undefined"&&_chartLive&&_chartLive.chart!==chart))){stop();return;}
+    if(gap()!==lastGap) sync();
+    place();if(!fut) RAY.draw();requestAnimationFrame(loop);
   }
   function stop(){dead=true;clearInterval(scanT);hideMenu();clearUI();try{RAY.stop();}catch(e){_dbg(e);}if(_al.att&&_al.att.chart===chart)_al.att=null;}
   function hideMenu(){if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
   function addAt(p){
     var l=lastPx();
     if(!isFinite(l)){alToast("Try again in a moment.","warn","No live price yet");return;}
-    var n=alAdd(inst,sym,p,l);
+    var g=gap();if(g==null){alToast("The futures to CFD gap has not been measured yet.","warn","Alert not added");return;}
+    var n=alAdd(inst,sym,p+g,l);
     if(!n){alToast("Pick a price away from the current one.","warn","Alert not added");return;}
     sync();
   }
@@ -3590,7 +3596,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars){
     function lab(t){var d=document.createElement("div");d.className="lbl";d.textContent=t;m.appendChild(d);}
     if(pr!=null) row(AL_BELL,"Add alert at "+alFmt(pr),function(){addAt(pr);});
     if(p!=null) row(AL_RAY,"Add horizontal ray at "+alFmt(p),function(){RAY.add(p,menuSrc==="chip"?null:x);});
-    try{var ow=window._edgeTicket&&p!=null?window._edgeTicket.rowsFor(p):null;if(ow&&ow.length){ow.forEach(function(o){row(o.icon,o.text,o.fn);});var sp0=document.createElement("div");sp0.className="sep";m.appendChild(sp0);}}catch(e){}
+    try{var ow=(!fut||(window._edgeTk&&window._edgeTk.div===chartDiv))&&window._edgeTicket&&p!=null?window._edgeTicket.rowsFor(p):null;if(ow&&ow.length){ow.forEach(function(o){row(o.icon,o.text,o.fn);});var sp0=document.createElement("div");sp0.className="sep";m.appendChild(sp0);}}catch(e){}
     var L=levels();
     if(L.length){
       lab("KEY LEVELS");
@@ -9698,6 +9704,291 @@ function edgeMeasureAttach(chart,series,chartDiv,sym,durOf){
         });
         window.addEventListener("keydown",function(e){if(e.key==="Escape"&&m) clear();});
 }
+// ── NinjaTrader orders on a chart (lines, drag, X / reverse, hotkeys, order ticket). Used by the regular and 400R charts. isFut = the chart shows futures prices. ──
+function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
+            var es=null,want=false;var per=periodSec,lines=[],sigL="",busy=false,fails=0,iv=null,labs=[],liveArr=[],curBs=0,sigD="";
+            var TK=({ES:0.25,NQ:0.25,CL:0.01,GC:0.1,NG:0.001})[sym]||0.25;try{var _sp=ntSpecs()[sym];if(_sp&&_sp.tick>0) TK=_sp.tick;}catch(e){}
+            var closing={};var drag=null,pend=null,toast=null,hoverId="",lastClose=0,rects=[],pressX=null,ghost=null,lt=null;var pushT=0,raf=0;var curLast=null,multi=false,lastHk=0,BE_PTS=10; // Alt+E puts the stop this many points past your entry
+            function clearLines(){lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];sigL="";}
+            function clearL(){clearLines();labs=[];liveArr=[];rects=[];drag=null;pend=null;dropGhost();sigD="";}
+            function dropGhost(){if(ghost){try{series.removePriceLine(ghost);}catch(e){}ghost=null;}}
+            function showToast(msg,ok){toast={msg:msg,ok:ok};sigD="";setTimeout(function(){toast=null;sigD="";},4000);}
+            // what the order ticket (trade panel script) needs from this chart: pointer y <-> futures price (the CFD candles minus the live basis), the futures last price, the tick
+            window._edgeTk={sym:sym,div:chartDiv,tk:TK,
+              fut:function(y){var p=series.coordinateToPrice(y);return p==null?null:Math.max(TK,Math.round((p-curBs)/TK)*TK);},
+              toFut:function(p){return p==null?null:Math.max(TK,Math.round((p-curBs)/TK)*TK);},
+              y:function(fp){return series.priceToCoordinate(fp+curBs);},
+              last:function(){return curLast;},
+              axisW:function(){try{return chart.priceScale("right").width()||70;}catch(e){return 70;}}};
+            // the futures price an order is drawn at: under the pointer while dragging, the dropped price while NinjaTrader catches up, else NinjaTrader's
+            function dpx(o){if(drag&&drag.id===o.id) return drag.px;if(pend&&pend.id===o.id) return pend.px;return o.px;}
+            function applyView(){
+              labs=liveArr.map(function(o){var px=dpx(o);return {k:o.k,id:o.id,p:px+curBs,usd:o.k==="E"?o.usd:(o.avg==null?null:(px-o.avg)*o.kk),name:(multi?o.acct+" ":"")+o.name,acct:o.acct};});
+              liveArr.forEach(function(o,i){if(lines[i]){try{lines[i].applyOptions({price:dpx(o)+curBs});}catch(e){}}});
+              sigD="";
+            }
+            // labels are drawn on a canvas so the dollar amount can be green / red; the price lines only carry the price on the axis
+            var cvL=document.createElement("canvas");
+            cvL.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:6;";
+            chartDiv.appendChild(cvL);
+            (function drawL(){
+              if(!chartDiv.isConnected||!cvL.isConnected) return;
+              try{
+                var W=chartDiv.clientWidth,H=chartDiv.clientHeight,dpr=window.devicePixelRatio||1,it=[],sg=W+"x"+H+"|"+hoverId+"|"+(toast?toast.msg:"")+"|"+(drag?"d":"")+"|"+multi;
+                labs.forEach(function(o){var y=series.priceToCoordinate(o.p);if(y!=null){it.push({o:o,y:y});sg+="|"+Math.round(y)+o.name+(o.usd==null?"":Math.round(o.usd*100));}});
+                if(sg!==sigD){
+                  sigD=sg;
+                  if(cvL.width!==Math.round(W*dpr)||cvL.height!==Math.round(H*dpr)){cvL.width=Math.round(W*dpr);cvL.height=Math.round(H*dpr);}
+                  var cx=cvL.getContext("2d");cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
+                  var ph=28;try{ph=chart.timeScale().height()||28;}catch(e2){}
+                  cx.save();cx.beginPath();cx.rect(0,0,W,Math.max(0,H-ph));cx.clip();
+                  cx.font="500 14px monospace";cx.textBaseline="middle";
+                  function plate(x,y,w,acc){cx.fillStyle="#0a1424";cx.fillRect(x,y,w,24);cx.lineWidth=1.5;cx.strokeStyle=acc;cx.strokeRect(x+0.75,y+0.75,w-1.5,22.5);cx.fillStyle=acc;cx.fillRect(x,y,6,24);}
+                  // stop / target / waiting-order labels share one fixed width on the left; the entry chip sits right beside them so it never covers a stop
+                  var pm=multi?(it.reduce(function(m,r){return r.o.acct&&r.o.acct.length>m.length?r.o.acct:m;},"")+" "):"";
+                  var hasP=it.some(function(r){return r.o.k==="P";}),hasST=it.some(function(r){return r.o.k!=="E";});
+                  var lw=Math.ceil(cx.measureText(pm+"TARGET   +$9999.00").width)+52;
+                  if(hasP) lw=Math.max(lw,Math.ceil(cx.measureText(pm+"BUY LMT 9   waiting to fill").width)+36);
+                  var ex=12+(hasST?lw+10+(hasP?30:0):0);
+                  // push labels apart so none overlap (not while a drag is in progress, so the dragged label stays under the pointer)
+                  function spread(arr){arr.sort(function(a,b){return a.y-b.y;});for(var si=0;si<arr.length;si++){var v=arr[si].y;if(!drag&&si>0&&v<arr[si-1].ly+28) v=arr[si-1].ly+28;arr[si].ly=v;}}
+                  spread(it.filter(function(r){return r.o.k!=="E";}));spread(it.filter(function(r){return r.o.k==="E";}));
+                  function xbtn(xx,y,hot){cx.fillStyle=hot?"#4a1c24":"#0a1424";cx.fillRect(xx,y,26,24);cx.lineWidth=1.5;cx.strokeStyle="#ff8a8a";cx.strokeRect(xx+0.75,y+0.75,24.5,22.5);cx.strokeStyle="#ffffff";cx.lineWidth=2;cx.lineCap="round";cx.beginPath();cx.moveTo(xx+8,y+7);cx.lineTo(xx+18,y+17);cx.moveTo(xx+18,y+7);cx.lineTo(xx+8,y+17);cx.stroke();cx.lineCap="butt";}
+                  function rbtn(xx,y,hot){cx.fillStyle=hot?"#4a3410":"#0a1424";cx.fillRect(xx,y,26,24);cx.lineWidth=1.5;cx.strokeStyle="#ffb15c";cx.strokeRect(xx+0.75,y+0.75,24.5,22.5);cx.strokeStyle="#ffffff";cx.lineWidth=2;cx.lineCap="round";cx.lineJoin="round";cx.beginPath();cx.moveTo(xx+9,y+17);cx.lineTo(xx+9,y+7);cx.moveTo(xx+6,y+10);cx.lineTo(xx+9,y+7);cx.lineTo(xx+12,y+10);cx.moveTo(xx+17,y+7);cx.lineTo(xx+17,y+17);cx.moveTo(xx+14,y+14);cx.lineTo(xx+17,y+17);cx.lineTo(xx+20,y+14);cx.stroke();cx.lineCap="butt";cx.lineJoin="miter";}
+                  rects=[];
+                  it.forEach(function(r){
+                    var o=r.o,ly=r.ly,acc=o.k==="S"?"#ff4d4d":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2ee67a",usd=o.usd,txt2=usd==null?"":"   "+(usd>=0?"+":"−")+"$"+Math.abs(Math.round(usd*100)/100).toFixed(2);
+                    var w1=cx.measureText(o.name).width,w2=txt2?cx.measureText(txt2).width:0,y=ly-12,x=o.k==="E"?ex:12,bw=o.k==="E"?w1+w2+26:lw,vis=ly>0&&ly<H-ph;
+                    plate(x,y,bw,acc);
+                    cx.fillStyle="#ffffff";cx.textAlign="left";cx.fillText(o.name,x+14,ly);
+                    if(txt2){cx.fillStyle=usd>=0?"#5cf59a":"#ff8a8a";cx.fillText(txt2,x+14+w1,ly);}
+                    if(o.k==="E"){
+                      // X: close this account's trade in one click
+                      var rx=x+bw+4,xx=rx+30;rbtn(rx,y,hoverId==="R|"+o.acct);xbtn(xx,y,hoverId==="X|"+o.acct);
+                      if(vis){rects.push({t:"r",x:rx,y:y,w:26,h:24,acct:o.acct});rects.push({t:"x",x:xx,y:y,w:26,h:24,acct:o.acct});}
+                      if(vis&&hoverId==="R|"+o.acct){
+                        var pm=/^(LONG|SHORT) (\d+)/.exec(o.name),tip=pm?"Reverse: close "+pm[1].toLowerCase()+", go "+(pm[1]==="LONG"?"short":"long")+" "+pm[2]:"Reverse position";
+                        var tw2=cx.measureText(tip).width+20;plate(rx,y-30,tw2,"#ff8c00");cx.fillStyle="#ffb15c";cx.textAlign="left";cx.fillText(tip,rx+10,y-18);
+                      }
+                    }else if(o.k==="P"){
+                      // a waiting entry order: label drags to move it, its own X cancels just this order
+                      cx.fillStyle="#ebcb9c";cx.fillText("   waiting to fill",x+14+w1,ly);
+                      var cxx=x+bw+4;xbtn(cxx,y,hoverId==="C|"+o.id);
+                      if(vis){rects.push({t:"o",x:x,y:y,w:bw,h:24,id:o.id});rects.push({t:"c",x:cxx,y:y,w:26,h:24,id:o.id});}
+                    }else{
+                      // three-line grip: "drag me"
+                      var busyG=drag&&drag.id===o.id;
+                      cx.strokeStyle=busyG?"#ffffff":"#888780";cx.lineWidth=1.5;cx.lineCap="round";cx.beginPath();
+                      for(var gi=0;gi<3;gi++){cx.moveTo(x+bw-24,y+7+gi*5);cx.lineTo(x+bw-8,y+7+gi*5);}
+                      cx.stroke();cx.lineCap="butt";
+                      if(vis) rects.push({t:"o",x:x,y:y,w:bw,h:24,id:o.id});
+                    }
+                  });
+                  if(toast){
+                    var tm=toast.msg;while(tm.length>8&&cx.measureText(tm).width>W-60) tm=tm.slice(0,-2)+"…";
+                    var tw=cx.measureText(tm).width+28,tx=Math.max(8,(W-tw)/2);
+                    plate(tx,36,tw,toast.ok?"#2ee67a":"#ff4d4d");cx.fillStyle="#ffffff";cx.textAlign="left";cx.fillText(tm,tx+14,48);
+                  }
+                  cx.restore();
+                }
+              }catch(e){}
+              requestAnimationFrame(drawL);
+            })();
+            // ── pointer handling: hit-test the label boxes; only while the pointer is over one does the canvas take the mouse (so the chart still pans everywhere else) ──
+            function hit(px,py){var b=chartDiv.getBoundingClientRect(),x=px-b.left,y=py-b.top;for(var i=rects.length-1;i>=0;i--){var r=rects[i];if(x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h) return r;}return null;}
+            function setHover(r){var id=r?(r.t==="x"?"X|"+r.acct:r.t==="r"?"R|"+r.acct:r.t==="c"?"C|"+r.id:r.id):"";if(id!==hoverId){hoverId=id;sigD="";}cvL.style.pointerEvents=r?"auto":"none";cvL.style.cursor=r?(r.t==="x"||r.t==="r"||r.t==="c"?"pointer":"ns-resize"):"";}
+            function send(path){
+              var cm=/^\/(close|flat)\?acct=([^&]*)/.exec(path),rm=/^\/reverse\?acct=([^&]*)/.exec(path);
+              var k="";try{k=localStorage.getItem("edgeKey")||"";}catch(e){}
+              fetch("http://127.0.0.1:7881"+path+(k?"&k="+encodeURIComponent(k):""),{method:"POST"}).then(function(r){return r.json().catch(function(){return {ok:false,err:"bad answer from the NinjaTrader link"};});}).then(function(j){
+                if(!j||!j.ok){var m=(j&&j.err)||"NinjaTrader link refused";showToast(/blocked/.test(m)?"Needs your key (see the box)":(m.length>70?m.slice(0,70)+"…":m),false);if(/blocked/.test(m)) askKey();pend=null;applyView();return;}
+                // EdgeFeed waits for the fill: only when it says the account is flat do the stop, target and position come off the chart (instantly); otherwise they stay
+                if(cm&&j.flat===true){var cac=decodeURIComponent(cm[2]);closing[cac]=Date.now();liveArr=liveArr.filter(function(o){return o.acct!==cac;});clearLines();applyView();}
+                if(rm){
+                  if(j.rev===true){var rac=decodeURIComponent(rm[1]);liveArr=liveArr.filter(function(o){return o.acct!==rac;});clearLines();applyView();showToast("Reversed to "+String(j.side||"").toLowerCase()+" "+(j.qty||"")+(j.br?" with stop and target":""),true);}
+                  else showToast("Reverse not confirmed: check NinjaTrader (the old stop and target were cancelled)",false);
+                }
+                (rm?[0,60,150,350,700,1300]:[120,350,700,1300]).forEach(function(ms){setTimeout(tick,ms);}); // NinjaTrader just acted: re-read now instead of waiting for the 2 s poll
+              }).catch(function(){showToast("Can't reach EdgeFeed in NinjaTrader",false);pend=null;applyView();});
+            }
+            // ── hotkeys: Alt+C close this trade, Alt+R reverse it, Alt+E stop to entry +10, Alt+1 / Alt+2 stop to entry +20 / +40, Ctrl+E stop to exact break even, Alt+F flatten the account(s) ──
+            function accts(){var a={};liveArr.forEach(function(o){if(o.k==="E"&&o.acct) a[o.acct]=1;});return Object.keys(a);}
+            window.addEventListener("keydown",function(e){
+              if(!chartDiv.isConnected) return; // a replaced chart must never act on a hotkey
+              if(e.metaKey||e.repeat||(e.altKey===e.ctrlKey)) return; // Alt+C/R/E/F, or Ctrl+E (exact break even)
+              var c=e.code,tg=e.target,tn=tg&&tg.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||(tg&&tg.isContentEditable)) return;
+              var hk1=e.altKey&&(c==="Digit1"||c==="Numpad1"),hk2=e.altKey&&(c==="Digit2"||c==="Numpad2"); // Alt+1 / Alt+2: stop to entry +20 / +40 pts
+              if(e.ctrlKey?c!=="KeyE":(c!=="KeyC"&&c!=="KeyE"&&c!=="KeyF"&&c!=="KeyR"&&!hk1&&!hk2)) return;
+              if(!liveArr.length) return;
+              e.preventDefault();
+              var now=Date.now();if(now-lastHk<1500) return;lastHk=now;
+              var as=accts();
+              if(c==="KeyC"){if(!as.length){showToast("No open trade here",false);return;}showToast("Closing trade…",true);as.forEach(function(a){send("/close?acct="+encodeURIComponent(a)+"&sym="+encodeURIComponent(sym));});}
+              else if(c==="KeyR"){if(!as.length){showToast("No open trade here",false);return;}showToast("Reversing…",true);as.forEach(function(a){send("/reverse?acct="+encodeURIComponent(a)+"&sym="+encodeURIComponent(sym));});}
+              else if(c==="KeyF"){var seen={};liveArr.forEach(function(o){if(o.acct) seen[o.acct]=1;});var al=Object.keys(seen);showToast("Flat…",true);al.forEach(function(a){send("/flat?acct="+encodeURIComponent(a));});}
+              else{
+                var n=0,bad=0,off=e.ctrlKey?0:hk1?20:hk2?40:BE_PTS;
+                liveArr.forEach(function(o){
+                  if(o.k!=="S"||o.avg==null) return;
+                  var long=o.kk>=0,bp=long?o.avg+off:o.avg-off,wrong=curLast!=null&&(long?bp>=curLast:bp<=curLast);
+                  if(wrong){bad++;return;}
+                  n++;pend={id:o.id,px:bp,t0:Date.now(),orig:o.px};send("/move?id="+encodeURIComponent(o.id)+"&px="+bp);
+                });
+                if(n) showToast(off?"Stop to entry +"+off+" pts":"Stop to exact break even",true);else showToast(bad?(off?"Break even: price isn't "+off+" pts past your entry yet":"Break even: price isn't past your entry yet"):"No stop to move",false);
+              }
+            },true);
+            function askKey(){
+              if(document.getElementById("edgeKeyBox")) return;
+              var d=document.createElement("div");d.id="edgeKeyBox";
+              d.style.cssText="position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:99999;background:#0a1424;border:1.5px solid #4da3ff;border-radius:8px;padding:14px;color:#e8f0ff;font:14px monospace;width:min(440px,90vw);box-shadow:0 8px 30px #000a";
+              var m=document.createElement("div");m.style.marginBottom="8px";m.textContent="NinjaTrader needs your key. Open %APPDATA%\\EdgeFeed\\key.txt on this PC and paste what is inside:";d.appendChild(m);
+              var inp=document.createElement("input");inp.style.cssText="width:100%;box-sizing:border-box;padding:6px;background:#040d1a;color:#fff;border:1px solid #1a3260;font:14px monospace;margin-bottom:8px";d.appendChild(inp);
+              var b1=document.createElement("button"),b2=document.createElement("button");
+              b1.textContent="Save";b2.textContent="Cancel";
+              [b1,b2].forEach(function(b){b.style.cssText="padding:6px 14px;margin-right:8px;background:#0a1424;color:#fff;border:1.5px solid #4da3ff;border-radius:4px;font:14px monospace;cursor:pointer";d.appendChild(b);});
+              b1.onclick=function(){try{localStorage.setItem("edgeKey",inp.value.trim());}catch(e){}d.remove();};
+              b2.onclick=function(){d.remove();};
+              document.body.appendChild(d);inp.focus();
+            }
+            function doClose(acct){
+              if(Date.now()-lastClose<3000) return;
+              lastClose=Date.now();showToast("Closing trade…",true);
+              send("/close?acct="+encodeURIComponent(acct)+"&sym="+encodeURIComponent(sym));
+            }
+            var lastRev=0;
+            function doReverse(acct){
+              if(Date.now()-lastRev<3000) return;
+              lastRev=Date.now();showToast("Reversing…",true);
+              send("/reverse?acct="+encodeURIComponent(acct)+"&sym="+encodeURIComponent(sym));
+            }
+            function doCancel(id){showToast("Cancelling order…",true);send("/cancel?id="+encodeURIComponent(id));}
+            function down(px,py,ev){
+              var r=hit(px,py);if(!r) return false;
+              ev.preventDefault();ev.stopPropagation();
+              if(r.t==="x"||r.t==="r"||r.t==="c"){pressX=r;return true;}
+              var lo=null;liveArr.forEach(function(o){if(o.id===r.id) lo=o;});
+              if(!lo) return true;
+              dropGhost();
+              try{ghost=series.createPriceLine({price:lo.px+curBs,color:lo.k==="S"?"rgba(226,75,74,0.45)":"rgba(47,179,107,0.45)",lineWidth:1,lineStyle:3,axisLabelVisible:false,title:""});}catch(e){}
+              drag={id:lo.id,px:dpx(lo),orig:lo.px,moved:false};pend=null;sigD="";return true;
+            }
+            function move(py){
+              if(!drag) return;
+              var b=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(py-b.top);
+              if(p==null) return;
+              var fp=Math.max(TK,Math.round((p-curBs)/TK)*TK);
+              drag.px=+fp.toFixed(6);drag.moved=true;applyView();
+            }
+            function up(px,py){
+              if(pressX){var r=hit(px,py),pr=pressX;pressX=null;if(r&&r.t===pr.t){if(r.t==="x"&&r.acct===pr.acct) doClose(r.acct);else if(r.t==="r"&&r.acct===pr.acct) doReverse(r.acct);else if(r.t==="c"&&r.id===pr.id) doCancel(r.id);}return;}
+              if(!drag) return;
+              var d=drag;drag=null;dropGhost();
+              if(d.moved&&Math.abs(d.px-d.orig)>=TK/2){
+                // a stop must stay on the losing side of the market and a target on the winning side, or NinjaTrader would reject it
+                var lo2=null;liveArr.forEach(function(o){if(o.id===d.id) lo2=o;});
+                var badP=false,isP=!!lo2&&lo2.k==="P",isS=!!lo2&&lo2.k==="S";
+                if(curLast!=null&&lo2){
+                  if(isP) badP=lo2.buy?(lo2.stp?d.px<=curLast:d.px>=curLast):(lo2.stp?d.px>=curLast:d.px<=curLast);
+                  else{var longP=lo2.kk>=0;badP=isS?(longP?d.px>=curLast:d.px<=curLast):(longP?d.px<=curLast:d.px>=curLast);}
+                }
+                if(badP) showToast((isP?"Entry order":isS?"Stop":"Target")+" can't go there: wrong side of the market",false);
+                else{pend={id:d.id,px:d.px,t0:Date.now(),orig:d.orig};send("/move?id="+encodeURIComponent(d.id)+"&px="+encodeURIComponent(String(d.px)));}
+              }
+              applyView();setHover(hit(px,py));
+            }
+            chartDiv.addEventListener("mousemove",function(e){if(drag||pressX) return;setHover(hit(e.clientX,e.clientY));},true);
+            chartDiv.addEventListener("mouseleave",function(){if(!drag) setHover(null);});
+            cvL.addEventListener("mousedown",function(e){if(e.button===0) down(e.clientX,e.clientY,e);});
+            var wm=function(e){if(!chartDiv.isConnected){cleanup();return;}if(drag) move(e.clientY);};
+            var wu=function(e){if(drag||pressX) up(e.clientX,e.clientY);};
+            var wtm=function(e){if(!drag) return;var t=e.touches[0];if(t){lt=t;e.preventDefault();move(t.clientY);}};
+            var wte=function(e){if(!(drag||pressX)) return;var t=(e.changedTouches&&e.changedTouches[0])||lt;if(t) up(t.clientX,t.clientY);else{drag=null;pressX=null;dropGhost();applyView();}};
+            function cleanup(){if(window._edgeTk&&window._edgeTk.div===chartDiv) window._edgeTk=null;window.removeEventListener("mousemove",wm);window.removeEventListener("mouseup",wu);window.removeEventListener("touchmove",wtm);window.removeEventListener("touchend",wte);window.removeEventListener("touchcancel",wte);}
+            window.addEventListener("mousemove",wm);window.addEventListener("mouseup",wu);
+            window.addEventListener("touchmove",wtm,{passive:false});window.addEventListener("touchend",wte);window.addEventListener("touchcancel",wte);
+            chartDiv.addEventListener("touchstart",function(e){var t=e.touches[0];if(e.touches.length===1&&t){lt=t;down(t.clientX,t.clientY,e);}},{capture:true,passive:false});
+            function tick(){
+              if(!chartDiv.isConnected){clearInterval(iv);relStream();clearL();cleanup();return;}
+              var candles=getCandles();
+              if(busy||document.hidden||!candles.length) return;
+              busy=true;
+              var now=Math.floor(Date.now()/1000),ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},2500);
+              var lastU=candles[candles.length-1].u;
+              Promise.all([
+                fetch("http://127.0.0.1:7881/orders?sym="+sym+"&from="+(now-259200)+"&to="+(now+120),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("o");return r.json();}),
+                fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+Math.max(lastU-per*6,now-172800)+"&to="+(now+per),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("b");return r.json();})
+              ]).then(function(rs){
+                clearTimeout(tmo);fails=0;
+                // live = an order whose latest event is still "working"
+                var last={};
+                ((rs[0]&&rs[0].orders)||[]).forEach(function(e){var o=last[e[1]];if(!o||e[0]>=o[0]) last[e[1]]=e;});
+                var live=[];
+                // open positions (EdgeFeed): what each stop / target is worth = (price - average entry) x dollars per point x the order's contracts
+                var posL=(rs[0]&&rs[0].pos)||[];
+                Object.keys(last).forEach(function(k){
+                  var e=last[k];
+                  if(e[6]!=="W") return;
+                  var acct=String(e[1]).split("|")[0],pz=null;
+                  posL.forEach(function(q){if(q[0]===acct) pz=q;});
+                  // a long position + a sell order (or short + buy) exits the trade = stop / target; anything else is a waiting entry order
+                  var buy=e[3]==="B",exit=!!pz&&((pz[1]>0)!==buy),o;
+                  if(exit) o={k:e[2],id:e[1],px:e[4],usd:null,avg:pz[3],kk:pz[1]*pz[4]*(e[5]||pz[2]),name:e[2]==="S"?"STOP":"TARGET",acct:acct};
+                  else o={k:"P",id:e[1],px:e[4],usd:null,avg:null,kk:0,buy:buy,stp:e[2]==="S",name:(buy?"BUY ":"SELL ")+(e[2]==="S"?"STP ":"LMT ")+(e[5]||1),acct:acct};
+                  live.push(o);
+                });
+                live.sort(function(a,b){return a.px-b.px;});
+                // offset: median of (CFD close - futures close) over the latest candles both feeds have
+                var ds=[],fb=(rs[1]&&rs[1].bars)||[];
+                var cs=candles.slice(-5),htf=per>=14400;if(htf) cs.reverse();cs.forEach(function(c){if(htf&&ds.length) return;var cl=null;fb.forEach(function(k){if(k[0]>=c.u&&k[0]<c.u+per) cl=k[4];});if(cl!=null) ds.push(c.close-cl);}); // 4h and up: the basis drifts over days, so use only the newest candle that has a futures bar
+                var lastFut=null;((rs[1]&&rs[1].bars)||[]).forEach(function(k){lastFut=k[4];});
+                if(Date.now()-pushT<3000&&curLast!=null) lastFut=curLast; /* a pushed tick is newer than the polled bar close */
+                posL.forEach(function(q){
+                  var up2=lastFut==null?null:(lastFut-q[3])*q[1]*q[4]*q[2];
+                  live.push({k:"E",id:"E|"+q[0],px:q[3],kk2:q[1]*q[4]*q[2],usd:up2,name:(q[1]>0?"LONG ":"SHORT ")+q[2],acct:q[0]});
+                });
+                var _nw=Date.now();live=live.filter(function(o){return !(closing[o.acct]&&_nw-closing[o.acct]<2500);});
+                if(isFut) ds=lastFut==null?[]:[0]; // the chart is already on futures prices: no offset
+                if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;}else curLast=null; // known with or without orders: the order ticket needs them
+                if(!live.length||!ds.length){clearL();return;}
+                var accSet={};live.forEach(function(o){accSet[o.acct]=1;});multi=Object.keys(accSet).length>1;
+                liveArr=live;
+                // a move we sent: done once NinjaTrader shows the order there; after 4 s say it did not take
+                if(pend){
+                  var po=null;live.forEach(function(o){if(o.id===pend.id) po=o;});
+                  if(po&&(Math.abs(po.px-pend.px)<TK/2||(pend.orig!=null&&Math.abs(po.px-pend.orig)>=TK/2))) pend=null; /* taken: at the wanted price, or any new price (NinjaTrader rounds to the contract's own tick, e.g. NNQ 0.5) */
+                  else if(Date.now()-pend.t0>4000){if(po) showToast("NinjaTrader did not accept that move",false);pend=null;}
+                }
+                var sg=live.map(function(o){return o.k+o.px;}).join("|");
+                if(sg!==sigL||lines.length!==live.length){
+                  clearLines();sigL=sg;
+                  live.forEach(function(o){
+                    lines.push(series.createPriceLine({price:dpx(o)+curBs,color:o.k==="S"?"#e24b4a":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2fb36b",lineWidth:1,lineStyle:o.k==="P"?1:2,axisLabelVisible:true,title:""}));
+                  });
+                }
+                applyView();
+              }).catch(function(){clearTimeout(tmo);if(++fails>=3) clearL();}).then(function(){busy=false;if(want){want=false;setTimeout(tick,0);}});
+            }
+            // NinjaTrader pushes a tiny message on every order / fill (EdgeFeed /stream): re-read right away instead of waiting for the 2 s poll, which stays as a safety net
+            // one stream per page (browsers allow only ~6 connections to this address); retries every 5 s, so nothing spams while NinjaTrader is off
+            var onMsg=function(){if(!chartDiv.isConnected){relStream();return;}if(busy){want=true;}else tick();};
+            function onPx(d){var s=d.split("|");if(s[1]!==sym) return;var p=parseFloat(s[2]);if(!(p>0)) return;pushT=Date.now();curLast=p;if(!liveArr.length||raf) return;raf=requestAnimationFrame(function(){raf=0;liveArr.forEach(function(o){if(o.k==="E"&&o.kk2!=null) o.usd=(curLast-o.px)*o.kk2;});applyView();});}
+            function relStream(){if(window._edgeOnMsg===onMsg){window._edgeOnMsg=null;if(window._edgeOnPx===onPx){window._edgeOnPx=null;if(window._edgePs){try{window._edgePs.close();}catch(e){}window._edgePs=null;}}if(window._edgeEs){try{window._edgeEs.close();}catch(e){}window._edgeEs=null;}}}
+            try{
+              window._edgeOnMsg=onMsg;window._edgeOnPx=onPx;
+              // live price on its own stream (EdgeFeed /pstream): the open-trade PnL follows every tick instead of the 2 s poll
+              if(!window._edgePs) (function openPx(){
+                var e3=new EventSource("http://127.0.0.1:7881/pstream");window._edgePs=e3;
+                e3.onmessage=function(ev){var g=window._edgeOnPx;if(g&&ev.data) g(ev.data);};
+                e3.onerror=function(){try{e3.close();}catch(x){}if(window._edgePs===e3) window._edgePs=null;setTimeout(function(){if(window._edgeOnPx&&!window._edgePs) openPx();},5000);};
+              })();
+              if(!window._edgeEs) (function open(){
+                var e2=new EventSource("http://127.0.0.1:7881/stream");window._edgeEs=e2;
+                e2.onmessage=function(){var f=window._edgeOnMsg;if(f) f();};
+                e2.onerror=function(){try{e2.close();}catch(x){}if(window._edgeEs===e2) window._edgeEs=null;setTimeout(function(){if(window._edgeOnMsg&&!window._edgeEs) open();},5000);};
+              })();
+            }catch(e){}
+            iv=setInterval(tick,2000);tick();
+}
 function rangeChartTab(){
   var el=div();el.style.padding="16px 16px 8px";
   var myTok=++_chartLoadToken;
@@ -10332,7 +10623,8 @@ function rangeChartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){zb.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(zb);
     function recenter(){try{chart.priceScale("right").applyOptions({autoScale:true});var n=RB.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-(isMobile()?35:60)),to:n+8});}catch(e){_dbg(e);}}
-    var RAYS=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:"NQ",getBars:function(){return RB;},simple:true,isDead:gone});
+    var RAYS=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:"NQ",getBars:function(){return RB;},isDead:gone});
+    try{oandaFeedOpen();edgeAlertsAttach(chart,series,chartDiv,"NQ","NAS100_USD",function(){return NaN;},function(){return null;},{ray:RAYS,dead:gone,gap:function(){var b=rayBasAll().NQ;return b&&typeof b.v==="number"?b.v:null;}});}catch(e){_dbg(e);}
     (function tagLoop(){if(gone()){try{RAYS.stop();}catch(e){}return;}try{ovTags();}catch(e){}try{RAYS.draw();}catch(e){}requestAnimationFrame(tagLoop);})(); // keep the EMA tag glued to its line while the price scale rescales / the view moves
     var dtL=0;
     chartDiv.addEventListener("dblclick",function(e){if(e.target&&e.target.closest&&e.target.closest(".zoom-bar"))return;var t=performance.now();if(t-dtL<600)return;dtL=t;recenter();});
@@ -10355,13 +10647,32 @@ function rangeChartTab(){
       });
       if(window._xhairOff)setXhair(false);
       var pin=null,trackStart=null,lastTrack=null,tracked=false,dn=null,lastTap=0,down=0,multi=false,touching=false,raf=0,fx=0,fy=0;
-      function applyPin(){if(!pin)return;try{var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);if(li==null||pr==null)return;var idx=Math.max(0,Math.min(RB.length-1,Math.round(li)));chart.setCrosshairPosition(pr,RB[idx].time,series);}catch(e){_dbg(e);}}
+      // Touch: a plus chip sits on the pinned crosshair's price line, next to the price axis. Tap it to open the alert menu at that price.
+      document.querySelectorAll(".xh-alert-chip").forEach(function(n){n.remove();}); // the chart is rebuilt on every symbol / timeframe change: drop the previous chip
+      var chip=document.createElement("button");
+      chip.className="xh-alert-chip";chip.type="button";chip.setAttribute("aria-label","Alerts at crosshair price");
+      chip.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+      chip.style.cssText="position:absolute;right:0;top:0;width:28px;height:28px;margin:-14px 0 0 0;padding:0;border:0;border-radius:50%;background:#2f80ff;color:#fff;display:none;align-items:center;justify-content:center;z-index:9;touch-action:manipulation;-webkit-tap-highlight-color:transparent;box-shadow:0 1px 4px rgba(0,0,0,.45);cursor:pointer;";
+      ["pointerdown","mousedown","touchstart","dblclick","wheel"].forEach(function(ev){chip.addEventListener(ev,function(e){e.stopPropagation();},{passive:true});});
+      chip.addEventListener("click",function(e){
+        e.stopPropagation();
+        if(!pin) return;
+        var pr=null;try{pr=series.coordinateToPrice(pin.y);}catch(er){}
+        try{if(_al.att&&_al.att.chart===chart&&_al.att.openAtPrice) _al.att.openAtPrice(pr);}catch(er){_dbg(er);}
+      });
+      chartDiv.appendChild(chip);
+      function placeChip(){
+        if(!pin||window._xhairOff){chip.style.display="none";return;}
+        var w=0;try{w=chart.priceScale("right").width()||0;}catch(er){}
+        chip.style.right=(w+8)+"px";chip.style.top=pin.y+"px";chip.style.display="flex";
+      }
+      function applyPin(){if(!pin){chip.style.display="none";return;}try{var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);if(li==null||pr==null)return;var idx=Math.max(0,Math.min(RB.length-1,Math.round(li)));chart.setCrosshairPosition(pr,RB[idx].time,series);}catch(e){_dbg(e);}placeChip();}
       function followFinger(){raf=0;if(!touching||multi||!pin)return;var r=chartDiv.getBoundingClientRect();pin={x:fx-r.left,y:fy-r.top};applyPin();}
       function queueFollow(e){fx=e.clientX;fy=e.clientY;if(!raf)raf=requestAnimationFrame(followFinger);}
       function flipLines(){
         window._xhairOff=!window._xhairOff;
         try{if(State.chart_link&&_edgeLinkBC)_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xhoff",off:!!window._xhairOff});}catch(e){}
-        requestAnimationFrame(function(){setXhair(!window._xhairOff);if(window._xhairOff){try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}}});
+        requestAnimationFrame(function(){setXhair(!window._xhairOff);if(window._xhairOff){try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}}placeChip();});
       }
       chart.subscribeCrosshairMove(function(pm){ // the library's own long-press tracking: remember where the crosshair is
         if(!dn||!dn.touch||!pm||!pm.point||pm.time===undefined||!pm.sourceEvent)return;
@@ -10424,12 +10735,25 @@ function rangeChartTab(){
       watermark:{visible:true,text:"NQ",fontSize:isMobile()?60:110,fontFamily:"Courier New,monospace",color:"rgba(255,255,255,0.07)",horzAlign:"center",vertAlign:"center"},
       crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
       rightPriceScale:{borderColor:"#1a3260",minimumWidth:52},
+      trackingMode:{exitMode:LightweightCharts.TrackingModeExitMode.OnTouchEnd},
       timeScale:{borderColor:"#1a3260",rightOffset:8,timeVisible:true,secondsVisible:false},
       handleScale:{axisDoubleClickReset:{time:false,price:false}},
+      localization:{timeFormatter:function(tm){var d=new Date(tm*1000),z=function(n){return (n<10?"0":"")+n;};return ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d.getUTCDay()]+" "+d.getUTCDate()+" "+["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getUTCMonth()]+" '"+z(d.getUTCFullYear()%100)+"  "+z(d.getUTCHours())+":"+z(d.getUTCMinutes());}},
     });
     series=chart.addCandlestickSeries({upColor:"#00e676",downColor:"#ff4444",borderUpColor:"#00e676",borderDownColor:"#ff4444",wickUpColor:"#00e676",wickDownColor:"#ff4444",priceFormat:{type:"price",precision:2,minMove:0.25}});
     series.setData(bars);
     ovRefresh();ovUi();
+    if(!isMobile()){
+      try{edgeOrdersAttach(chart,series,chartDiv,"NQ",300,function(){return RB.length?[{u:lastRawT,close:RB[RB.length-1].close}]:[];},true);}catch(e){_dbg(e);}
+      var arrows=function(e){ // Left/Right pan (Shift = 5 bars), as on the other timeframes
+        if(gone()){document.removeEventListener("keydown",arrows);return;}
+        if((e.key!=="ArrowLeft"&&e.key!=="ArrowRight")||e.ctrlKey||e.metaKey||e.altKey) return;
+        var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return;
+        var lk=document.getElementById("edge-lock");if(lk&&getComputedStyle(lk).display!=="none") return;
+        try{var ts=chart.timeScale();ts.scrollToPosition(ts.scrollPosition()+(e.shiftKey?5:1)*(e.key==="ArrowLeft"?-1:1),false);e.preventDefault();}catch(err){_dbg(err);}
+      };
+      document.addEventListener("keydown",arrows);
+    }
     try{edgeMeasureAttach(chart,series,chartDiv,sym,function(a,b){function t(l){var r=RB[Math.max(0,Math.min(RB.length-1,l))];return r?r.time:0;}return t(b)-t(a);});}catch(e){_dbg(e);}
     var n=bars.length;try{chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-(isMobile()?35:60)),to:n+8});}catch(e){_dbg(e);}
     try{new ResizeObserver(function(){chart.applyOptions({width:chartDiv.clientWidth,height:chartDiv.clientHeight});}).observe(chartDiv);}catch(e){_dbg(e);}
@@ -12280,288 +12604,7 @@ function chartTab(){
 
           // ── red line where the futures contract stops trading (expiry / roll day); only on charts that have a futures contract ──
           /* roll / expiry lines now drawn below, outside the trades block */
-          (function(){
-            if(focusTs||monthlyFetch||["ES","NQ","CL","GC","NG"].indexOf(sym)<0||!/^(M2|M5|M15|M30|H1|H4|H8|D|W)$/.test(gran)) return;
-            var es=null,want=false;var per=periodSec,lines=[],sigL="",busy=false,fails=0,iv=null,labs=[],liveArr=[],curBs=0,sigD="";
-            var TK=({ES:0.25,NQ:0.25,CL:0.01,GC:0.1,NG:0.001})[sym]||0.25;try{var _sp=ntSpecs()[sym];if(_sp&&_sp.tick>0) TK=_sp.tick;}catch(e){}
-            var closing={};var drag=null,pend=null,toast=null,hoverId="",lastClose=0,rects=[],pressX=null,ghost=null,lt=null;var pushT=0,raf=0;var curLast=null,multi=false,lastHk=0,BE_PTS=10; // Alt+E puts the stop this many points past your entry
-            function clearLines(){lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];sigL="";}
-            function clearL(){clearLines();labs=[];liveArr=[];rects=[];drag=null;pend=null;dropGhost();sigD="";}
-            function dropGhost(){if(ghost){try{series.removePriceLine(ghost);}catch(e){}ghost=null;}}
-            function showToast(msg,ok){toast={msg:msg,ok:ok};sigD="";setTimeout(function(){toast=null;sigD="";},4000);}
-            // what the order ticket (trade panel script) needs from this chart: pointer y <-> futures price (the CFD candles minus the live basis), the futures last price, the tick
-            window._edgeTk={sym:sym,div:chartDiv,tk:TK,
-              fut:function(y){var p=series.coordinateToPrice(y);return p==null?null:Math.max(TK,Math.round((p-curBs)/TK)*TK);},
-              toFut:function(p){return p==null?null:Math.max(TK,Math.round((p-curBs)/TK)*TK);},
-              y:function(fp){return series.priceToCoordinate(fp+curBs);},
-              last:function(){return curLast;},
-              axisW:function(){try{return chart.priceScale("right").width()||70;}catch(e){return 70;}}};
-            // the futures price an order is drawn at: under the pointer while dragging, the dropped price while NinjaTrader catches up, else NinjaTrader's
-            function dpx(o){if(drag&&drag.id===o.id) return drag.px;if(pend&&pend.id===o.id) return pend.px;return o.px;}
-            function applyView(){
-              labs=liveArr.map(function(o){var px=dpx(o);return {k:o.k,id:o.id,p:px+curBs,usd:o.k==="E"?o.usd:(o.avg==null?null:(px-o.avg)*o.kk),name:(multi?o.acct+" ":"")+o.name,acct:o.acct};});
-              liveArr.forEach(function(o,i){if(lines[i]){try{lines[i].applyOptions({price:dpx(o)+curBs});}catch(e){}}});
-              sigD="";
-            }
-            // labels are drawn on a canvas so the dollar amount can be green / red; the price lines only carry the price on the axis
-            var cvL=document.createElement("canvas");
-            cvL.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:6;";
-            chartDiv.appendChild(cvL);
-            (function drawL(){
-              if(!chartDiv.isConnected||!cvL.isConnected) return;
-              try{
-                var W=chartDiv.clientWidth,H=chartDiv.clientHeight,dpr=window.devicePixelRatio||1,it=[],sg=W+"x"+H+"|"+hoverId+"|"+(toast?toast.msg:"")+"|"+(drag?"d":"")+"|"+multi;
-                labs.forEach(function(o){var y=series.priceToCoordinate(o.p);if(y!=null){it.push({o:o,y:y});sg+="|"+Math.round(y)+o.name+(o.usd==null?"":Math.round(o.usd*100));}});
-                if(sg!==sigD){
-                  sigD=sg;
-                  if(cvL.width!==Math.round(W*dpr)||cvL.height!==Math.round(H*dpr)){cvL.width=Math.round(W*dpr);cvL.height=Math.round(H*dpr);}
-                  var cx=cvL.getContext("2d");cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
-                  var ph=28;try{ph=chart.timeScale().height()||28;}catch(e2){}
-                  cx.save();cx.beginPath();cx.rect(0,0,W,Math.max(0,H-ph));cx.clip();
-                  cx.font="500 14px monospace";cx.textBaseline="middle";
-                  function plate(x,y,w,acc){cx.fillStyle="#0a1424";cx.fillRect(x,y,w,24);cx.lineWidth=1.5;cx.strokeStyle=acc;cx.strokeRect(x+0.75,y+0.75,w-1.5,22.5);cx.fillStyle=acc;cx.fillRect(x,y,6,24);}
-                  // stop / target / waiting-order labels share one fixed width on the left; the entry chip sits right beside them so it never covers a stop
-                  var pm=multi?(it.reduce(function(m,r){return r.o.acct&&r.o.acct.length>m.length?r.o.acct:m;},"")+" "):"";
-                  var hasP=it.some(function(r){return r.o.k==="P";}),hasST=it.some(function(r){return r.o.k!=="E";});
-                  var lw=Math.ceil(cx.measureText(pm+"TARGET   +$9999.00").width)+52;
-                  if(hasP) lw=Math.max(lw,Math.ceil(cx.measureText(pm+"BUY LMT 9   waiting to fill").width)+36);
-                  var ex=12+(hasST?lw+10+(hasP?30:0):0);
-                  // push labels apart so none overlap (not while a drag is in progress, so the dragged label stays under the pointer)
-                  function spread(arr){arr.sort(function(a,b){return a.y-b.y;});for(var si=0;si<arr.length;si++){var v=arr[si].y;if(!drag&&si>0&&v<arr[si-1].ly+28) v=arr[si-1].ly+28;arr[si].ly=v;}}
-                  spread(it.filter(function(r){return r.o.k!=="E";}));spread(it.filter(function(r){return r.o.k==="E";}));
-                  function xbtn(xx,y,hot){cx.fillStyle=hot?"#4a1c24":"#0a1424";cx.fillRect(xx,y,26,24);cx.lineWidth=1.5;cx.strokeStyle="#ff8a8a";cx.strokeRect(xx+0.75,y+0.75,24.5,22.5);cx.strokeStyle="#ffffff";cx.lineWidth=2;cx.lineCap="round";cx.beginPath();cx.moveTo(xx+8,y+7);cx.lineTo(xx+18,y+17);cx.moveTo(xx+18,y+7);cx.lineTo(xx+8,y+17);cx.stroke();cx.lineCap="butt";}
-                  function rbtn(xx,y,hot){cx.fillStyle=hot?"#4a3410":"#0a1424";cx.fillRect(xx,y,26,24);cx.lineWidth=1.5;cx.strokeStyle="#ffb15c";cx.strokeRect(xx+0.75,y+0.75,24.5,22.5);cx.strokeStyle="#ffffff";cx.lineWidth=2;cx.lineCap="round";cx.lineJoin="round";cx.beginPath();cx.moveTo(xx+9,y+17);cx.lineTo(xx+9,y+7);cx.moveTo(xx+6,y+10);cx.lineTo(xx+9,y+7);cx.lineTo(xx+12,y+10);cx.moveTo(xx+17,y+7);cx.lineTo(xx+17,y+17);cx.moveTo(xx+14,y+14);cx.lineTo(xx+17,y+17);cx.lineTo(xx+20,y+14);cx.stroke();cx.lineCap="butt";cx.lineJoin="miter";}
-                  rects=[];
-                  it.forEach(function(r){
-                    var o=r.o,ly=r.ly,acc=o.k==="S"?"#ff4d4d":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2ee67a",usd=o.usd,txt2=usd==null?"":"   "+(usd>=0?"+":"−")+"$"+Math.abs(Math.round(usd*100)/100).toFixed(2);
-                    var w1=cx.measureText(o.name).width,w2=txt2?cx.measureText(txt2).width:0,y=ly-12,x=o.k==="E"?ex:12,bw=o.k==="E"?w1+w2+26:lw,vis=ly>0&&ly<H-ph;
-                    plate(x,y,bw,acc);
-                    cx.fillStyle="#ffffff";cx.textAlign="left";cx.fillText(o.name,x+14,ly);
-                    if(txt2){cx.fillStyle=usd>=0?"#5cf59a":"#ff8a8a";cx.fillText(txt2,x+14+w1,ly);}
-                    if(o.k==="E"){
-                      // X: close this account's trade in one click
-                      var rx=x+bw+4,xx=rx+30;rbtn(rx,y,hoverId==="R|"+o.acct);xbtn(xx,y,hoverId==="X|"+o.acct);
-                      if(vis){rects.push({t:"r",x:rx,y:y,w:26,h:24,acct:o.acct});rects.push({t:"x",x:xx,y:y,w:26,h:24,acct:o.acct});}
-                      if(vis&&hoverId==="R|"+o.acct){
-                        var pm=/^(LONG|SHORT) (\d+)/.exec(o.name),tip=pm?"Reverse: close "+pm[1].toLowerCase()+", go "+(pm[1]==="LONG"?"short":"long")+" "+pm[2]:"Reverse position";
-                        var tw2=cx.measureText(tip).width+20;plate(rx,y-30,tw2,"#ff8c00");cx.fillStyle="#ffb15c";cx.textAlign="left";cx.fillText(tip,rx+10,y-18);
-                      }
-                    }else if(o.k==="P"){
-                      // a waiting entry order: label drags to move it, its own X cancels just this order
-                      cx.fillStyle="#ebcb9c";cx.fillText("   waiting to fill",x+14+w1,ly);
-                      var cxx=x+bw+4;xbtn(cxx,y,hoverId==="C|"+o.id);
-                      if(vis){rects.push({t:"o",x:x,y:y,w:bw,h:24,id:o.id});rects.push({t:"c",x:cxx,y:y,w:26,h:24,id:o.id});}
-                    }else{
-                      // three-line grip: "drag me"
-                      var busyG=drag&&drag.id===o.id;
-                      cx.strokeStyle=busyG?"#ffffff":"#888780";cx.lineWidth=1.5;cx.lineCap="round";cx.beginPath();
-                      for(var gi=0;gi<3;gi++){cx.moveTo(x+bw-24,y+7+gi*5);cx.lineTo(x+bw-8,y+7+gi*5);}
-                      cx.stroke();cx.lineCap="butt";
-                      if(vis) rects.push({t:"o",x:x,y:y,w:bw,h:24,id:o.id});
-                    }
-                  });
-                  if(toast){
-                    var tm=toast.msg;while(tm.length>8&&cx.measureText(tm).width>W-60) tm=tm.slice(0,-2)+"…";
-                    var tw=cx.measureText(tm).width+28,tx=Math.max(8,(W-tw)/2);
-                    plate(tx,36,tw,toast.ok?"#2ee67a":"#ff4d4d");cx.fillStyle="#ffffff";cx.textAlign="left";cx.fillText(tm,tx+14,48);
-                  }
-                  cx.restore();
-                }
-              }catch(e){}
-              requestAnimationFrame(drawL);
-            })();
-            // ── pointer handling: hit-test the label boxes; only while the pointer is over one does the canvas take the mouse (so the chart still pans everywhere else) ──
-            function hit(px,py){var b=chartDiv.getBoundingClientRect(),x=px-b.left,y=py-b.top;for(var i=rects.length-1;i>=0;i--){var r=rects[i];if(x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h) return r;}return null;}
-            function setHover(r){var id=r?(r.t==="x"?"X|"+r.acct:r.t==="r"?"R|"+r.acct:r.t==="c"?"C|"+r.id:r.id):"";if(id!==hoverId){hoverId=id;sigD="";}cvL.style.pointerEvents=r?"auto":"none";cvL.style.cursor=r?(r.t==="x"||r.t==="r"||r.t==="c"?"pointer":"ns-resize"):"";}
-            function send(path){
-              var cm=/^\/(close|flat)\?acct=([^&]*)/.exec(path),rm=/^\/reverse\?acct=([^&]*)/.exec(path);
-              var k="";try{k=localStorage.getItem("edgeKey")||"";}catch(e){}
-              fetch("http://127.0.0.1:7881"+path+(k?"&k="+encodeURIComponent(k):""),{method:"POST"}).then(function(r){return r.json().catch(function(){return {ok:false,err:"bad answer from the NinjaTrader link"};});}).then(function(j){
-                if(!j||!j.ok){var m=(j&&j.err)||"NinjaTrader link refused";showToast(/blocked/.test(m)?"Needs your key (see the box)":(m.length>70?m.slice(0,70)+"…":m),false);if(/blocked/.test(m)) askKey();pend=null;applyView();return;}
-                // EdgeFeed waits for the fill: only when it says the account is flat do the stop, target and position come off the chart (instantly); otherwise they stay
-                if(cm&&j.flat===true){var cac=decodeURIComponent(cm[2]);closing[cac]=Date.now();liveArr=liveArr.filter(function(o){return o.acct!==cac;});clearLines();applyView();}
-                if(rm){
-                  if(j.rev===true){var rac=decodeURIComponent(rm[1]);liveArr=liveArr.filter(function(o){return o.acct!==rac;});clearLines();applyView();showToast("Reversed to "+String(j.side||"").toLowerCase()+" "+(j.qty||"")+(j.br?" with stop and target":""),true);}
-                  else showToast("Reverse not confirmed: check NinjaTrader (the old stop and target were cancelled)",false);
-                }
-                (rm?[0,60,150,350,700,1300]:[120,350,700,1300]).forEach(function(ms){setTimeout(tick,ms);}); // NinjaTrader just acted: re-read now instead of waiting for the 2 s poll
-              }).catch(function(){showToast("Can't reach EdgeFeed in NinjaTrader",false);pend=null;applyView();});
-            }
-            // ── hotkeys: Alt+C close this trade, Alt+R reverse it, Alt+E stop to entry +10, Alt+1 / Alt+2 stop to entry +20 / +40, Ctrl+E stop to exact break even, Alt+F flatten the account(s) ──
-            function accts(){var a={};liveArr.forEach(function(o){if(o.k==="E"&&o.acct) a[o.acct]=1;});return Object.keys(a);}
-            window.addEventListener("keydown",function(e){
-              if(e.metaKey||e.repeat||(e.altKey===e.ctrlKey)) return; // Alt+C/R/E/F, or Ctrl+E (exact break even)
-              var c=e.code,tg=e.target,tn=tg&&tg.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||(tg&&tg.isContentEditable)) return;
-              var hk1=e.altKey&&(c==="Digit1"||c==="Numpad1"),hk2=e.altKey&&(c==="Digit2"||c==="Numpad2"); // Alt+1 / Alt+2: stop to entry +20 / +40 pts
-              if(e.ctrlKey?c!=="KeyE":(c!=="KeyC"&&c!=="KeyE"&&c!=="KeyF"&&c!=="KeyR"&&!hk1&&!hk2)) return;
-              if(!liveArr.length) return;
-              e.preventDefault();
-              var now=Date.now();if(now-lastHk<1500) return;lastHk=now;
-              var as=accts();
-              if(c==="KeyC"){if(!as.length){showToast("No open trade here",false);return;}showToast("Closing trade…",true);as.forEach(function(a){send("/close?acct="+encodeURIComponent(a)+"&sym="+encodeURIComponent(sym));});}
-              else if(c==="KeyR"){if(!as.length){showToast("No open trade here",false);return;}showToast("Reversing…",true);as.forEach(function(a){send("/reverse?acct="+encodeURIComponent(a)+"&sym="+encodeURIComponent(sym));});}
-              else if(c==="KeyF"){var seen={};liveArr.forEach(function(o){if(o.acct) seen[o.acct]=1;});var al=Object.keys(seen);showToast("Flat…",true);al.forEach(function(a){send("/flat?acct="+encodeURIComponent(a));});}
-              else{
-                var n=0,bad=0,off=e.ctrlKey?0:hk1?20:hk2?40:BE_PTS;
-                liveArr.forEach(function(o){
-                  if(o.k!=="S"||o.avg==null) return;
-                  var long=o.kk>=0,bp=long?o.avg+off:o.avg-off,wrong=curLast!=null&&(long?bp>=curLast:bp<=curLast);
-                  if(wrong){bad++;return;}
-                  n++;pend={id:o.id,px:bp,t0:Date.now(),orig:o.px};send("/move?id="+encodeURIComponent(o.id)+"&px="+bp);
-                });
-                if(n) showToast(off?"Stop to entry +"+off+" pts":"Stop to exact break even",true);else showToast(bad?(off?"Break even: price isn't "+off+" pts past your entry yet":"Break even: price isn't past your entry yet"):"No stop to move",false);
-              }
-            },true);
-            function askKey(){
-              if(document.getElementById("edgeKeyBox")) return;
-              var d=document.createElement("div");d.id="edgeKeyBox";
-              d.style.cssText="position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:99999;background:#0a1424;border:1.5px solid #4da3ff;border-radius:8px;padding:14px;color:#e8f0ff;font:14px monospace;width:min(440px,90vw);box-shadow:0 8px 30px #000a";
-              var m=document.createElement("div");m.style.marginBottom="8px";m.textContent="NinjaTrader needs your key. Open %APPDATA%\\EdgeFeed\\key.txt on this PC and paste what is inside:";d.appendChild(m);
-              var inp=document.createElement("input");inp.style.cssText="width:100%;box-sizing:border-box;padding:6px;background:#040d1a;color:#fff;border:1px solid #1a3260;font:14px monospace;margin-bottom:8px";d.appendChild(inp);
-              var b1=document.createElement("button"),b2=document.createElement("button");
-              b1.textContent="Save";b2.textContent="Cancel";
-              [b1,b2].forEach(function(b){b.style.cssText="padding:6px 14px;margin-right:8px;background:#0a1424;color:#fff;border:1.5px solid #4da3ff;border-radius:4px;font:14px monospace;cursor:pointer";d.appendChild(b);});
-              b1.onclick=function(){try{localStorage.setItem("edgeKey",inp.value.trim());}catch(e){}d.remove();};
-              b2.onclick=function(){d.remove();};
-              document.body.appendChild(d);inp.focus();
-            }
-            function doClose(acct){
-              if(Date.now()-lastClose<3000) return;
-              lastClose=Date.now();showToast("Closing trade…",true);
-              send("/close?acct="+encodeURIComponent(acct)+"&sym="+encodeURIComponent(sym));
-            }
-            var lastRev=0;
-            function doReverse(acct){
-              if(Date.now()-lastRev<3000) return;
-              lastRev=Date.now();showToast("Reversing…",true);
-              send("/reverse?acct="+encodeURIComponent(acct)+"&sym="+encodeURIComponent(sym));
-            }
-            function doCancel(id){showToast("Cancelling order…",true);send("/cancel?id="+encodeURIComponent(id));}
-            function down(px,py,ev){
-              var r=hit(px,py);if(!r) return false;
-              ev.preventDefault();ev.stopPropagation();
-              if(r.t==="x"||r.t==="r"||r.t==="c"){pressX=r;return true;}
-              var lo=null;liveArr.forEach(function(o){if(o.id===r.id) lo=o;});
-              if(!lo) return true;
-              dropGhost();
-              try{ghost=series.createPriceLine({price:lo.px+curBs,color:lo.k==="S"?"rgba(226,75,74,0.45)":"rgba(47,179,107,0.45)",lineWidth:1,lineStyle:3,axisLabelVisible:false,title:""});}catch(e){}
-              drag={id:lo.id,px:dpx(lo),orig:lo.px,moved:false};pend=null;sigD="";return true;
-            }
-            function move(py){
-              if(!drag) return;
-              var b=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(py-b.top);
-              if(p==null) return;
-              var fp=Math.max(TK,Math.round((p-curBs)/TK)*TK);
-              drag.px=+fp.toFixed(6);drag.moved=true;applyView();
-            }
-            function up(px,py){
-              if(pressX){var r=hit(px,py),pr=pressX;pressX=null;if(r&&r.t===pr.t){if(r.t==="x"&&r.acct===pr.acct) doClose(r.acct);else if(r.t==="r"&&r.acct===pr.acct) doReverse(r.acct);else if(r.t==="c"&&r.id===pr.id) doCancel(r.id);}return;}
-              if(!drag) return;
-              var d=drag;drag=null;dropGhost();
-              if(d.moved&&Math.abs(d.px-d.orig)>=TK/2){
-                // a stop must stay on the losing side of the market and a target on the winning side, or NinjaTrader would reject it
-                var lo2=null;liveArr.forEach(function(o){if(o.id===d.id) lo2=o;});
-                var badP=false,isP=!!lo2&&lo2.k==="P",isS=!!lo2&&lo2.k==="S";
-                if(curLast!=null&&lo2){
-                  if(isP) badP=lo2.buy?(lo2.stp?d.px<=curLast:d.px>=curLast):(lo2.stp?d.px>=curLast:d.px<=curLast);
-                  else{var longP=lo2.kk>=0;badP=isS?(longP?d.px>=curLast:d.px<=curLast):(longP?d.px<=curLast:d.px>=curLast);}
-                }
-                if(badP) showToast((isP?"Entry order":isS?"Stop":"Target")+" can't go there: wrong side of the market",false);
-                else{pend={id:d.id,px:d.px,t0:Date.now(),orig:d.orig};send("/move?id="+encodeURIComponent(d.id)+"&px="+encodeURIComponent(String(d.px)));}
-              }
-              applyView();setHover(hit(px,py));
-            }
-            chartDiv.addEventListener("mousemove",function(e){if(drag||pressX) return;setHover(hit(e.clientX,e.clientY));},true);
-            chartDiv.addEventListener("mouseleave",function(){if(!drag) setHover(null);});
-            cvL.addEventListener("mousedown",function(e){if(e.button===0) down(e.clientX,e.clientY,e);});
-            var wm=function(e){if(!chartDiv.isConnected){cleanup();return;}if(drag) move(e.clientY);};
-            var wu=function(e){if(drag||pressX) up(e.clientX,e.clientY);};
-            var wtm=function(e){if(!drag) return;var t=e.touches[0];if(t){lt=t;e.preventDefault();move(t.clientY);}};
-            var wte=function(e){if(!(drag||pressX)) return;var t=(e.changedTouches&&e.changedTouches[0])||lt;if(t) up(t.clientX,t.clientY);else{drag=null;pressX=null;dropGhost();applyView();}};
-            function cleanup(){if(window._edgeTk&&window._edgeTk.div===chartDiv) window._edgeTk=null;window.removeEventListener("mousemove",wm);window.removeEventListener("mouseup",wu);window.removeEventListener("touchmove",wtm);window.removeEventListener("touchend",wte);window.removeEventListener("touchcancel",wte);}
-            window.addEventListener("mousemove",wm);window.addEventListener("mouseup",wu);
-            window.addEventListener("touchmove",wtm,{passive:false});window.addEventListener("touchend",wte);window.addEventListener("touchcancel",wte);
-            chartDiv.addEventListener("touchstart",function(e){var t=e.touches[0];if(e.touches.length===1&&t){lt=t;down(t.clientX,t.clientY,e);}},{capture:true,passive:false});
-            function tick(){
-              if(!chartDiv.isConnected){clearInterval(iv);relStream();clearL();cleanup();return;}
-              if(busy||document.hidden||!candles.length) return;
-              busy=true;
-              var now=Math.floor(Date.now()/1000),ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},2500);
-              var lastU=candles[candles.length-1].u;
-              Promise.all([
-                fetch("http://127.0.0.1:7881/orders?sym="+sym+"&from="+(now-259200)+"&to="+(now+120),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("o");return r.json();}),
-                fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+Math.max(lastU-per*6,now-172800)+"&to="+(now+per),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("b");return r.json();})
-              ]).then(function(rs){
-                clearTimeout(tmo);fails=0;
-                // live = an order whose latest event is still "working"
-                var last={};
-                ((rs[0]&&rs[0].orders)||[]).forEach(function(e){var o=last[e[1]];if(!o||e[0]>=o[0]) last[e[1]]=e;});
-                var live=[];
-                // open positions (EdgeFeed): what each stop / target is worth = (price - average entry) x dollars per point x the order's contracts
-                var posL=(rs[0]&&rs[0].pos)||[];
-                Object.keys(last).forEach(function(k){
-                  var e=last[k];
-                  if(e[6]!=="W") return;
-                  var acct=String(e[1]).split("|")[0],pz=null;
-                  posL.forEach(function(q){if(q[0]===acct) pz=q;});
-                  // a long position + a sell order (or short + buy) exits the trade = stop / target; anything else is a waiting entry order
-                  var buy=e[3]==="B",exit=!!pz&&((pz[1]>0)!==buy),o;
-                  if(exit) o={k:e[2],id:e[1],px:e[4],usd:null,avg:pz[3],kk:pz[1]*pz[4]*(e[5]||pz[2]),name:e[2]==="S"?"STOP":"TARGET",acct:acct};
-                  else o={k:"P",id:e[1],px:e[4],usd:null,avg:null,kk:0,buy:buy,stp:e[2]==="S",name:(buy?"BUY ":"SELL ")+(e[2]==="S"?"STP ":"LMT ")+(e[5]||1),acct:acct};
-                  live.push(o);
-                });
-                live.sort(function(a,b){return a.px-b.px;});
-                // offset: median of (CFD close - futures close) over the latest candles both feeds have
-                var ds=[],fb=(rs[1]&&rs[1].bars)||[];
-                var cs=candles.slice(-5),htf=per>=14400;if(htf) cs.reverse();cs.forEach(function(c){if(htf&&ds.length) return;var cl=null;fb.forEach(function(k){if(k[0]>=c.u&&k[0]<c.u+per) cl=k[4];});if(cl!=null) ds.push(c.close-cl);}); // 4h and up: the basis drifts over days, so use only the newest candle that has a futures bar
-                var lastFut=null;((rs[1]&&rs[1].bars)||[]).forEach(function(k){lastFut=k[4];});
-                if(Date.now()-pushT<3000&&curLast!=null) lastFut=curLast; /* a pushed tick is newer than the polled bar close */
-                posL.forEach(function(q){
-                  var up2=lastFut==null?null:(lastFut-q[3])*q[1]*q[4]*q[2];
-                  live.push({k:"E",id:"E|"+q[0],px:q[3],kk2:q[1]*q[4]*q[2],usd:up2,name:(q[1]>0?"LONG ":"SHORT ")+q[2],acct:q[0]});
-                });
-                var _nw=Date.now();live=live.filter(function(o){return !(closing[o.acct]&&_nw-closing[o.acct]<2500);});
-                if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;}else curLast=null; // known with or without orders: the order ticket needs them
-                if(!live.length||!ds.length){clearL();return;}
-                var accSet={};live.forEach(function(o){accSet[o.acct]=1;});multi=Object.keys(accSet).length>1;
-                liveArr=live;
-                // a move we sent: done once NinjaTrader shows the order there; after 4 s say it did not take
-                if(pend){
-                  var po=null;live.forEach(function(o){if(o.id===pend.id) po=o;});
-                  if(po&&(Math.abs(po.px-pend.px)<TK/2||(pend.orig!=null&&Math.abs(po.px-pend.orig)>=TK/2))) pend=null; /* taken: at the wanted price, or any new price (NinjaTrader rounds to the contract's own tick, e.g. NNQ 0.5) */
-                  else if(Date.now()-pend.t0>4000){if(po) showToast("NinjaTrader did not accept that move",false);pend=null;}
-                }
-                var sg=live.map(function(o){return o.k+o.px;}).join("|");
-                if(sg!==sigL||lines.length!==live.length){
-                  clearLines();sigL=sg;
-                  live.forEach(function(o){
-                    lines.push(series.createPriceLine({price:dpx(o)+curBs,color:o.k==="S"?"#e24b4a":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2fb36b",lineWidth:1,lineStyle:o.k==="P"?1:2,axisLabelVisible:true,title:""}));
-                  });
-                }
-                applyView();
-              }).catch(function(){clearTimeout(tmo);if(++fails>=3) clearL();}).then(function(){busy=false;if(want){want=false;setTimeout(tick,0);}});
-            }
-            // NinjaTrader pushes a tiny message on every order / fill (EdgeFeed /stream): re-read right away instead of waiting for the 2 s poll, which stays as a safety net
-            // one stream per page (browsers allow only ~6 connections to this address); retries every 5 s, so nothing spams while NinjaTrader is off
-            var onMsg=function(){if(!chartDiv.isConnected){relStream();return;}if(busy){want=true;}else tick();};
-            function onPx(d){var s=d.split("|");if(s[1]!==sym) return;var p=parseFloat(s[2]);if(!(p>0)) return;pushT=Date.now();curLast=p;if(!liveArr.length||raf) return;raf=requestAnimationFrame(function(){raf=0;liveArr.forEach(function(o){if(o.k==="E"&&o.kk2!=null) o.usd=(curLast-o.px)*o.kk2;});applyView();});}
-            function relStream(){if(window._edgeOnMsg===onMsg){window._edgeOnMsg=null;if(window._edgeOnPx===onPx){window._edgeOnPx=null;if(window._edgePs){try{window._edgePs.close();}catch(e){}window._edgePs=null;}}if(window._edgeEs){try{window._edgeEs.close();}catch(e){}window._edgeEs=null;}}}
-            try{
-              window._edgeOnMsg=onMsg;window._edgeOnPx=onPx;
-              // live price on its own stream (EdgeFeed /pstream): the open-trade PnL follows every tick instead of the 2 s poll
-              if(!window._edgePs) (function openPx(){
-                var e3=new EventSource("http://127.0.0.1:7881/pstream");window._edgePs=e3;
-                e3.onmessage=function(ev){var g=window._edgeOnPx;if(g&&ev.data) g(ev.data);};
-                e3.onerror=function(){try{e3.close();}catch(x){}if(window._edgePs===e3) window._edgePs=null;setTimeout(function(){if(window._edgeOnPx&&!window._edgePs) openPx();},5000);};
-              })();
-              if(!window._edgeEs) (function open(){
-                var e2=new EventSource("http://127.0.0.1:7881/stream");window._edgeEs=e2;
-                e2.onmessage=function(){var f=window._edgeOnMsg;if(f) f();};
-                e2.onerror=function(){try{e2.close();}catch(x){}if(window._edgeEs===e2) window._edgeEs=null;setTimeout(function(){if(window._edgeOnMsg&&!window._edgeEs) open();},5000);};
-              })();
-            }catch(e){}
-            iv=setInterval(tick,2000);tick();
-          })();
+          if(!(focusTs||monthlyFetch||["ES","NQ","CL","GC","NG"].indexOf(sym)<0||!/^(M2|M5|M15|M30|H1|H4|H8|D|W)$/.test(gran))) edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,function(){return candles;},false);
           layers.forEach(function(l){l.s.setData(l.data);});
           applyTradeVisibility=function(){layers.forEach(function(l){l.s.setMarkers(showTrades?l.markers:[]);});if(!showTrades)tip.style.display="none";};
           layers.forEach(function(l){l.s.setMarkers(showTrades?l.markers:[]);});
