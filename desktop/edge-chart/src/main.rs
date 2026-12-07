@@ -3938,7 +3938,13 @@ impl eframe::App for App {
                     lo = c - half;
                     hi = c + half;
                     self.manual = Some((lo, hi));
-                } // dragging the chart body only moves time (like the web chart); price is moved/stretched from the price axis
+                } else if self.drag_mode == 1 && self.manual.is_some() {
+                    // price range already stretched (manual): dragging the chart body also moves price, like the web chart; auto-fit still only moves time
+                    let k = (hi - lo) / plot.height() as f64;
+                    lo += dy as f64 * k;
+                    hi += dy as f64 * k;
+                    self.manual = Some((lo, hi));
+                }
             }
             if self.manual.is_some() {
                 let c = (lo + hi) / 2.0;
@@ -4376,10 +4382,24 @@ impl eframe::App for App {
                         if tf == "30m" && self.show_pw {
                             sets.push((Per::Week, "PW", std_cols, 2.0, ["", "PWH", "PWL"], 0));
                         }
+                        if is_range {
+                            sets.push((Per::Week, "PW", std_cols, 2.0, ["PWC", "PWH", "PWL"], 0)); // the web 400R chart shows the previous week too
+                        }
                     }
                 }
                 for (per, _pre, cols, wmul, tags, extra) in sets {
-                    let gs = period_groups(&cs, &ds, per, anchor, extra, utc);
+                    // the 400R chart is on futures bars: its previous-day levels come from those bars (the daily series is the CFD, offset by the futures->CFD gap)
+                    let rng_src: Vec<Candle>;
+                    let src_d: &[Candle] = if is_range {
+                        // the first period in the loaded history is only partly there: its high / low would be wrong, so it is left out (like the web chart)
+                        let k0 = key_of(per, gt(&cs[0], utc) + extra, anchor);
+                        let st = cs.partition_point(|c| key_of(per, gt(c, utc) + extra, anchor) <= k0);
+                        rng_src = cs[st..].to_vec();
+                        &rng_src
+                    } else {
+                        &ds
+                    };
+                    let gs = period_groups(&cs, src_d, per, anchor, extra, utc);
                     for (gi, g) in gs.iter().enumerate() {
                         let last_g = gi + 1 == gs.len();
                         let end = if last_g { g.i1 as f32 } else { gs[gi + 1].i0 as f32 };
