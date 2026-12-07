@@ -10211,7 +10211,7 @@ function rangeChartTab(){
     return ps[0].then(function(p0){
       var acc=p0.slice(),chain=Promise.resolve(p0.length===1000);
       ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(){return false;});});}); // an older page that fails just means less history
-      return chain.then(function(){return acc;});
+      return chain.then(function(){var seen={};return acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});}); // a bar that opened between two requests shifts the pages by one row: drop the repeat (setData rejects equal times)
     });
   }
   loadAll().then(function(rows){
