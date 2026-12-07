@@ -2641,21 +2641,40 @@ fn nt_swing(cs: &[Candle], s: usize, eps: f64) -> (Vec<Option<f64>>, Vec<Option<
 /// Early swing candidate (the dashed stage before the strength-2 star): the newest closed bar `i + 1` closed through the extreme of bar `i`
 /// (a high: closed below bar i's low; a low: closed above bar i's high), and the 5 bars before `i` were all lower (higher for a low).
 /// It lives only until the next bar closes (then it is a star or gone), or until the forming bar trades through the extreme.
+/// `left` = how many bars before `i` must be lower (5 = strong dash, 2 = weak dash that catches pullbacks inside a trend).
 /// Returns (candidate high bar, candidate low bar).
-fn nt_early(cs: &[Candle], eps: f64) -> (Option<usize>, Option<usize>) {
+fn nt_early(cs: &[Candle], eps: f64, left: usize) -> (Option<usize>, Option<usize>) {
     let mut n = cs.len();
     while n > 0 && !cs[n - 1].done {
         n -= 1;
     }
-    if n < 7 {
+    if n < left + 2 {
         return (None, None);
     }
     let i = n - 2;
     let (b, nx) = (&cs[i], &cs[i + 1]);
     let live = cs.get(n); // forming bar, if any
-    let hi = (i - 5..i).all(|j| cs[j].h < b.h - eps) && nx.h <= b.h + eps && nx.c < b.l && live.map_or(true, |f| f.h <= b.h + eps);
-    let lo = (i - 5..i).all(|j| cs[j].l > b.l + eps) && nx.l >= b.l - eps && nx.c > b.h && live.map_or(true, |f| f.l >= b.l - eps);
+    let hi = (i - left..i).all(|j| cs[j].h < b.h - eps) && nx.h <= b.h + eps && nx.c < b.l && live.map_or(true, |f| f.h <= b.h + eps);
+    let lo = (i - left..i).all(|j| cs[j].l > b.l + eps) && nx.l >= b.l - eps && nx.c > b.h && live.map_or(true, |f| f.l >= b.l - eps);
     (if hi { Some(i) } else { None }, if lo { Some(i) } else { None })
+}
+/// Temporary strength-1 swing (the first rung of the ladder): the newest closed bar sits lower/higher than the bar before it and the forming bar
+/// so far holds above/below it. It lasts until that bar closes (then it turns into a dash, or it is gone).
+/// Returns (candidate high bar, candidate low bar).
+fn nt_temp(cs: &[Candle], eps: f64) -> (Option<usize>, Option<usize>) {
+    let mut n = cs.len();
+    while n > 0 && !cs[n - 1].done {
+        n -= 1;
+    }
+    if n < 2 {
+        return (None, None);
+    }
+    let Some(f) = cs.get(n) else { return (None, None) };
+    let (i, b, p) = (n - 1, &cs[n - 1], &cs[n - 2]);
+    (
+        if p.h < b.h - eps && f.h <= b.h + eps { Some(i) } else { None },
+        if p.l > b.l + eps && f.l >= b.l - eps { Some(i) } else { None },
+    )
 }
 /// Runs of equal levels -> (first bar, last bar, price)
 fn swing_runs(pl: &[Option<f64>]) -> Vec<(usize, usize, f64)> {
@@ -4688,24 +4707,66 @@ impl eframe::App for App {
                 }
             }
             // early swing candidate: dashed line + hollow dot, the stage before the strength-2 star (hidden once the star or the next bar decides it)
+            // strong = 5 bars lower before it (bright dashed), weak = only 2 bars lower (faint dotted, small): catches the pullbacks inside a trend
             if is_range {
-                let (eh, el) = nt_early(&cs, swing_tk);
-                for (idx, is_high) in [(eh, true), (el, false)] {
-                    let Some(i) = idx else { continue };
-                    let v = if is_high { cs[i].h } else { cs[i].l };
-                    let y = y_of(v);
-                    if y < plot.top() || y > plot.bottom() {
-                        continue;
+                let strong = nt_early(&cs, swing_tk, 5);
+                let weak = nt_early(&cs, swing_tk, 2);
+                let s1 = nt_early(&cs, swing_tk, 1);
+                let temp = nt_temp(&cs, swing_tk);
+                // ladder: 0 = strength-1 temp dash (forming bar only), 1 = strength-1 dash (after the close), 2 = weak, 3 = strong; the highest tier on a bar wins
+                for (tier, (eh, el)) in [(0u8, temp), (1, s1), (2, weak), (3, strong)] {
+                    for (idx, is_high) in [(eh, true), (el, false)] {
+                        let Some(i) = idx else { continue };
+                        let pick = |t: (Option<usize>, Option<usize>)| if is_high { t.0 } else { t.1 };
+                        if (tier == 2 && pick(strong) == Some(i)) || (tier == 1 && (pick(strong) == Some(i) || pick(weak) == Some(i))) {
+                            continue; // already drawn as a higher tier
+                        }
+                        let v = if is_high { cs[i].h } else { cs[i].l };
+                        let y = y_of(v);
+                        if y < plot.top() || y > plot.bottom() {
+                            continue;
+                        }
+                        let base = if is_high { rgb(0xff4444) } else { UP_FILL };
+                        let col = match tier {
+                            3 => base,
+                            2 => base.gamma_multiply(0.6),
+                            _ => if is_high { Color32::from_rgb(255, 170, 170) } else { Color32::from_rgb(150, 255, 190) },
+                        };
+                        let x0 = x_of(i as f32);
+                        if x0 > plot.right() {
+                            continue;
+                        }
+                        match tier {
+                            3 => {
+                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 6.0, 4.0, Stroke::new(2.0, col));
+                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 4.5, Stroke::new(2.0, col));
+                            }
+                            2 => {
+                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 2.0, 4.0, Stroke::new(1.3, col));
+                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.3, col));
+                            }
+                            1 => {
+                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 10.0, 3.0, Stroke::new(2.0, col));
+                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.5, Stroke::new(1.6, col));
+                            }
+                            _ => {
+                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 2.0, 4.0, Stroke::new(1.0, col));
+                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.0, col));
+                            }
+                        }
+                        let name = match (tier, is_high) {
+                            (3, true) => "SH?",
+                            (3, false) => "SL?",
+                            (2, true) => "sh",
+                            (2, false) => "sl",
+                            (1, true) => "s1 sh",
+                            (1, false) => "s1 sl",
+                            (_, true) => "s1 sh?",
+                            (_, false) => "s1 sl?",
+                        };
+                        let tag = format!("{} {}", name, fmt_price(v, step));
+                        clip.text(Pos2::new(plot.right() - 4.0, snapc(y) + if is_high { -3.0 } else { 3.0 }), if is_high { Align2::RIGHT_BOTTOM } else { Align2::RIGHT_TOP }, tag, FontId::monospace(11.0), col);
                     }
-                    let col = if is_high { rgb(0xff4444) } else { UP_FILL };
-                    let x0 = x_of(i as f32);
-                    if x0 > plot.right() {
-                        continue;
-                    }
-                    dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 6.0, 4.0, Stroke::new(2.0, col));
-                    clip.circle_stroke(Pos2::new(x0, snapc(y)), 4.5, Stroke::new(2.0, col));
-                    let tag = format!("{} {}", if is_high { "SH?" } else { "SL?" }, fmt_price(v, step));
-                    clip.text(Pos2::new(plot.right() - 4.0, snapc(y) + if is_high { -3.0 } else { 3.0 }), if is_high { Align2::RIGHT_BOTTOM } else { Align2::RIGHT_TOP }, tag, FontId::monospace(11.0), col);
                 }
             }
             // ═════════ candles (all drawn on whole physical pixels) ═════════
