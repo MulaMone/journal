@@ -9919,7 +9919,9 @@ function rangeChartTab(){
           if(fav>m)m=fav;
         }
         open[key]=t+8;
-        out.push({i:t,d:d,k:cand[c][1],stop:stop,end:end,hit:hit,r:m/risk,wt:(e14[t]!=null&&e50[t]!=null)&&(d>0?(e14[t]>e50[t]&&b.close>e50[t]):(e14[t]<e50[t]&&b.close<e50[t]))});
+        var wt=(e14[t]!=null&&e50[t]!=null)&&(d>0?(e14[t]>e50[t]&&b.close>e50[t]):(e14[t]<e50[t]&&b.close<e50[t])); // clue = against-trend M that closes within 60 pts of the 50 EMA (or past it) after a >250 pt move against it in the 10 bars before the run
+        var cl=cand[c][1]==="M"&&!wt&&e50[t]!=null&&(Math.abs(b.close-e50[t])<=60||(b.close-e50[t])*d>0)&&-(cs[t-3].close-cs[t-13].close)*d>250;
+        out.push({i:t,d:d,k:cand[c][1],stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl});
       }
     }
     return out;
@@ -10121,7 +10123,7 @@ function rangeChartTab(){
       if(!g||g.end<=g.i){OV.sp[kd].setData([]);return;}
       OV.sp[kd].setData([{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}]);
     });
-    sg.forEach(function(g){mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(g.wt?"#4ac3ff":"rgba(74,195,255,0.3)"):(g.wt?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});});
+    sg.forEach(function(g){var br=g.wt||g.cl;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#4ac3ff":"rgba(74,195,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
     // previous day / week levels, one dashed line per period at the prior period's close / high / low (same as the regular chart); tags on the newest only
