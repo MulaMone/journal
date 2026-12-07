@@ -2752,6 +2752,61 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
     }
     out
 }
+/// B signals on the 400R chart (same rules as the web chart): a closed bar closes beyond the last confirmed strength-5 swing (high for a long, low for a short),
+/// only WITH the 14/50 trend. `br` (bright) = outside regular hours (before 9:30 / after 16:00 ET) AND the B bar is the 1st or 2nd same-colour close of its run.
+struct NtBrk {
+    i: usize,
+    d: i8,
+    br: bool,
+}
+fn nt_breaks(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64) -> Vec<NtBrk> {
+    let mut n = cs.len();
+    while n > 0 && !cs[n - 1].done {
+        n -= 1;
+    }
+    const K: usize = 5;
+    let (mut ph, mut pl) = (Vec::new(), Vec::new());
+    if n > 2 * K {
+        for i in K..n - K {
+            if (i - K..i).all(|j| cs[j].h < cs[i].h - eps) && (i + 1..=i + K).all(|j| cs[j].h <= cs[i].h + eps) {
+                ph.push(i);
+            }
+            if (i - K..i).all(|j| cs[j].l > cs[i].l + eps) && (i + 1..=i + K).all(|j| cs[j].l >= cs[i].l - eps) {
+                pl.push(i);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let (mut a, mut b) = (0usize, 0usize);
+    for t in 60..n {
+        while a < ph.len() && ph[a] + K <= t {
+            a += 1;
+        }
+        while b < pl.len() && pl[b] + K <= t {
+            b += 1;
+        }
+        let (Some(f), Some(sl)) = (e14[t], e50[t]) else { continue };
+        let hh = if a > 0 { Some(cs[ph[a - 1]].h) } else { None };
+        let ll = if b > 0 { Some(cs[pl[b - 1]].l) } else { None };
+        let (c, pc) = (cs[t].c, cs[t - 1].c);
+        let longs = hh.map_or(false, |h| c > h && pc <= h) && f > sl && c > sl;
+        let shorts = ll.map_or(false, |l| c < l && pc >= l) && f < sl && c < sl;
+        for (d, hit) in [(1i8, longs), (-1i8, shorts)] {
+            if !hit {
+                continue;
+            }
+            let mut run = 0;
+            let mut q = t;
+            while q > 0 && (cs[q].c > cs[q].o) == (d > 0) {
+                run += 1;
+                q -= 1;
+            }
+            let hr = (cs[t].e.rem_euclid(86400)) as f64 / 3600.0;
+            out.push(NtBrk { i: t, d, br: !(hr >= 9.5 && hr < 16.0) && run <= 2 });
+        }
+    }
+    out
+}
 /// Runs of equal levels -> (first bar, last bar, price)
 fn swing_runs(pl: &[Option<f64>]) -> Vec<(usize, usize, f64)> {
     let mut out: Vec<(usize, usize, f64)> = vec![];
@@ -5144,6 +5199,25 @@ impl eframe::App for App {
                         clip.text(Pos2::new(x, y0 + 27.0 * s), Align2::CENTER_CENTER, if g.is_t { "T" } else { "M" }, fnt.clone(), col);
                         if g.cl {
                             clip.circle_filled(Pos2::new(x, y0 + 40.0 * s), 3.5, rgb(0xffd24a)); // gold dot = against-trend M with both clues
+                        }
+                    }
+                    // B signals (white): bright + dot when outside regular hours and on the 1st/2nd bar of a run, faded otherwise; no stop line
+                    // (pushed one slot further out when an M or T arrow is already on the same bar)
+                    for g in nt_breaks(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk) {
+                        if g.i < first_vis || g.i > last_vis.min(n - 1) {
+                            continue;
+                        }
+                        let col = if g.br { rgb(0xffffff) } else { hexc(0xffffff, 0.3) };
+                        let x = x_of(g.i as f32);
+                        let long = g.d > 0;
+                        let (y0, s) = if long { (y_of(cs[g.i].l) + 4.0, 1.0f32) } else { (y_of(cs[g.i].h) - 4.0, -1.0f32) };
+                        let shift = if sigs.iter().any(|m| m.i == g.i && (m.d > 0) == long) { 46.0 } else { 0.0 };
+                        let y0 = y0 + shift * s;
+                        clip.add(egui::Shape::convex_polygon(vec![Pos2::new(x, y0), Pos2::new(x - 5.5, y0 + 9.0 * s), Pos2::new(x + 5.5, y0 + 9.0 * s)], col, Stroke::NONE));
+                        clip.rect_filled(Rect::from_two_pos(Pos2::new(x - 2.0, y0 + 9.0 * s), Pos2::new(x + 2.0, y0 + 17.0 * s)), 0.0, col);
+                        clip.text(Pos2::new(x, y0 + 27.0 * s), Align2::CENTER_CENTER, "B", fnt.clone(), col);
+                        if g.br {
+                            clip.circle_filled(Pos2::new(x, y0 + 40.0 * s), 3.5, rgb(0xffffff));
                         }
                     }
                 }
