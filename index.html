@@ -10103,10 +10103,14 @@ function rangeChartTab(){
       e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
       mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)});
     });
-    var sg=ntSignals(RB,e14,e50,0.125).slice(-20); // M / T trade signals: arrow on the trigger bar, pink stop line to the bar that hit it (or the newest bar while still open)
-    if(!OV.sp)OV.sp=[];
-    while(OV.sp.length<sg.length)OV.sp.push(chart.addLineSeries({color:"#ff6ec7",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}));
-    OV.sp.forEach(function(sp,k){var g=sg[k];if(!g||g.end<=g.i){sp.setData([]);return;}sp.setData([{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}]);});
+    var sgAll=ntSignals(RB,e14,e50,0.125),sg=sgAll.slice(-20); // M / T trade signals: arrow on the trigger bar (last 20); stop line only for the newest T and the newest M, drawn to the bar that hit it (or the newest bar while still open)
+    if(!OV.sp)OV.sp={T:null,M:null};
+    ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T blue, M purple
+      if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries({color:kd==="T"?"#4ac3ff":"#c878ff",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
+      var g=null;for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd){g=sgAll[q];break;}
+      if(!g||g.end<=g.i){OV.sp[kd].setData([]);return;}
+      OV.sp[kd].setData([{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}]);
+    });
     sg.forEach(function(g){mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?"#4ac3ff":"#c878ff",shape:g.d>0?"arrowUp":"arrowDown",text:g.k+" "+(g.hit?(g.r>=1?"ran "+g.r.toFixed(1)+"R":"stopped"):g.r.toFixed(1)+"R so far")});});
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
