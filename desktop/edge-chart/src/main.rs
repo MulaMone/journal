@@ -2676,6 +2676,82 @@ fn nt_temp(cs: &[Candle], eps: f64) -> (Option<usize>, Option<usize>) {
         if p.l > b.l + eps && f.l >= b.l - eps { Some(i) } else { None },
     )
 }
+/// M / T trade signals on the 400R chart (same rules as the web chart), on closed bars only.
+/// M = 3 closes in a row the same way. T = weak 2-bar dash WITH the 14/50 trend (pivot with 2 higher bars before, next closed bar closes through its extreme).
+/// Same type + direction repeats only after an 8-bar lockout. Stop = trigger bar's other end -/+ 0.25, `end` = bar that hit it (or the newest bar while open).
+/// `wt` = with the trend (EMA14 vs EMA50 and close vs EMA50); `cl` = against-trend M that closes within 60 pts of the 50 (or past it) after a >250 pt move against it in the 10 bars before.
+struct NtSig {
+    i: usize,
+    d: i8,
+    is_t: bool,
+    stop: f64,
+    end: usize,
+    wt: bool,
+    cl: bool,
+    br: bool, // bright arrow: with the trend, an M with both clues, or a T against the trend that closes within 60 pts of the 50 (or past it)
+}
+fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64) -> Vec<NtSig> {
+    let mut n = cs.len();
+    while n > 0 && !cs[n - 1].done {
+        n -= 1;
+    }
+    let mut out = Vec::new();
+    let mut open = [[-1i64; 2]; 3]; // [M / T with trend / T against trend][short/long]
+    for t in 60..n {
+        let b = &cs[t];
+        let i = t - 1;
+        let mut cand: Vec<(i8, u8)> = Vec::new(); // (direction, 0 = M, 1 = T with the trend, 2 = T against it)
+        let t_long = cs[i - 2].l > cs[i].l + eps && cs[i - 1].l > cs[i].l + eps && b.l >= cs[i].l - eps && b.c > cs[i].h;
+        let t_short = cs[i - 2].h < cs[i].h - eps && cs[i - 1].h < cs[i].h - eps && b.h <= cs[i].h + eps && b.c < cs[i].l;
+        let (up, dn) = match (e14[t], e50[t]) {
+            (Some(f), Some(sl)) => (f > sl && b.c > sl, f < sl && b.c < sl),
+            _ => (false, false),
+        };
+        if t_long {
+            cand.push((1, if up { 1 } else { 2 }));
+        }
+        if t_short {
+            cand.push((-1, if dn { 1 } else { 2 }));
+        }
+        if b.c > b.o && cs[t - 1].c > cs[t - 1].o && cs[t - 2].c > cs[t - 2].o {
+            cand.push((1, 0));
+        }
+        if b.c < b.o && cs[t - 1].c < cs[t - 1].o && cs[t - 2].c < cs[t - 2].o {
+            cand.push((-1, 0));
+        }
+        for (d, kind) in cand {
+            let is_t = kind != 0;
+            let slot = &mut open[kind as usize][(d > 0) as usize];
+            if (t as i64) <= *slot {
+                continue;
+            }
+            let stop = if d > 0 { b.l - 0.25 } else { b.h + 0.25 };
+            if (b.c - stop).abs() < 1.0 {
+                continue;
+            }
+            let mut end = cs.len() - 1;
+            for j in t + 1..cs.len() {
+                let x = &cs[j];
+                let hit = if d > 0 { x.l <= stop } else { x.h >= stop };
+                if hit {
+                    end = j;
+                    break;
+                }
+            }
+            *slot = t as i64 + 8;
+            let wt = match (e14[t], e50[t]) {
+                (Some(f), Some(sl)) => {
+                    if d > 0 { f > sl && b.c > sl } else { f < sl && b.c < sl }
+                }
+                _ => false,
+            };
+            let near = e50[t].map_or(false, |sl| (b.c - sl).abs() <= 60.0 || (b.c - sl) * d as f64 > 0.0);
+            let cl = !is_t && !wt && near && -(cs[t - 3].c - cs[t - 13].c) * d as f64 > 250.0;
+            out.push(NtSig { i: t, d, is_t, stop, end, wt, cl, br: wt || cl || (is_t && near) });
+        }
+    }
+    out
+}
 /// Runs of equal levels -> (first bar, last bar, price)
 fn swing_runs(pl: &[Option<f64>]) -> Vec<(usize, usize, f64)> {
     let mut out: Vec<(usize, usize, f64)> = vec![];
@@ -4754,17 +4830,6 @@ impl eframe::App for App {
                                 clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.0, col));
                             }
                         }
-                        if tier >= 2 {
-                            // the strength-1 dashes (temp and closed) carry no label, just the line
-                            let name = match (tier, is_high) {
-                                (3, true) => "SH?",
-                                (3, false) => "SL?",
-                                (_, true) => "sh",
-                                (_, false) => "sl",
-                            };
-                            let tag = format!("{} {}", name, fmt_price(v, step));
-                            clip.text(Pos2::new(plot.right() - 4.0, snapc(y) + if is_high { -3.0 } else { 3.0 }), if is_high { Align2::RIGHT_BOTTOM } else { Align2::RIGHT_TOP }, tag, FontId::monospace(11.0), col);
-                        }
                     }
                 }
             }
@@ -5046,6 +5111,39 @@ impl eframe::App for App {
                             let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                             clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                             clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, "EMA 8", small.clone(), rgb(if cs[n - 1].c >= *v { g8 } else { r8 }));
+                        }
+                    }
+                }
+                // M / T signals: arrow on the trigger bar (T blue, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
+                // stop line (dashed, same colour) for the newest T and the newest M only
+                {
+                    let sigs = nt_signals(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk);
+                    let fnt = FontId::monospace(11.0);
+                    for is_t in [true, false] {
+                        let Some(g) = sigs.iter().rev().find(|g| g.is_t == is_t && (!is_t || g.br)) else { continue };
+                        if g.end > g.i {
+                            let y = y_of(g.stop);
+                            let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of(g.end as f32).min(plot.right()));
+                            if y >= plot.top() && y <= plot.bottom() && xb > xa {
+                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, rgb(if is_t { 0x4ac3ff } else { 0xc878ff })));
+                            }
+                        }
+                    }
+                    for g in &sigs {
+                        if g.i < first_vis || g.i > last_vis.min(n - 1) {
+                            continue;
+                        }
+                        let base = if g.is_t { 0x4ac3ffu32 } else { 0xc878ffu32 };
+                        let col = if g.br { rgb(base) } else { hexc(base, 0.3) };
+                        let x = x_of(g.i as f32);
+                        let long = g.d > 0;
+                        let (y0, s) = if long { (y_of(cs[g.i].l) + 4.0, 1.0f32) } else { (y_of(cs[g.i].h) - 4.0, -1.0f32) };
+                        // arrow: tip at y0 pointing at the bar, head 9 px, stem 8 px
+                        clip.add(egui::Shape::convex_polygon(vec![Pos2::new(x, y0), Pos2::new(x - 5.5, y0 + 9.0 * s), Pos2::new(x + 5.5, y0 + 9.0 * s)], col, Stroke::NONE));
+                        clip.rect_filled(Rect::from_two_pos(Pos2::new(x - 2.0, y0 + 9.0 * s), Pos2::new(x + 2.0, y0 + 17.0 * s)), 0.0, col);
+                        clip.text(Pos2::new(x, y0 + 27.0 * s), Align2::CENTER_CENTER, if g.is_t { "T" } else { "M" }, fnt.clone(), col);
+                        if g.cl {
+                            clip.circle_filled(Pos2::new(x, y0 + 40.0 * s), 3.5, rgb(0xffd24a)); // gold dot = against-trend M with both clues
                         }
                     }
                 }

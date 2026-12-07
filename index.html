@@ -9903,10 +9903,10 @@ function rangeChartTab(){
     var out=[],open={},t,d,i,j,c,b,x,cand,key,t0=Math.max(60,n-(maxN||700));
     for(t=t0;t<n;t++){
       b=cs[t];i=t-1;cand=[];
-      if(e14[t]!=null&&e50[t]!=null){
-        if(cs[i-2].low>cs[i].low+eps&&cs[i-1].low>cs[i].low+eps&&b.low>=cs[i].low-eps&&b.close>cs[i].high&&e14[t]>e50[t]&&b.close>e50[t])cand.push([1,"T"]);
-        if(cs[i-2].high<cs[i].high-eps&&cs[i-1].high<cs[i].high-eps&&b.high<=cs[i].high+eps&&b.close<cs[i].low&&e14[t]<e50[t]&&b.close<e50[t])cand.push([-1,"T"]);
-      }
+      var tL=cs[i-2].low>cs[i].low+eps&&cs[i-1].low>cs[i].low+eps&&b.low>=cs[i].low-eps&&b.close>cs[i].high,tS=cs[i-2].high<cs[i].high-eps&&cs[i-1].high<cs[i].high-eps&&b.high<=cs[i].high+eps&&b.close<cs[i].low;
+      var tUp=e14[t]!=null&&e50[t]!=null&&e14[t]>e50[t]&&b.close>e50[t],tDn=e14[t]!=null&&e50[t]!=null&&e14[t]<e50[t]&&b.close<e50[t];
+      if(tL)cand.push([1,tUp?"T":"Tx"]); // "Tx" = the same T against the 14/50 trend (a counter-trend reversal), own lockout so the with-trend T stay exactly as before
+      if(tS)cand.push([-1,tDn?"T":"Tx"]);
       if(b.close>b.open&&cs[t-1].close>cs[t-1].open&&cs[t-2].close>cs[t-2].open)cand.push([1,"M"]);
       if(b.close<b.open&&cs[t-1].close<cs[t-1].open&&cs[t-2].close<cs[t-2].open)cand.push([-1,"M"]);
       for(c=0;c<cand.length;c++){
@@ -9919,9 +9919,9 @@ function rangeChartTab(){
           if(fav>m)m=fav;
         }
         open[key]=t+8;
-        var wt=(e14[t]!=null&&e50[t]!=null)&&(d>0?(e14[t]>e50[t]&&b.close>e50[t]):(e14[t]<e50[t]&&b.close<e50[t])); // clue = against-trend M that closes within 60 pts of the 50 EMA (or past it) after a >250 pt move against it in the 10 bars before the run
-        var cl=cand[c][1]==="M"&&!wt&&e50[t]!=null&&(Math.abs(b.close-e50[t])<=60||(b.close-e50[t])*d>0)&&-(cs[t-3].close-cs[t-13].close)*d>250;
-        out.push({i:t,d:d,k:cand[c][1],stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl});
+        var isT=cand[c][1]!=="M",wt=(e14[t]!=null&&e50[t]!=null)&&(d>0?(e14[t]>e50[t]&&b.close>e50[t]):(e14[t]<e50[t]&&b.close<e50[t])),near=e50[t]!=null&&(Math.abs(b.close-e50[t])<=60||(b.close-e50[t])*d>0); // clue = against-trend M that closes within 60 pts of the 50 EMA (or past it) after a >250 pt move against it in the 10 bars before the run
+        var cl=!isT&&!wt&&near&&-(cs[t-3].close-cs[t-13].close)*d>250; // M clue; a T against the trend turns bright only when it closes within 60 pts of the 50 (or past it)
+        out.push({i:t,d:d,k:isT?"T":"M",stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl,br:wt||cl||(isT&&near)});
       }
     }
     return out;
@@ -10113,17 +10113,17 @@ function rangeChartTab(){
       if(e[0]==null){e[1].setData([]);return;}
       var v=RB[e[0]][e[2]];
       e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
-      if(e[7]===undefined)mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)}); // the strength-1 dashes (temp and closed) have no label, just the line
+      if(false)mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)}); // no price labels on any swing dash, just the lines
     });
     var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar); stop line only for the newest T and the newest M, drawn to the bar that hit it (or the newest bar while still open)
     if(!OV.sp)OV.sp={T:null,M:null};
     ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T blue, M purple
       if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries({color:kd==="T"?"#4ac3ff":"#c878ff",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
-      var g=null;for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd){g=sgAll[q];break;}
+      var g=null;for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd&&(kd!=="T"||sgAll[q].br)){g=sgAll[q];break;}
       if(!g||g.end<=g.i){OV.sp[kd].setData([]);return;}
       OV.sp[kd].setData([{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}]);
     });
-    sg.forEach(function(g){var br=g.wt||g.cl;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#4ac3ff":"rgba(74,195,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
+    sg.forEach(function(g){var br=g.br;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#4ac3ff":"rgba(74,195,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
     // previous day / week levels, one dashed line per period at the prior period's close / high / low (same as the regular chart); tags on the newest only
