@@ -9595,6 +9595,33 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
 // Bars are built server-side (supabase/functions/range-collector) from CME's free delayed NQ quote (Yahoo NQ=F as fallback)
 // and stored in public.range_bars, so every device sees the same bars and history keeps building with Edge closed.
 // True range bars: every closed bar is exactly 400 ticks (100 pts) high-low; the next bar opens one tick beyond the close.
+// TMB legend: hover the 400R button (desktop) to see what T / M / B and the stop line mean. Card is fixed under the button and removed on leave or re-render.
+function tmbLegendHover(btn){
+  var card=null,chk=0;
+  var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render while hovering
+  function arrow(c){return '<svg width="14" height="16" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
+  function row(ic,k,n,d){return '<div style="display:flex;align-items:center;gap:8px;margin:5px 0;white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:14px">'+k+'</span><span style="color:#e8f0ff;width:84px">'+n+'</span><span style="color:#96a5c3">'+d+'</span></div>';}
+  function hide(){if(chk){clearInterval(chk);chk=0;}if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;}
+  function show(){
+    if(card||!btn.isConnected)return;
+    card=document.createElement("div");
+    card.id="tmb-legend-card";
+    var stop='<svg width="14" height="16" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="6" x2="14" y2="6" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="11" x2="14" y2="11" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
+    card.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">TMB</div>'
+      +row(arrow("#5a4bff"),"T","Turn","swing holds, next bar closes back through")
+      +row(arrow("#c878ff"),"M","Momentum","3 closes in a row the same way")
+      +row(arrow("#ffffff"),"B","Break","close beyond the last solid swing line")
+      +row(stop,"","Stop line","dashed, same color, also an entry level")
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad">Stop stays until the next T or M.</div><div style="color:#6f86ad">Bright = with the 14/50 trend. Dim = against.</div>';
+    var r=btn.getBoundingClientRect();
+    card.style.cssText="position:fixed;top:"+Math.round(r.bottom+6)+"px;right:"+Math.max(8,Math.round(window.innerWidth-r.right))+"px;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:11px;line-height:1.3;box-shadow:0 4px 16px #00000060;";
+    document.body.appendChild(card);
+    chk=setInterval(function(){if(!btn.isConnected||!btn.matches(":hover"))hide();},400); // button replaced by a re-render, or hover lost
+  }
+  btn.addEventListener("mouseenter",show);
+  btn.addEventListener("mouseleave",hide);
+  btn.addEventListener("click",hide);
+}
 function rangeChartTab(){
   var el=div();el.style.padding="16px 16px 8px";
   var myTok=++_chartLoadToken;
@@ -9619,6 +9646,7 @@ function rangeChartTab(){
     var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t;
     b.style.cssText=t==="400R"?"border-color:#00e676;color:#00e676;padding:6px 10px;":"border-color:var(--red);color:var(--red);padding:6px 10px;";
     b.addEventListener("click",function(){_chartKeepView=null;if(["2m","5m","30m","1h"].indexOf(t)<0)setIntraday(false);State.chart_interval=t;render();});
+    if(t==="400R")tmbLegendHover(b);
     ctrl.appendChild(b);
   });
   if(!useWheels)hrow.appendChild(ctrl);el.appendChild(hrow);
