@@ -1023,6 +1023,8 @@ function _uploadNow(id){
       energy:{hubpx:ls("en_hubpx",{}),hubbasis:ls("en_hubbasis",{}),hubmode:ls("en_hubmode",{}),corr:ls("en_corr",{}),hr:ls("en_hr",10.5),thr:ls("en_thr",1500),rules:ls("en_rules",{}),notices:ls("en_notices",[])},
       app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null},
       accounts:State.accounts,
+      cg:State.cg,
+      nt_det:State.ntDet,
       trade_tombs:_tombsGet(),
       lk_pin:localStorage.getItem("edge_lk_pin")||null
     },
@@ -1149,6 +1151,8 @@ function loadFromCloud(syncId,callback){
       if(s.energy&&typeof s.energy==="object"){var _en2=s.energy;[["hubpx","en_hubpx"],["hubbasis","en_hubbasis"],["hubmode","en_hubmode"],["corr","en_corr"],["hr","en_hr"],["thr","en_thr"],["rules","en_rules"],["notices","en_notices"]].forEach(function(m){if(_en2[m[0]]!==undefined&&_en2[m[0]]!==null)try{localStorage.setItem("edge_"+m[1],JSON.stringify(_en2[m[0]]));}catch(e){_dbg(e);}});}
       if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);}
       if(s.accounts&&s.accounts.length){var _localAccts=State.accounts||[];var _merged=s.accounts.map(function(ca){var la=_localAccts.find(function(x){return x.id===ca.id;})||null;var comms=ca.commissions!==undefined?ca.commissions:(la&&la.commissions!==undefined?la.commissions:undefined);var comm=ca.commission!==undefined?ca.commission:(la&&la.commission!==undefined?la.commission:undefined);var out=Object.assign({},ca);if(comms!==undefined)out.commissions=comms;if(comm!==undefined)out.commission=comm;return out;});State.accounts=_merged;ss("accounts",_merged);}
+      if(s.cg&&typeof s.cg==="object"&&(s.cg.at||0)>(State.cg.at||0)){State.cg=_cgNorm(s.cg);try{localStorage.setItem("edge_cg",JSON.stringify(State.cg));}catch(e){_dbg(e);}}
+      if(s.nt_det&&typeof s.nt_det==="object"&&Array.isArray(s.nt_det.list)&&(s.nt_det.at||0)>(State.ntDet.at||0)){State.ntDet=s.nt_det;try{localStorage.setItem("edge_ntDet",JSON.stringify(State.ntDet));}catch(e){_dbg(e);}}
       // Legacy: active account used to ride in this blob. Only use it as a one-time seed when this device has none valid
       // and no dedicated active-account row exists yet; the dedicated row (pullActiveAccount) is authoritative.
       if(s.activeAccount!==undefined&&!(State.activeAccount&&State.accounts&&State.accounts.some(function(x){return x.id===State.activeAccount;}))){
@@ -1256,6 +1260,7 @@ function syncActiveAccountToCloud(){
   return supaFetch("POST","edge_data",payload).catch(_dbg).then(function(){_activePushing=false;});
 }
 function setActiveAccount(id){
+  if(State.activeGroup) setActiveGroup(null);
   _setActiveLocal(id,Date.now());
   syncActiveAccountToCloud();
 }
@@ -1739,6 +1744,9 @@ var State={
   moGoal:ls("moGoal","$8,000 net P&L. Build out playbook with 20+ tagged trades per setup."),
   accounts:ls("accounts",[]),
   activeAccount:ls("activeAccount",null),
+  cg:_cgNorm(ls("cg",null)),
+  ntDet:(function(){var d=ls("ntDet",null);return d&&Array.isArray(d.list)?d:{at:0,list:[]};})(),
+  activeGroup:ls("activeGroup",null),
   mLogFilter:{dir:"",setup:"",sess:"",inst:""},
   logSelMode:false,logSel:{},
   mLogFilterOpen:false
@@ -1975,9 +1983,190 @@ function h(tag,attrs,children){
 function div(cls,children){return h("div",{className:cls||""},children)}
 function span(cls,text){return h("span",{className:cls||""},typeof text!=="undefined"?[text]:[])}
 
+// ─── COPY GROUPS + NINJATRADER ACCOUNT LINKING ───────────────────────
+// State.cg = {at, groups:[{id,name,master,followers:[acctId],win}], ignored:[ntName], unlinked:"ask"|"active"|"ignore"}  (synced, last writer wins by `at`)
+// State.ntDet = {at, list:[{n:ntAccountName,b:cashValue}]}  written by the desktop app from EdgeFeed, mirrored to every device
+// State.activeGroup = id of the group being viewed on THIS device (not synced)
+function _cgNorm(c){c=(c&&typeof c==="object")?c:{};return {at:c.at||0,groups:Array.isArray(c.groups)?c.groups:[],ignored:Array.isArray(c.ignored)?c.ignored:[],unlinked:(c.unlinked==="active"||c.unlinked==="ignore")?c.unlinked:"ask"};}
+function cgSave(){State.cg.at=Date.now();ss("cg",State.cg);}
+function _ntk(s){return String(s==null?"":s).trim().toLowerCase();}
+// the Edge account linked to a NinjaTrader account name: its Account # first, then its name (same rule as the balance chip)
+function acctForNt(name){
+  var k=_ntk(name);if(!k||!State.accounts) return null;
+  var a=State.accounts.find(function(x){return _ntk(x.accountNum)===k;});
+  if(a) return a;
+  return State.accounts.find(function(x){return _ntk(x.name)===k;})||null;
+}
+function ntIsIgnored(name){var k=_ntk(name);return (State.cg.ignored||[]).some(function(x){return _ntk(x)===k;});}
+function activeGroupObj(){
+  var id=State.activeGroup;if(!id) return null;
+  var g=(State.cg.groups||[]).find(function(x){return x.id===id;});
+  return g&&groupMembers(g).length?g:null;
+}
+function setActiveGroup(id){
+  State.activeGroup=id||null;State.logPage=0;State.expanded=null;State.logSelMode=false;State.logSel={};
+  try{if(id) localStorage.setItem("edge_activeGroup",JSON.stringify(id));else localStorage.removeItem("edge_activeGroup");}catch(e){_dbg(e);}
+}
+function groupMembers(g){
+  var out=[];
+  [g.master].concat(g.followers||[]).forEach(function(i){
+    if(i&&out.indexOf(i)<0&&(State.accounts||[]).some(function(a){return a.id===i;})) out.push(i);
+  });
+  return out;
+}
+function acctName(id){var a=(State.accounts||[]).find(function(x){return x.id===id;});return a?a.name:"?";}
+
+// One row per copied trade. Trades of the group's accounts with the same instrument and direction, entered within `win` minutes of each other
+// (the journal keeps trade times to the minute), at most one per account, are one copy set. The merged trade carries the master's fills,
+// the summed P&L and contracts, and keeps the real trades in _copies so edit / delete still act on real data.
+var _GRP_FAM={MES:'ES',NES:'ES',MNQ:'NQ',NNQ:'NQ',MCL:'CL',QM:'CL',MGC:'GC','1OZ':'GC',QO:'GC',MNG:'NG',QG:'NG'};
+function _grpFam(i){return _GRP_FAM[i]||i;} // a micro copy of a mini trade is the same copied trade
+function groupMerged(g){
+  var mem=groupMembers(g),isM={};mem.forEach(function(i){isM[i]=1;});
+  var win=Math.max(0,Number(g.win));if(!isFinite(win)) win=1;
+  var winMs=win*60000;
+  var items=State.trades.filter(function(t){return isM[t.accountId];}).map(function(t){var d=tradeTs(t);return {t:t,ms:d?d.getTime():0};});
+  items.sort(function(a,b){return a.ms-b.ms;});
+  var used=new Array(items.length),out=[];
+  for(var i=0;i<items.length;i++){
+    if(used[i]) continue;
+    used[i]=1;
+    var set=[items[i]],have={};have[items[i].t.accountId]=1;
+    for(var j=i+1;j<items.length&&items[j].ms-items[i].ms<=winMs;j++){
+      if(used[j]||have[items[j].t.accountId]) continue;
+      if(_grpFam(items[j].t.inst)!==_grpFam(items[i].t.inst)||items[j].t.dir!==items[i].t.dir) continue;
+      used[j]=1;have[items[j].t.accountId]=1;set.push(items[j]);
+    }
+    var master=set.filter(function(c){return c.t.accountId===g.master;})[0]||set[0];
+    var copies=set.map(function(c){return c.t;});
+    var d=copies.reduce(function(a,t){return a+(t.d||0);},0);
+    var ctr=copies.reduce(function(a,t){return a+(parseFloat(t.ctr)||0);},0);
+    var m=Object.assign({},master.t,{d:parseFloat(d.toFixed(2)),ctr:(typeof master.t.ctr==="number"?ctr:String(ctr)),_grp:true,_n:copies.length,_copies:copies,_real:master.t});
+    out.push(m);
+  }
+  return out;
+}
+// the real trade behind whatever the log shows (a merged copy set shows its master's trade)
+function realTrade(t){return t&&t._real?t._real:t;}
+function copyIds(t){return t&&t._grp&&t._n>1?t._copies.map(function(c){return c.id;}):null;}
+// Edit: open the master's real trade; remember the other copies so notes / setups follow when it is saved
+function editTradeOf(t){State.editing=realTrade(t);State.editCopyIds=copyIds(t);}
+function propagateCopyMeta(updated){
+  var ids=State.editCopyIds;State.editCopyIds=null;
+  if(!ids||ids.indexOf(updated.id)<0) return;
+  var keys=["setup","setups","sess","conf","post","ex","ru","emo","right","wrong"];
+  State.trades=State.trades.map(function(t){
+    if(t.id===updated.id||ids.indexOf(t.id)<0) return t;
+    var c=Object.assign({},t);keys.forEach(function(k){c[k]=updated[k];});return c;
+  });
+}
+function deleteTradeOf(t){
+  var ids=copyIds(t);
+  if(ids){if(!confirm("Delete this copied trade from all "+ids.length+" accounts?")) return false;deleteTrades(ids,"Copied trade deleted ("+ids.length+" accounts)");return true;}
+  if(!confirm("Delete this trade?")) return false;
+  deleteTrades([realTrade(t).id],"Trade deleted");return true;
+}
+// per-account fills of a merged trade (desktop + mobile expanded view)
+function copiesBox(t){
+  var box=document.createElement("div");
+  box.style.cssText="border:1px solid var(--border2);border-radius:4px;background:var(--bg3);margin:8px 0;overflow:hidden;font-size:11px;";
+  var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:1.5fr .9fr .9fr 1fr;gap:6px;padding:6px 10px;font-size:9px;letter-spacing:1.5px;color:var(--text3);";
+  ["ACCOUNT","ENTRY","EXIT","P&L"].forEach(function(x){var s=document.createElement("span");s.textContent=x;hd.appendChild(s);});
+  box.appendChild(hd);
+  t._copies.forEach(function(c){
+    var r=document.createElement("div");r.style.cssText="display:grid;grid-template-columns:1.5fr .9fr .9fr 1fr;gap:6px;padding:6px 10px;border-top:1px solid var(--border);";
+    var nm=document.createElement("span");nm.textContent=acctName(c.accountId)+(c.ctr&&String(c.ctr)!=="1"?" ·"+c.ctr+"ct":"");
+    var e=document.createElement("span");e.textContent=c.entry;
+    var x=document.createElement("span");x.textContent=c.exit;
+    var p=document.createElement("span");p.className=(c.d>=0?"g":"r");p.style.fontWeight="700";p.textContent=dol(c.d);
+    r.appendChild(nm);r.appendChild(e);r.appendChild(x);r.appendChild(p);box.appendChild(r);
+  });
+  return box;
+}
+function copiesBadge(t){
+  if(!(t&&t._grp&&t._n>1)) return null;
+  var b=document.createElement("span");
+  b.style.cssText="background:#00d4d426;color:#00d4d4;border-radius:10px;padding:1px 7px;font-size:9px;margin-left:6px;font-weight:700;white-space:nowrap;";
+  b.textContent="×"+t._n;return b;
+}
+
+// ── routing a trade from NinjaTrader to the Edge account linked to the NinjaTrader account it came from
+function ntRoute(o){
+  var nm=o.acct;
+  if(nm==null||String(nm)===""||!State.accounts||!State.accounts.length) return {id:State.activeAccount||null}; // no account name sent (or no accounts yet): as before
+  var a=acctForNt(nm);
+  if(a) return {id:a.id};
+  if(ntIsIgnored(nm)) return {skip:true};
+  var mode=State.cg.unlinked||"ask";
+  if(mode==="active") return {id:State.activeAccount||null};
+  if(mode==="ignore") return {skip:true};
+  return {hold:true};
+}
+var _ntHeld={}; // NinjaTrader account name -> trades waiting for a decision (memory only: EdgeFeed replays today's trades after a restart)
+function ntHold(o){
+  var k=String(o.acct),l=(_ntHeld[k]=_ntHeld[k]||[]);
+  if(o.id&&l.some(function(x){return x.id===o.id;})) return;
+  l.push(o);ntHoldPrompt();
+}
+function ntRelease(k,asActive){
+  var list=_ntHeld[k]||[];delete _ntHeld[k];
+  list.forEach(function(o){try{ntIngest(o,!!asActive);}catch(e){_dbg(e);}});
+  ntHoldPrompt();
+}
+function ntReleaseLinked(){ // after an account was added or linked: send on every held trade that now has a home
+  Object.keys(_ntHeld).forEach(function(k){if(acctForNt(k)) ntRelease(k,false);});
+}
+function ntCreateAccount(name,type,groupId){
+  var a={id:"acct_"+Date.now()+"_"+Math.floor(Math.random()*1000),name:name,broker:"NinjaTrader",type:type||"Live",balance:"",accountNum:name,commissions:{},notes:"",createdAt:new Date().toISOString()};
+  State.accounts.push(a);
+  if(groupId){
+    var g=(State.cg.groups||[]).find(function(x){return x.id===groupId;});
+    if(g&&g.master!==a.id&&(g.followers||[]).indexOf(a.id)<0){g.followers=(g.followers||[]).concat([a.id]);cgSave();}
+  }
+  ss("accounts",State.accounts);syncToCloud();
+  return a;
+}
+function ntHoldPrompt(){
+  var old=document.getElementById("nt-hold");
+  var names=Object.keys(_ntHeld).filter(function(k){return _ntHeld[k]&&_ntHeld[k].length;});
+  if(!names.length){if(old) old.remove();return;}
+  var k=names[0],n=_ntHeld[k].length;
+  if(!old){old=document.createElement("div");old.id="nt-hold";document.body.appendChild(old);}
+  old.style.cssText="position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));width:min(360px,calc(100vw - 32px));z-index:10001;background:#112444;border:1px solid #ffab00;border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 6px 24px #000000a0;font-family:'Courier New',monospace;color:#e8f0ff;";
+  old.innerHTML="";
+  var t1=document.createElement("div");t1.style.cssText="font-size:10px;letter-spacing:2px;color:#ffab00;";t1.textContent="NEW NINJATRADER ACCOUNT"+(names.length>1?"  ("+names.length+")":"");
+  var t2=document.createElement("div");t2.style.cssText="font-size:12px;line-height:1.5;";
+  t2.innerHTML="";
+  var b=document.createElement("b");b.textContent=k;
+  t2.appendChild(document.createTextNode("A trade came from "));t2.appendChild(b);
+  t2.appendChild(document.createTextNode(", which has no Edge account. "+n+" trade"+(n>1?"s are":" is")+" on hold."));
+  var row=document.createElement("div");row.style.cssText="display:flex;gap:8px;flex-wrap:wrap;";
+  function btn(txt,fn,main){var x=document.createElement("button");x.textContent=txt;x.style.cssText="font-family:inherit;font-size:10px;letter-spacing:1px;padding:8px 12px;border-radius:4px;cursor:pointer;"+(main?"background:#00d4d4;color:#040d1a;border:1px solid #00d4d4;font-weight:700;":"background:transparent;color:#e8f0ff;border:1px solid #2a5099;");x.onclick=fn;row.appendChild(x);}
+  btn("ADD ACCOUNT",function(){
+    var a=ntCreateAccount(k,/^sim/i.test(k)?"Sim / Demo":"Live",null);
+    ntRelease(k,false);render();
+  },true);
+  btn("USE ACTIVE",function(){ntRelease(k,true);});
+  btn("LINK…",function(){State.tab="accounts";State.acctSub="accounts";State.ntLinkOpen={name:k,mode:"link"};render();});
+  btn("IGNORE",function(){State.cg.ignored=(State.cg.ignored||[]).concat([k]);cgSave();delete _ntHeld[k];ntHoldPrompt();});
+  old.appendChild(t1);old.appendChild(t2);old.appendChild(row);
+}
+// desktop only: remember which NinjaTrader accounts EdgeFeed reports so every device can link them. Saved when the set of names changes, or every 10 min for balances.
+function ntDetSave(rows){
+  if(!Array.isArray(rows)||!rows.length) return;
+  var list=rows.map(function(r){return {n:String(r[0]),b:r[1]};});
+  var sig=list.map(function(x){return x.n;}).sort().join("|");
+  var cur=(State.ntDet&&State.ntDet.list||[]).map(function(x){return x.n;}).sort().join("|");
+  var now=Date.now();
+  if(sig===cur&&now-(State.ntDet.at||0)<600000) return;
+  State.ntDet={at:now,list:list};
+  ss("ntDet",State.ntDet);
+}
+
 // ─── STATS HELPERS ───────────────────────────────────────────────────
 // Returns trades scoped to active account (or all if no accounts set)
 function activeTrades(){
+  var _g=activeGroupObj();if(_g) return groupMerged(_g);
   var aid=State.activeAccount;
   if(!aid||!State.accounts||!State.accounts.length) return State.trades;
   // If active account ID doesn't exist in accounts list, show all trades
@@ -4643,7 +4832,7 @@ function _ntBalPoll(){
   if(isMobile()) return;
   fetch("http://127.0.0.1:7881/balance").then(function(r){if(!r.ok) throw new Error("bal");return r.json();}).then(function(j){
     var m={},nm={};(j.accts||[]).forEach(function(r){var k=String(r[0]).trim().toLowerCase();m[k]=r[1];nm[k]=String(r[0]);});
-    _ntBal=m;_ntName=nm;renderAcctChip();
+    _ntBal=m;_ntName=nm;renderAcctChip();try{ntDetSave(j.accts);}catch(e){_dbg(e);}
   }).catch(function(){if(Object.keys(_ntBal).length){_ntBal={};renderAcctChip();}});
 }
 setInterval(_ntBalPoll,3000);setTimeout(_ntBalPoll,1500);
@@ -4706,7 +4895,7 @@ function renderTopbar(){
   var tW=todayTrades.filter(function(t){return t.d>0}).length;
   var tL=todayTrades.filter(function(t){return t.d<0}).length;
   var s=calcStats(_at);
-  var _acctName=(function(){if(!State.activeAccount||!State.accounts||!State.accounts.length) return null;var a=State.accounts.find(function(x){return x.id===State.activeAccount;});return a?a.name:null;})();
+  var _acctName=(function(){var _vg=activeGroupObj();if(_vg)return _vg.name;if(!State.activeAccount||!State.accounts||!State.accounts.length) return null;var a=State.accounts.find(function(x){return x.id===State.activeAccount;});return a?a.name:null;})();
   var el=document.getElementById("topbar-stats");
   renderAcctChip();
   if(isMobile()){
@@ -5211,7 +5400,7 @@ function mobileTradeCard(t){
   left.appendChild(badge);
   var info=document.createElement("div");
   var inst=document.createElement("div");inst.className="m-tc-inst";
-  inst.textContent=t.inst+(t.ctr&&t.ctr!=="1"?" · "+t.ctr+"ct":"");
+  inst.textContent=t.inst+(t.ctr&&t.ctr!=="1"?" · "+t.ctr+"ct":"")+(t._grp&&t._n>1?" · ×"+t._n+" accts":"");
   var setup=document.createElement("div");setup.className="m-tc-setup";
   var setups=getSetups(t);
   setup.textContent=(setups.length?setups.join(", "):"")+(t.sess?" · "+t.sess:"");
@@ -5238,12 +5427,13 @@ function mobileTradeCard(t){
   function ef(lbl,val){if(!val||!String(val).trim())return;var f=document.createElement("div");f.className="m-tc-exp-field";f.innerHTML='<div class="m-tc-exp-lbl">'+lbl+'</div><div class="m-tc-exp-val">'+val+"</div>";exp.appendChild(f);}
   ef("Confluences",t.conf);ef("Post-Trade",t.post);ef("Did Right",t.right);ef("Did Wrong",t.wrong);
   if(t.r!=null){var rF=document.createElement("div");rF.className="m-tc-exp-field";var rCol3=t.r>=1?"#00e676":t.r>=0?"#ffab00":"#ff4444";rF.innerHTML='<div class="m-tc-exp-lbl">R MULTIPLE</div><div class="m-tc-exp-val" style="color:'+rCol3+';font-weight:700;font-size:15px;">'+t.r.toFixed(2)+'R'+(t.stopPts?' <span style="font-size:11px;color:#c9a84c;font-weight:400;">· '+t.stopPts+'pt stop</span>':"")+"</div>";exp.appendChild(rF);}
+  if(t._grp&&t._n>1) exp.appendChild(copiesBox(t));
   // Action buttons
   var acts=document.createElement("div");acts.className="m-tc-exp-actions";
   var editBtn=document.createElement("button");editBtn.className="btn";editBtn.style.cssText="padding:7px 14px;font-size:11px;flex:1;";editBtn.textContent="EDIT";
-  editBtn.addEventListener("click",function(e){e.stopPropagation();State.editing=t;State.adding=false;State.tab="log";render();window.scrollTo(0,0);});
+  editBtn.addEventListener("click",function(e){e.stopPropagation();editTradeOf(t);State.adding=false;State.tab="log";render();window.scrollTo(0,0);});
   var delBtn=document.createElement("button");delBtn.className="btn btn-r";delBtn.style.cssText="padding:7px 14px;font-size:11px;";delBtn.textContent="DELETE";
-  delBtn.addEventListener("click",function(e){e.stopPropagation();if(!confirm("Delete this trade?"))return;deleteTrades([t.id],"Trade deleted");render();});
+  delBtn.addEventListener("click",function(e){e.stopPropagation();if(!deleteTradeOf(t))return;render();});
   acts.appendChild(editBtn);acts.appendChild(delBtn);exp.appendChild(acts);
   card.appendChild(exp);
 
@@ -5499,7 +5689,7 @@ function homeTab(){
   todayCard.appendChild(tcTop);
   var tcVal=div();tcVal.style.fontSize="38px";tcVal.style.fontWeight="700";tcVal.style.lineHeight="1";tcVal.style.letterSpacing="1px";tcVal.className=clr(tPnl);tcVal.textContent=dol(tPnl);todayCard.appendChild(tcVal);
   var tcPts=div("xs m mt8");var tpts=todayTrades.reduce(function(a,t){return a+(t.pts||0)},0);tcPts.textContent=tpts.toFixed(2)+" pts total";todayCard.appendChild(tcPts);
-  var _ca2=(function(){if(!State.activeAccount||!State.accounts||!State.accounts.length)return null;return State.accounts.find(function(x){return x.id===State.activeAccount;})||null;})();
+  var _ca2=(function(){var _vg=activeGroupObj();if(_vg)return {name:_vg.name,type:"Live"};if(!State.activeAccount||!State.accounts||!State.accounts.length)return null;return State.accounts.find(function(x){return x.id===State.activeAccount;})||null;})();
   var tcWr=div("mt8");tcWr.style.cssText="font-size:13px;font-weight:700;color:var(--accent);letter-spacing:1px;display:flex;align-items:center;justify-content:space-between;";
   var tcWrTxt=div();tcWrTxt.textContent="WIN RATE  "+s.wr+"%";tcWr.appendChild(tcWrTxt);
   if(_ca2){
@@ -6698,6 +6888,7 @@ function tradeForm(existing){
     if(isEdit){
       ["ntId","auto","xdate","xtime","ord","bs","bsx"].forEach(function(k){if(existing[k]!==undefined&&updated[k]===undefined) updated[k]=existing[k];}); // fields the form doesn't show: auto-import id, exit time, saved stop/target orders
       State.trades=State.trades.map(function(t){return t.id===existing.id?updated:t;});
+      propagateCopyMeta(updated);
       State.editing=null;State.expanded=updated.id;
     } else {
       State.trades.unshift(updated);State.adding=false;State.logPage=0;
@@ -6747,7 +6938,7 @@ function logToolbar(all){
   bar.appendChild(q);
   function btn(txt,col,fn){var b=document.createElement("button");b.textContent=txt;b.style.cssText=bs+col+";color:"+col+";";b.addEventListener("click",fn);bar.appendChild(b);return b;}
   if(!State.logSelMode){
-    btn("SELECT","var(--text3)",function(){State.logSelMode=true;State.logSel={};State.expanded=null;render();});
+    if(!activeGroupObj()) btn("SELECT","var(--text3)",function(){State.logSelMode=true;State.logSel={};State.expanded=null;render();});
     return bar;
   }
   var ids=Object.keys(sel).filter(function(k){return sel[k];});
@@ -6809,6 +7000,7 @@ function logTab(){
   var impLink=h("button",{className:"btn",style:"border-color:var(--text3);color:var(--text3)",onClick:function(){State.tab="import";render();}});impLink.textContent="⬆ IMPORT CSV";btnRow.appendChild(impLink);
   hrow.appendChild(btnRow);
   el.appendChild(hrow);
+  el.appendChild(viewSwitchBar());
   el.appendChild(logToolbar(_allTrades));
 
   // ── Filter panel ──
@@ -6958,7 +7150,7 @@ function logTab(){
     }
     tr.appendChild(_dateTd);
     tr.appendChild(h("td",{className:"m"},[t.time]));
-    tr.appendChild(h("td",{className:"fw7"},[t.inst]));
+    var _itd=h("td",{className:"fw7"},[t.inst]);var _cb2=copiesBadge(t);if(_cb2)_itd.appendChild(_cb2);tr.appendChild(_itd);
     var dtd=h("td");dtd.appendChild(makeBadge(t.dir==="Long"?"bg":"br",t.dir));tr.appendChild(dtd);
     tr.appendChild(h("td",{},[t.entry]));tr.appendChild(h("td",{},[t.exit]));tr.appendChild(h("td",{className:"m"},[t.ctr]));
     var ptd=h("td",{className:clr(t.pts)});
@@ -7013,12 +7205,13 @@ function logTab(){
       var r=div();
       var rg=div("xs m mb8");rg.textContent="WHAT I DID RIGHT";r.appendChild(rg);var rv=div("xs g mb8");rv.style.lineHeight="1.7";rv.textContent=t.right||"—";r.appendChild(rv);
       var wg=div("xs m mt8 mb8");wg.textContent="WHAT I DID WRONG";r.appendChild(wg);var wv=div("xs r mb12");wv.style.lineHeight="1.7";wv.textContent=t.wrong||"—";r.appendChild(wv);
+      if(t._grp&&t._n>1) r.appendChild(copiesBox(t));
       var btnRow=div("row gap8 mt8");
       var editBtn2=h("button",{className:"btn",style:"padding:4px 10px;font-size:9px"});editBtn2.textContent="EDIT TRADE";
-      (function(trade){editBtn2.addEventListener("click",function(e){e.stopPropagation();State.editing=trade;State.adding=false;State.expanded=null;render();});})(t);
+      (function(trade){editBtn2.addEventListener("click",function(e){e.stopPropagation();editTradeOf(trade);State.adding=false;State.expanded=null;render();});})(t);
       btnRow.appendChild(editBtn2);
       var delBtn=h("button",{className:"btn btn-r",style:"padding:4px 10px;font-size:9px"});delBtn.textContent="DELETE";
-      delBtn.addEventListener("click",function(e){e.stopPropagation();if(confirm("Delete this trade?")){deleteTrades([t.id],"Trade deleted");State.expanded=null;State.editing=null;render();}});
+      delBtn.addEventListener("click",function(e){e.stopPropagation();if(deleteTradeOf(t)){State.expanded=null;State.editing=null;render();}});
       btnRow.appendChild(delBtn);
       var chartBtn=h("button",{className:"btn",style:"padding:4px 10px;font-size:9px"});chartBtn.textContent="VIEW ON CHART";
       (function(trade){chartBtn.addEventListener("click",function(e){
@@ -8378,20 +8571,25 @@ function ntCommission(inst){
   if(c) Object.keys(c).forEach(function(k){if(c[k]>0) v.push(c[k]);});
   return v.length?parseFloat((2*v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2)):0;
 }
-function ntIngest(o){
+function ntIngest(o,force){
   if(!o||!o.inst||!o.et||!o.xt) return;
   if(!ntAutoOn()||ntPaused()){ if(o.id) ntSeenAdd(o.id); return; } // off / paused: skip it for good (mark seen so a re-send later is not imported)
   if(o.id&&ntSeenHas(o.id)) return; // already imported once (even if you since deleted / undid it)
+  var _rt=force?{id:State.activeAccount||null}:ntRoute(o); // which Edge account this trade belongs to (by the NinjaTrader account it came from)
+  if(_rt.skip){ if(o.id) ntSeenAdd(o.id); return; }
+  if(_rt.hold){ ntHold(o); return; }
   var hdr="Instrument,Market pos.,Quantity,Entry price,Exit price,Entry time,Exit time";
   var row=[o.inst,o.dir,o.qty,o.ep,o.xp,o.et,o.xt].join(",");
-  var res=parseCSV(hdr+"\n"+row);
+  var _prevAct=State.activeAccount;
+  if(_rt.id) State.activeAccount=_rt.id; // the P&L is worked out with THAT account's commission
+  var res;try{res=parseCSV(hdr+"\n"+row);}finally{State.activeAccount=_prevAct;}
   if(res.error||!res.trades.length) return;
   var t=res.trades[0];
   var key=t.date+"_"+t.time+"_"+t.inst+"_"+t.entry;
   var dup=State.trades.some(function(x){return o.id?x.ntId===o.id:(x.date+"_"+x.time+"_"+x.inst+"_"+x.entry)===key;}); // trade id is unique per account+fills; only fall back to the field match when there is no id
   if(dup) return;
   if(o.id) ntSeenAdd(o.id);
-  t.ntId=o.id||"";t.auto=true;t.accountId=State.activeAccount||null;
+  t.ntId=o.id||"";t.auto=true;t.accountId=_rt.id;
   // stop / target orders NinjaTrader had working during the trade (every move): [timeMs,"S"stop|"T"target,price,"W"|"F"|"C",orderNo]
   try{
     if(Array.isArray(o.ord)&&o.ord.length){
@@ -14366,7 +14564,7 @@ function mobileHomeTab(){
   var sc1=document.createElement("div");sc1.className="m-stat-card hero"+(tPnl<0?" neg":"");
   sc1.innerHTML='<div class="m-stat-lbl">Today P&L</div><div class="m-stat-val '+(tPnl>=0?"g":"r")+'">'+dol(tPnl)+'</div><div class="m-stat-sub">'+todayTrades.length+' trades · '+tW+'W/'+tL+'L · '+tpts.toFixed(1)+' pts</div>';
   var sc2=document.createElement("div");sc2.className="m-stat-card";sc2.style.position="relative";
-  var _mca=(function(){if(!State.activeAccount||!State.accounts||!State.accounts.length)return null;return State.accounts.find(function(x){return x.id===State.activeAccount;})||null;})();
+  var _mca=(function(){var _vg=activeGroupObj();if(_vg)return {name:_vg.name};if(!State.activeAccount||!State.accounts||!State.accounts.length)return null;return State.accounts.find(function(x){return x.id===State.activeAccount;})||null;})();
   sc2.innerHTML='<div class="m-stat-lbl">Win Rate</div><div class="m-stat-val ac">'+s.wr+'%</div><div class="m-stat-sub">'+_mat.length+' trades'+(_mca?' &middot; <span style="color:var(--ca);font-weight:700;">'+_mca.name.toUpperCase()+'</span>':'')+'</div>';
   var _mopx=opexWeekInfo();
   if(_mopx){var _mopc=opexBadgeColor(_mopx);var _mopb=document.createElement("div");_mopb.style.cssText="position:absolute;top:9px;right:9px;font-size:9px;font-weight:700;letter-spacing:.5px;color:"+_mopc+";background:"+_mopc+"20;border:1px solid "+_mopc+"50;border-radius:3px;padding:1px 4px;line-height:1.2;";_mopb.textContent=(_mopx.quarterly?"Q-OPEX ":"OPEX ")+_mopx.day;sc2.appendChild(_mopb);}
@@ -14548,6 +14746,7 @@ function mobileLogTab(){
   filterBtn.onclick=function(){State.mLogFilterOpen=!State.mLogFilterOpen;render();};
   hdr.appendChild(filterBtn);
   el.appendChild(hdr);
+  el.appendChild(viewSwitchBar());
   el.appendChild(logToolbar(_allLogAt));
 
   // Filter panel
@@ -19100,6 +19299,280 @@ function openAnalysisTab(){
   return el;
 }
 
+// ─── COPY GROUPS + NT LINKING: SCREENS ───────────────────────────────
+function _cgBtn(txt,col,fill,fn){
+  var b=document.createElement("button");b.textContent=txt;
+  b.style.cssText="font-family:'Courier New',monospace;font-size:10px;letter-spacing:1.5px;padding:8px 14px;border-radius:4px;cursor:pointer;white-space:nowrap;border:1px solid "+col+";"+(fill?"background:"+col+";color:#040d1a;font-weight:700;":"background:transparent;color:"+col+";");
+  b.onclick=fn;return b;
+}
+function _cgLbl(t){var l=document.createElement("div");l.style.cssText="font-size:9px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;margin-bottom:5px;";l.textContent=t;return l;}
+function _cgInput(val,ph){var i=document.createElement("input");i.type="text";i.value=val||"";i.placeholder=ph||"";i.style.cssText="width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:'Courier New',monospace;font-size:12px;padding:8px 12px;border-radius:3px;outline:none;";return i;}
+function _cgSelect(opts,val){
+  var s=document.createElement("select");
+  s.style.cssText="width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:'Courier New',monospace;font-size:12px;padding:8px 10px;border-radius:3px;";
+  opts.forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];if(o[0]===val) op.selected=true;s.appendChild(op);});
+  return s;
+}
+function _cgCard(){var c=document.createElement("div");c.style.cssText="background:var(--panel);border:1px solid var(--border);border-radius:4px;";return c;}
+function _cgTitle(t,right){
+  var h=document.createElement("div");h.style.cssText="padding:10px 14px;background:var(--bg2);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;";
+  var a=document.createElement("span");a.style.cssText="font-size:10px;letter-spacing:2px;color:var(--text3);";a.textContent=t;h.appendChild(a);
+  if(right){var b=document.createElement("span");b.style.cssText="font-size:10px;letter-spacing:1px;color:var(--text3);";b.textContent=right;h.appendChild(b);}
+  return h;
+}
+function _ntFmt(n){return typeof n==="number"&&isFinite(n)?"$"+n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):"";}
+
+// ── "VIEWING" switcher + group summary, shown at the top of the Trade Log (desktop and mobile) ──
+function viewSwitchBar(){
+  var wrap=document.createElement("div");wrap.style.cssText="margin-bottom:10px;";
+  var groups=State.cg.groups||[],accts=State.accounts||[];
+  var g=activeGroupObj();
+  if(!groups.length&&accts.length<2) return wrap;
+  var act=accts.find(function(a){return a.id===State.activeAccount;});
+  var label=g?g.name:(act?act.name:"ALL TRADES");
+  var chip=document.createElement("button");
+  chip.style.cssText="display:inline-flex;align-items:center;gap:8px;background:var(--panel);color:var(--text);border:1px solid "+(g?"var(--accent)":"var(--border2)")+";border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:12px;cursor:pointer;";
+  chip.innerHTML='<span style="font-size:9px;letter-spacing:2px;color:var(--text3);">VIEWING</span>';
+  var nm=document.createElement("b");nm.textContent=label;chip.appendChild(nm);
+  if(g){var tag=document.createElement("span");tag.style.cssText="font-size:9px;letter-spacing:1px;color:var(--text3);";tag.textContent="GROUP · "+groupMembers(g).length;chip.appendChild(tag);}
+  var car=document.createElement("span");car.style.color="var(--accent)";car.textContent=State.vsOpen?"▴":"▾";chip.appendChild(car);
+  chip.onclick=function(){State.vsOpen=!State.vsOpen;render();};
+  wrap.appendChild(chip);
+  if(State.vsOpen){
+    var menu=document.createElement("div");menu.style.cssText="margin-top:6px;max-width:360px;background:var(--panel2);border:1px solid var(--border3);border-radius:4px;padding:6px 0;";
+    function head(t){var d=document.createElement("div");d.style.cssText="padding:6px 14px;font-size:9px;letter-spacing:2px;color:var(--text3);";d.textContent=t;menu.appendChild(d);}
+    function item(txt,right,on,fn){
+      var d=document.createElement("div");d.style.cssText="padding:9px 14px;display:flex;justify-content:space-between;gap:10px;cursor:pointer;font-size:12px;"+(on?"background:var(--accentglow);color:var(--accent);":"");
+      var a=document.createElement("span");a.textContent=txt;var b=document.createElement("span");b.style.cssText="font-size:10px;color:var(--text3);";b.textContent=right||"";
+      d.appendChild(a);d.appendChild(b);d.onclick=fn;menu.appendChild(d);
+    }
+    if(accts.length){
+      head("ACCOUNTS");
+      accts.forEach(function(a){item(a.name,a.type||"",!g&&a.id===State.activeAccount,function(){State.vsOpen=false;setActiveAccount(a.id);render();});});
+    }
+    if(groups.length){
+      head("COPY GROUPS");
+      groups.forEach(function(x){item("⛓ "+x.name,groupMembers(x).length+" accounts",!!g&&g.id===x.id,function(){State.vsOpen=false;setActiveGroup(x.id);render();});});
+    }
+    wrap.appendChild(menu);
+  }
+  if(g) wrap.appendChild(groupSummary(g));
+  return wrap;
+}
+function groupSummary(g){
+  var card=_cgCard();card.style.marginTop="10px";
+  var mem=groupMembers(g),merged=groupMerged(g),s=calcStats(merged);
+  card.appendChild(_cgTitle("COPY GROUP · "+g.name.toUpperCase(),"each copied trade counted once"));
+  var stats=document.createElement("div");stats.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:1px;background:var(--border);";
+  [["NET P&L · ALL "+mem.length,dol(s.total),s.total>=0?"var(--green)":"var(--red)"],["TRADES",String(merged.length),"var(--text)"],["WIN RATE",s.wr+"%","var(--text)"]].forEach(function(x){
+    var c=document.createElement("div");c.style.cssText="background:var(--panel);padding:10px 14px;";
+    c.innerHTML='<div style="font-size:9px;letter-spacing:2px;color:var(--text3);"></div><div style="margin-top:5px;font-size:20px;font-weight:700;"></div>';
+    c.firstChild.textContent=x[0];c.lastChild.textContent=x[1];c.lastChild.style.color=x[2];stats.appendChild(c);
+  });
+  card.appendChild(stats);
+  var tb=document.createElement("div");tb.style.cssText="padding:8px 14px 10px;font-size:11px;";
+  var hd=document.createElement("div");hd.style.cssText="display:grid;grid-template-columns:1.5fr .6fr 1fr 1fr;gap:6px;padding:4px 0;font-size:9px;letter-spacing:2px;color:var(--text3);";
+  ["ACCOUNT","TRADES","P&L","VS MASTER"].forEach(function(x){var sp=document.createElement("span");sp.textContent=x;hd.appendChild(sp);});
+  tb.appendChild(hd);
+  var masterPnl=null;
+  var rows=mem.map(function(id){
+    var ts=State.trades.filter(function(t){return t.accountId===id;});
+    var pnl=ts.reduce(function(a,t){return a+(t.d||0);},0);
+    if(id===g.master) masterPnl=pnl;
+    return {id:id,n:ts.length,pnl:pnl};
+  });
+  rows.forEach(function(r){
+    var d=document.createElement("div");d.style.cssText="display:grid;grid-template-columns:1.5fr .6fr 1fr 1fr;gap:6px;padding:6px 0;border-top:1px solid var(--border);";
+    var a=document.createElement("span");a.style.fontWeight="700";a.textContent=acctName(r.id);
+    if(r.id===g.master){var m=document.createElement("span");m.style.cssText="margin-left:6px;font-size:9px;color:var(--accent);";m.textContent="MASTER";a.appendChild(m);}
+    var n=document.createElement("span");n.textContent=r.n;
+    var p=document.createElement("span");p.className=r.pnl>=0?"g":"r";p.textContent=dol(r.pnl);
+    var v=document.createElement("span");v.style.color="var(--text3)";
+    if(r.id===g.master||masterPnl==null) v.textContent="—";
+    else{var df=r.pnl-masterPnl;v.textContent=(df>=0?"+":"-")+dol(Math.abs(df)).replace("-","");v.style.color=Math.abs(df)<0.005?"var(--text3)":(df>0?"var(--amber)":"var(--red)");}
+    d.appendChild(a);d.appendChild(n);d.appendChild(p);d.appendChild(v);tb.appendChild(d);
+  });
+  card.appendChild(tb);
+  return card;
+}
+
+// ── Accounts page: sub-tabs ──
+function acctSubTabs(){
+  var sub=State.acctSub||"accounts";
+  var row=document.createElement("div");row.style.cssText="display:flex;gap:8px;margin-bottom:16px;";
+  [["accounts","ACCOUNTS"],["groups","COPY GROUPS"]].forEach(function(x){
+    var on=sub===x[0],b=document.createElement("button");b.textContent=x[1];
+    b.style.cssText="font-family:'Courier New',monospace;font-size:11px;letter-spacing:2px;padding:9px 18px;border-radius:4px;cursor:pointer;"+(on?"background:var(--accentglow);color:var(--accent);border:1px solid var(--accent);":"background:var(--panel);color:var(--text3);border:1px solid var(--border);");
+    b.onclick=function(){State.acctSub=x[0];render();};row.appendChild(b);
+  });
+  return row;
+}
+
+// ── Accounts page: NinjaTrader accounts seen by EdgeFeed ──
+function ntDetectedPane(){
+  var det=State.ntDet||{at:0,list:[]},list=det.list||[];
+  var card=_cgCard();card.style.margin="18px 0";
+  var ago="";
+  if(det.at){var mins=Math.round((Date.now()-det.at)/60000);ago=mins<2?"just now":mins<90?mins+" min ago":mins<2880?Math.round(mins/60)+" h ago":Math.round(mins/1440)+" days ago";}
+  card.appendChild(_cgTitle("NINJATRADER ACCOUNTS · DETECTED",det.at?"last seen "+ago+(ntUpNowSafe()?" · connected":""):""));
+  if(!list.length){
+    var e=document.createElement("div");e.style.cssText="padding:16px;font-size:11px;line-height:1.6;color:var(--text3);";
+    e.textContent="No NinjaTrader accounts seen yet. Open NinjaTrader on your PC with the EdgeFeed indicator on a chart and they appear here, on every device.";
+    card.appendChild(e);return card;
+  }
+  list.forEach(function(x){
+    var a=acctForNt(x.n),ign=ntIsIgnored(x.n);
+    var row=document.createElement("div");row.style.cssText="padding:11px 14px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;";
+    var nm=document.createElement("b");nm.style.cssText="min-width:130px;";nm.textContent=x.n;
+    var bal=document.createElement("span");bal.style.cssText="min-width:100px;color:var(--text3);font-size:11px;";bal.textContent=_ntFmt(x.b);
+    var st=document.createElement("span");st.style.cssText="flex:1;min-width:140px;font-size:11px;";
+    if(a){st.style.color="var(--green)";st.textContent="✓ "+a.name;}
+    else if(ign){st.style.color="var(--text3)";st.textContent="ignored";}
+    else{st.style.color="var(--amber)";st.textContent="● not in Edge";}
+    row.appendChild(nm);row.appendChild(bal);row.appendChild(st);
+    var open=State.ntLinkOpen&&State.ntLinkOpen.name===x.n?State.ntLinkOpen:null;
+    if(!a){
+      var acts=document.createElement("span");acts.style.cssText="display:flex;gap:8px;flex-wrap:wrap;";
+      if(ign) acts.appendChild(_cgBtn("UNIGNORE","var(--text3)",false,function(){State.cg.ignored=(State.cg.ignored||[]).filter(function(k){return _ntk(k)!==_ntk(x.n);});cgSave();render();}));
+      else{
+        acts.appendChild(_cgBtn("ADD AS NEW","var(--accent)",!(open&&open.mode==="link"),function(){State.ntLinkOpen={name:x.n,mode:"new"};render();}));
+        if((State.accounts||[]).length) acts.appendChild(_cgBtn("LINK TO EXISTING","var(--accent)",false,function(){State.ntLinkOpen={name:x.n,mode:"link"};render();}));
+        acts.appendChild(_cgBtn("IGNORE","var(--text3)",false,function(){State.cg.ignored=(State.cg.ignored||[]).concat([x.n]);cgSave();render();}));
+      }
+      row.appendChild(acts);
+    }
+    card.appendChild(row);
+    if(open&&!a&&!ign){
+      var pn=document.createElement("div");pn.style.cssText="padding:12px 14px 16px;border-top:1px solid var(--border);background:var(--bg3);display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;";
+      if(open.mode==="new"){
+        var w1=document.createElement("div");w1.style.cssText="flex:1;min-width:160px;";w1.appendChild(_cgLbl("Name"));var ni=_cgInput(x.n);w1.appendChild(ni);
+        var w2=document.createElement("div");w2.style.cssText="flex:1;min-width:140px;";w2.appendChild(_cgLbl("Type"));
+        var ty=_cgSelect([["Live","Live"],["Sim / Demo","Sim / Demo"],["Paper","Paper"]],/^sim/i.test(x.n)?"Sim / Demo":"Live");w2.appendChild(ty);
+        pn.appendChild(w1);pn.appendChild(w2);
+        var gsel=null;
+        if((State.cg.groups||[]).length){
+          var w3=document.createElement("div");w3.style.cssText="flex:1;min-width:160px;";w3.appendChild(_cgLbl("Add to group"));
+          gsel=_cgSelect([["","— none —"]].concat(State.cg.groups.map(function(g){return [g.id,g.name];})),"");w3.appendChild(gsel);pn.appendChild(w3);
+        }
+        pn.appendChild(_cgBtn("CREATE & LINK","var(--accent)",true,function(){
+          var name=(ni.value||"").trim();if(!name){ni.style.borderColor="var(--red)";return;}
+          var acc=ntCreateAccount(name,ty.value,gsel?gsel.value:"");
+          acc.accountNum=x.n; // linked by the NinjaTrader name, whatever the Edge account is called
+          ss("accounts",State.accounts);
+          State.ntLinkOpen=null;ntReleaseLinked();render();
+        }));
+        var note=document.createElement("div");note.style.cssText="flex-basis:100%;font-size:10px;line-height:1.5;color:var(--text3);";
+        note.textContent="Account # is set to "+x.n+" so its trades route here. Commissions come from your NinjaTrader specs; edit the account later to set your own.";pn.appendChild(note);
+      }else{
+        var w4=document.createElement("div");w4.style.cssText="flex:1;min-width:200px;";w4.appendChild(_cgLbl("Edge account"));
+        var sel=_cgSelect((State.accounts||[]).map(function(a2){return [a2.id,a2.name+(a2.accountNum?"  (Account # "+a2.accountNum+")":"")];}),State.activeAccount);w4.appendChild(sel);pn.appendChild(w4);
+        pn.appendChild(_cgBtn("LINK","var(--accent)",true,function(){
+          var a3=(State.accounts||[]).find(function(q){return q.id===sel.value;});if(!a3) return;
+          a3.accountNum=x.n;ss("accounts",State.accounts);syncToCloud();
+          State.ntLinkOpen=null;ntReleaseLinked();render();
+        }));
+        var note2=document.createElement("div");note2.style.cssText="flex-basis:100%;font-size:10px;line-height:1.5;color:var(--text3);";
+        note2.textContent="Sets that account's Account # to "+x.n+" (replacing any Account # it has). Its trades, balance and group membership stay as they are.";pn.appendChild(note2);
+      }
+      pn.appendChild(_cgBtn("CANCEL","var(--text3)",false,function(){State.ntLinkOpen=null;render();}));
+      card.appendChild(pn);
+    }
+  });
+  // what to do with a trade from a NinjaTrader account that is not linked
+  var foot=document.createElement("div");foot.style.cssText="padding:12px 14px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;";
+  var fl=document.createElement("span");fl.style.cssText="font-size:10px;letter-spacing:1.5px;color:var(--text3);";fl.textContent="TRADES FROM AN UNLINKED ACCOUNT";
+  var fs=_cgSelect([["ask","Ask me"],["active","Use the active account"],["ignore","Ignore them"]],State.cg.unlinked||"ask");fs.style.width="auto";fs.style.minWidth="200px";
+  fs.onchange=function(){State.cg.unlinked=fs.value;cgSave();};
+  foot.appendChild(fl);foot.appendChild(fs);
+  card.appendChild(foot);
+  return card;
+}
+function ntUpNowSafe(){try{return typeof ntUpNow==="function"&&ntUpNow();}catch(e){return false;}}
+
+// ── Accounts page: COPY GROUPS tab ──
+function groupsPane(){
+  var wrap=document.createElement("div");wrap.style.cssText="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;";
+  var groups=State.cg.groups||[],accts=State.accounts||[];
+  var ed=State.cgEdit; // {id|null, name, master, followers[], win}
+  // left: the list
+  var left=document.createElement("div");left.style.cssText="flex:1 1 260px;max-width:340px;display:flex;flex-direction:column;gap:10px;";
+  var lh=document.createElement("div");lh.style.cssText="display:flex;justify-content:space-between;align-items:center;";
+  var lt=document.createElement("span");lt.style.cssText="font-size:10px;letter-spacing:2px;color:var(--text3);";lt.textContent="YOUR GROUPS";lh.appendChild(lt);
+  lh.appendChild(_cgBtn("+ NEW GROUP","var(--accent)",false,function(){
+    if(accts.length<2){alert("Add at least two accounts first (a master and a follower).");return;}
+    State.cgEdit={id:null,name:"",master:State.activeAccount&&accts.some(function(a){return a.id===State.activeAccount;})?State.activeAccount:accts[0].id,followers:[],win:1};render();
+  }));
+  left.appendChild(lh);
+  if(!groups.length){var em=document.createElement("div");em.style.cssText="font-size:11px;line-height:1.6;color:var(--text3);padding:6px 2px;";em.textContent="No groups yet. A group is a master account and the followers that copy it, so you can see copied trades as one.";left.appendChild(em);}
+  groups.forEach(function(g){
+    var viewing=State.activeGroup===g.id,editing=ed&&ed.id===g.id;
+    var c=document.createElement("div");c.style.cssText="background:var(--panel);border:1px solid "+(editing?"var(--accent)":"var(--border)")+";border-left:4px solid "+(viewing?"var(--accent)":"var(--border3)")+";border-radius:4px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;";
+    var t=document.createElement("div");t.style.cssText="display:flex;justify-content:space-between;align-items:baseline;gap:8px;";
+    var nm=document.createElement("b");nm.style.fontSize="14px";nm.textContent=g.name;
+    var pnl=State.trades.filter(function(x){return groupMembers(g).indexOf(x.accountId)>-1;}).reduce(function(a,x){return a+(x.d||0);},0);
+    var pp=document.createElement("span");pp.className=pnl>=0?"g":"r";pp.style.fontSize="12px";pp.textContent=dol(pnl);
+    t.appendChild(nm);t.appendChild(pp);c.appendChild(t);
+    var mt=document.createElement("div");mt.style.cssText="font-size:10px;letter-spacing:1px;color:var(--text3);";
+    mt.textContent="MASTER "+acctName(g.master)+" · "+(groupMembers(g).length-1)+" FOLLOWER"+(groupMembers(g).length-1===1?"":"S");c.appendChild(mt);
+    var bt=document.createElement("div");bt.style.cssText="display:flex;gap:8px;";
+    bt.appendChild(_cgBtn(viewing?"✓ VIEWING":"VIEW",viewing?"var(--accent)":"var(--text3)",false,function(){setActiveGroup(viewing?null:g.id);render();}));
+    bt.appendChild(_cgBtn("EDIT","var(--text3)",false,function(){State.cgEdit={id:g.id,name:g.name,master:g.master,followers:(g.followers||[]).slice(),win:g.win==null?1:g.win};render();}));
+    c.appendChild(bt);left.appendChild(c);
+  });
+  wrap.appendChild(left);
+  // right: the editor
+  if(ed){
+    var pn=_cgCard();pn.style.cssText+="flex:2 1 380px;padding:20px;display:flex;flex-direction:column;gap:16px;min-width:0;";
+    var r1=document.createElement("div");r1.style.cssText="display:flex;flex-wrap:wrap;gap:14px;";
+    var wn=document.createElement("div");wn.style.cssText="flex:1;min-width:160px;";wn.appendChild(_cgLbl("Group name"));var ni=_cgInput(ed.name,"e.g. Lucid copier");ni.oninput=function(){ed.name=ni.value;};wn.appendChild(ni);
+    var wm=document.createElement("div");wm.style.cssText="flex:1;min-width:160px;";wm.appendChild(_cgLbl("Master account"));
+    var ms=_cgSelect(accts.map(function(a){return [a.id,a.name];}),ed.master);
+    ms.onchange=function(){ed.master=ms.value;ed.followers=ed.followers.filter(function(f){return f!==ed.master;});render();};
+    wm.appendChild(ms);r1.appendChild(wn);r1.appendChild(wm);pn.appendChild(r1);
+    var fw=document.createElement("div");fw.appendChild(_cgLbl("Followers"));
+    var box=document.createElement("div");box.style.cssText="border:1px solid var(--border);border-radius:4px;overflow:hidden;";
+    var cands=accts.filter(function(a){return a.id!==ed.master;});
+    if(!cands.length){var ne=document.createElement("div");ne.style.cssText="padding:12px;font-size:11px;color:var(--text3);";ne.textContent="No other accounts to follow the master.";box.appendChild(ne);}
+    cands.forEach(function(a,i){
+      var r=document.createElement("label");r.style.cssText="display:flex;align-items:center;gap:12px;padding:10px 12px;cursor:pointer;"+(i?"border-top:1px solid var(--border);":"");
+      var cb=document.createElement("input");cb.type="checkbox";cb.checked=ed.followers.indexOf(a.id)>-1;cb.style.cssText="width:16px;height:16px;margin:0;accent-color:#00d4d4;";
+      cb.onchange=function(){ed.followers=cb.checked?ed.followers.concat([a.id]):ed.followers.filter(function(f){return f!==a.id;});};
+      var nm=document.createElement("b");nm.style.flex="1";nm.textContent=a.name;
+      var link=document.createElement("span");link.style.cssText="font-size:10px;";
+      var nt=(State.ntDet&&State.ntDet.list||[]).find(function(x){return _ntk(x.n)===_ntk(a.accountNum)||_ntk(x.n)===_ntk(a.name);});
+      if(nt){link.style.color="var(--green)";link.textContent="✓ "+nt.n;}
+      else{link.style.color="var(--text3)";link.textContent=(State.ntDet&&State.ntDet.list&&State.ntDet.list.length)?"no NinjaTrader match":"";}
+      r.appendChild(cb);r.appendChild(nm);r.appendChild(link);box.appendChild(r);
+    });
+    fw.appendChild(box);pn.appendChild(fw);
+    var wr=document.createElement("label");wr.style.cssText="display:flex;align-items:center;gap:10px;font-size:12px;flex-wrap:wrap;";
+    wr.appendChild(document.createTextNode("Count fills as one copied trade when entries are within"));
+    var wi=document.createElement("input");wi.type="number";wi.min="0";wi.max="30";wi.value=String(ed.win);wi.style.cssText="width:60px;background:var(--panel2);border:1px solid var(--border);color:var(--text);font-family:'Courier New',monospace;font-size:12px;padding:6px;border-radius:3px;text-align:center;";
+    wi.oninput=function(){var v=parseFloat(wi.value);ed.win=isFinite(v)&&v>=0?Math.min(30,v):1;};
+    wr.appendChild(wi);wr.appendChild(document.createTextNode("minute(s)"));pn.appendChild(wr);
+    var br=document.createElement("div");br.style.cssText="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;";
+    var dl=document.createElement("div");
+    if(ed.id) dl.appendChild(_cgBtn("DELETE GROUP","var(--red)",false,function(){
+      if(!confirm("Delete this group? Accounts and trades are not touched."))return;
+      State.cg.groups=groups.filter(function(g){return g.id!==ed.id;});
+      if(State.activeGroup===ed.id) setActiveGroup(null);
+      cgSave();State.cgEdit=null;render();
+    }));
+    var rb=document.createElement("div");rb.style.cssText="display:flex;gap:10px;";
+    rb.appendChild(_cgBtn("CANCEL","var(--text3)",false,function(){State.cgEdit=null;render();}));
+    rb.appendChild(_cgBtn("SAVE GROUP","var(--accent)",true,function(){
+      var name=(ed.name||"").trim();
+      if(!name){ni.style.borderColor="var(--red)";return;}
+      var rec={id:ed.id||"grp_"+Date.now(),name:name,master:ed.master,followers:ed.followers.filter(function(f){return f!==ed.master;}),win:ed.win};
+      State.cg.groups=ed.id?groups.map(function(g){return g.id===ed.id?rec:g;}):groups.concat([rec]);
+      cgSave();State.cgEdit=null;render();
+    }));
+    br.appendChild(dl);br.appendChild(rb);pn.appendChild(br);
+    wrap.appendChild(pn);
+  }
+  return wrap;
+}
+
 // ─── ACCOUNTS TAB ─────────────────────────────────────────────────────
 function accountsTab(){
   var BROKERS=["Tradovate","NinjaTrader","Interactive Brokers","TD Ameritrade","Other"];
@@ -19122,6 +19595,8 @@ function accountsTab(){
   ttlWrap.appendChild(ttl);ttlWrap.appendChild(sub);
   hdr.appendChild(backBtn);hdr.appendChild(ttlWrap);
   el.appendChild(hdr);
+  el.appendChild(acctSubTabs());
+  if((State.acctSub||"accounts")==="groups"){el.appendChild(groupsPane());return el;}
 
   // ── Active account banner ─────────────────────────────────────────────
   var active=State.accounts&&State.accounts.length?State.accounts.find(function(a){return a.id===State.activeAccount;}):null;
@@ -19253,6 +19728,7 @@ function accountsTab(){
     });
   }
   el.appendChild(cardGrid);
+  el.appendChild(ntDetectedPane());
 
   // ── Add / Edit form ───────────────────────────────────────────────────
   var formCard=div("card");formCard.id="acct-form-card";
@@ -20723,10 +21199,10 @@ function pollCloud(){
     if(changed===false) return; // nothing new — skip the full fetch
     // changed===true or changed===null (check failed) fall through to the real load,
     // same as the old unconditional behavior, so a flaky check never blocks a real sync
-    var snapBefore=JSON.stringify({trades:State.trades,levels:State.levels,weekLevels:State.weekLevels,accounts:State.accounts,aa:State.activeAccount,atr:[ls("atrsltp",null),ls("rbatr",null)]});
+    var snapBefore=JSON.stringify({trades:State.trades,levels:State.levels,weekLevels:State.weekLevels,accounts:State.accounts,cg:State.cg,nd:State.ntDet,aa:State.activeAccount,atr:[ls("atrsltp",null),ls("rbatr",null)]});
     loadFromCloud(currentId,function(ok){
       if(!ok) return;
-      var snapAfter=JSON.stringify({trades:State.trades,levels:State.levels,weekLevels:State.weekLevels,accounts:State.accounts,aa:State.activeAccount,atr:[ls("atrsltp",null),ls("rbatr",null)]});
+      var snapAfter=JSON.stringify({trades:State.trades,levels:State.levels,weekLevels:State.weekLevels,accounts:State.accounts,cg:State.cg,nd:State.ntDet,aa:State.activeAccount,atr:[ls("atrsltp",null),ls("rbatr",null)]});
       if(snapAfter!==snapBefore) renderSoft();
     });
   });
