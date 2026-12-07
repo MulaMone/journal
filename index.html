@@ -9898,7 +9898,7 @@ function rangeChartTab(){
     if(p.high<b.high-eps&&f.high<=b.high+eps)out.h=i;
     return out;
   }
-  function ntSignals(cs,e14,e50,eps,maxN){ // M = 3 closes in a row the same way; T = weak 2-bar dash WITH the 14/50 trend; both on closed bars, one trade per signal type and direction at a time, stop = the trigger bar's other end
+  function ntSignals(cs,e14,e50,eps,maxN){ // M = 3 closes in a row the same way; T = weak 2-bar dash WITH the 14/50 trend; both on closed bars, same type and direction repeats only after an 8-bar lockout, stop = the trigger bar's other end
     var n=cs.length;while(n>0&&!cs[n-1].done)n--;
     var out=[],open={},t,d,i,j,c,b,x,cand,key,t0=Math.max(60,n-(maxN||700));
     for(t=t0;t<n;t++){
@@ -9918,7 +9918,7 @@ function rangeChartTab(){
           if(hs){if((d>0?lowFirst:!lowFirst)===false&&fav>m)m=fav;hit=true;end=j;break;}
           if(fav>m)m=fav;
         }
-        open[key]=hit?end:1e9;
+        open[key]=t+8;
         out.push({i:t,d:d,k:cand[c][1],stop:stop,end:end,hit:hit,r:m/risk});
       }
     }
@@ -10113,7 +10113,7 @@ function rangeChartTab(){
       e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
       if(e[7]===undefined)mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)}); // the strength-1 dashes (temp and closed) have no label, just the line
     });
-    var sgAll=ntSignals(RB,e14,e50,0.125),sg=sgAll.slice(-20); // M / T trade signals: arrow on the trigger bar (last 20); stop line only for the newest T and the newest M, drawn to the bar that hit it (or the newest bar while still open)
+    var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar); stop line only for the newest T and the newest M, drawn to the bar that hit it (or the newest bar while still open)
     if(!OV.sp)OV.sp={T:null,M:null};
     ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T blue, M purple
       if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries({color:kd==="T"?"#4ac3ff":"#c878ff",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
