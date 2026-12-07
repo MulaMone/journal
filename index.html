@@ -10121,7 +10121,7 @@ function rangeChartTab(){
       if(!g||g.end<=g.i){OV.sp[kd].setData([]);return;}
       OV.sp[kd].setData([{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}]);
     });
-    sg.forEach(function(g){mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?"#4ac3ff":"#c878ff",shape:g.d>0?"arrowUp":"arrowDown",text:g.k+" "+(g.hit?(g.r>=1?"ran "+g.r.toFixed(1)+"R":"stopped"):g.r.toFixed(1)+"R so far")});});
+    sg.forEach(function(g){mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?"#4ac3ff":"#c878ff",shape:g.d>0?"arrowUp":"arrowDown",text:g.k});});
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
     // previous day / week levels, one dashed line per period at the prior period's close / high / low (same as the regular chart); tags on the newest only
@@ -10205,6 +10205,64 @@ function rangeChartTab(){
     chartDiv.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"||!e.isPrimary){dnOk=false;return;}dnOk=true;dnX=e.clientX;dnY=e.clientY;dnT=performance.now();},{capture:true,passive:true});
     chartDiv.addEventListener("pointerup",function(e){if(!dnOk||e.pointerType==="mouse")return;dnOk=false;var t=performance.now();if(Math.hypot(e.clientX-dnX,e.clientY-dnY)>10||t-dnT>350){tapT=0;return;}
       if(t-tapT<400&&Math.hypot(e.clientX-tapX,e.clientY-tapY)<30){tapT=0;if(!(e.target&&e.target.closest&&e.target.closest(".zoom-bar"))){var t2=performance.now();if(t2-dtL>=600){dtL=t2;recenter();}}}else{tapT=t;tapX=e.clientX;tapY=e.clientY;}},{capture:true,passive:true});
+    // crosshair like the other timeframes: mouse click hides / shows the lines (double-click undoes), touch press-and-hold pins the crosshair (it follows the finger, stays where you lift, hold again without moving hides it); the price tag is a DOM label that draws over the live price
+    (function(){
+      function fmtP(v){try{var q=Number(v);return isFinite(q)?series.priceFormatter().format(q):v;}catch(e){return v;}}
+      function setXhair(on){try{chart.applyOptions({crosshair:{vertLine:{visible:on,labelVisible:on},horzLine:{visible:on,labelVisible:false}}});}catch(e){_dbg(e);}if(!on)lbl.style.display="none";}
+      document.querySelectorAll(".xh-price-lbl").forEach(function(q){q.remove();});
+      var lbl=div();lbl.className="xh-price-lbl";
+      lbl.style.cssText="position:absolute;right:0;top:0;display:none;text-align:center;border-radius:2px;padding:2px 4px;font-size:12px;font-weight:700;color:#fff;background:#4c525e;font-family:'Courier New',monospace;z-index:8;transform:translateY(-50%);white-space:nowrap;line-height:1.3;pointer-events:none;box-sizing:border-box;";
+      chartDiv.appendChild(lbl);
+      chart.subscribeCrosshairMove(function(pm){
+        if(window._xhairOff||!pm||!pm.point||pm.point.y==null){lbl.style.display="none";return;}
+        var pr=series.coordinateToPrice(pm.point.y);if(pr==null){lbl.style.display="none";return;}
+        lbl.textContent=fmtP(pr);var w=chart.priceScale("right").width();if(w)lbl.style.width=w+"px";lbl.style.top=pm.point.y+"px";lbl.style.display="";
+      });
+      if(window._xhairOff)setXhair(false);
+      var pin=null,trackStart=null,lastTrack=null,tracked=false,dn=null,lastTap=0,down=0,multi=false,touching=false,raf=0,fx=0,fy=0;
+      function applyPin(){if(!pin)return;try{var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);if(li==null||pr==null)return;var idx=Math.max(0,Math.min(RB.length-1,Math.round(li)));chart.setCrosshairPosition(pr,RB[idx].time,series);}catch(e){_dbg(e);}}
+      function followFinger(){raf=0;if(!touching||multi||!pin)return;var r=chartDiv.getBoundingClientRect();pin={x:fx-r.left,y:fy-r.top};applyPin();}
+      function queueFollow(e){fx=e.clientX;fy=e.clientY;if(!raf)raf=requestAnimationFrame(followFinger);}
+      function flipLines(){
+        window._xhairOff=!window._xhairOff;
+        try{if(State.chart_link&&_edgeLinkBC)_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xhoff",off:!!window._xhairOff});}catch(e){}
+        requestAnimationFrame(function(){setXhair(!window._xhairOff);if(window._xhairOff){try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}}});
+      }
+      chart.subscribeCrosshairMove(function(pm){ // the library's own long-press tracking: remember where the crosshair is
+        if(!dn||!dn.touch||!pm||!pm.point||pm.time===undefined||!pm.sourceEvent)return;
+        var pr=series.coordinateToPrice(pm.point.y);if(pr==null)return;
+        if(!tracked){tracked=true;trackStart={x:pm.point.x,y:pm.point.y};}
+        lastTrack={time:pm.time,price:pr,x:pm.point.x,y:pm.point.y};
+      });
+      chartDiv.addEventListener("pointerdown",function(e){
+        down++;if(down>1)multi=true;
+        if(!e.isPrimary||(e.target.closest&&e.target.closest("button"))){dn=null;return;}
+        dn={x:e.clientX,y:e.clientY,t:performance.now(),touch:e.pointerType!=="mouse"};
+        tracked=false;trackStart=null;lastTrack=null;
+        if(dn.touch&&pin){touching=true;queueFollow(e);}
+      },{capture:true,passive:true});
+      chartDiv.addEventListener("pointermove",function(e){if(touching&&e.isPrimary&&e.pointerType!=="mouse")queueFollow(e);},{capture:true,passive:true});
+      chartDiv.addEventListener("pointerup",function(e){
+        down=Math.max(0,down-1);var wasMulti=multi;if(down===0)multi=false;
+        if(e.pointerType!=="mouse")touching=false;
+        if(!dn||wasMulti||dn.touch)return;
+        var d=dn,n=performance.now();dn=null;
+        if(n-d.t>350||Math.abs(e.clientX-d.x)>10||Math.abs(e.clientY-d.y)>10)return;
+        if(lastTap&&n-lastTap<400){lastTap=0;flipLines();return;} // double-click: undo
+        lastTap=n;flipLines();
+      },{capture:true,passive:true});
+      chartDiv.addEventListener("pointercancel",function(){down=Math.max(0,down-1);if(down===0)multi=false;touching=false;},{capture:true,passive:true});
+      chartDiv.addEventListener("touchend",function(e){
+        if(e.touches&&e.touches.length)return;
+        var d=dn;dn=null;
+        if(d&&d.touch&&tracked&&lastTrack&&!multi){
+          var moved=Math.abs(lastTrack.x-trackStart.x)>6||Math.abs(lastTrack.y-trackStart.y)>6;
+          if(pin&&!moved)pin=null; // hold again without moving: hide
+          else pin={x:lastTrack.x,y:lastTrack.y}; // hold: show here and keep it
+        }
+        setTimeout(applyPin,0);requestAnimationFrame(applyPin); // the library clears the crosshair after this handler: re-apply it
+      },{passive:true});
+    })();
     // bottom-right strip (as on the GPU chart): ticks filled / 400, fill bar, percent, bar timer
     clk=div();clk.style.cssText="position:absolute;right:86px;bottom:30px;z-index:6;display:flex;align-items:center;gap:8px;padding:3px 8px;background:#040d1abf;font:13px 'Courier New',monospace;white-space:nowrap;pointer-events:none;";
     var narrow=chartDiv.clientWidth<420,bT=span(),bB=span(),bF=span(),bP=span(),bC=span();
