@@ -11897,7 +11897,7 @@ function chartTab(){
             if(focusTs||monthlyFetch||["ES","NQ","CL","GC","NG"].indexOf(sym)<0||!/^(M2|M5|M15|M30|H1|H4|H8|D|W)$/.test(gran)) return;
             var es=null,want=false;var per=periodSec,lines=[],sigL="",busy=false,fails=0,iv=null,labs=[],liveArr=[],curBs=0,sigD="";
             var TK=({ES:0.25,NQ:0.25,CL:0.01,GC:0.1,NG:0.001})[sym]||0.25;try{var _sp=ntSpecs()[sym];if(_sp&&_sp.tick>0) TK=_sp.tick;}catch(e){}
-            var closing={};var drag=null,pend=null,toast=null,hoverId="",lastClose=0,rects=[],pressX=null,ghost=null,lt=null;var curLast=null,multi=false,lastHk=0,BE_PTS=10; // Alt+E puts the stop this many points past your entry
+            var closing={};var drag=null,pend=null,toast=null,hoverId="",lastClose=0,rects=[],pressX=null,ghost=null,lt=null;var pushT=0,raf=0;var curLast=null,multi=false,lastHk=0,BE_PTS=10; // Alt+E puts the stop this many points past your entry
             function clearLines(){lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){}});lines=[];sigL="";}
             function clearL(){clearLines();labs=[];liveArr=[];rects=[];drag=null;pend=null;dropGhost();sigD="";}
             function dropGhost(){if(ghost){try{series.removePriceLine(ghost);}catch(e){}ghost=null;}}
@@ -12128,9 +12128,10 @@ function chartTab(){
                 var ds=[],fb=(rs[1]&&rs[1].bars)||[];
                 var cs=candles.slice(-5),htf=per>=14400;if(htf) cs.reverse();cs.forEach(function(c){if(htf&&ds.length) return;var cl=null;fb.forEach(function(k){if(k[0]>=c.u&&k[0]<c.u+per) cl=k[4];});if(cl!=null) ds.push(c.close-cl);}); // 4h and up: the basis drifts over days, so use only the newest candle that has a futures bar
                 var lastFut=null;((rs[1]&&rs[1].bars)||[]).forEach(function(k){lastFut=k[4];});
+                if(Date.now()-pushT<3000&&curLast!=null) lastFut=curLast; /* a pushed tick is newer than the polled bar close */
                 posL.forEach(function(q){
                   var up2=lastFut==null?null:(lastFut-q[3])*q[1]*q[4]*q[2];
-                  live.push({k:"E",id:"E|"+q[0],px:q[3],usd:up2,name:(q[1]>0?"LONG ":"SHORT ")+q[2],acct:q[0]});
+                  live.push({k:"E",id:"E|"+q[0],px:q[3],kk2:q[1]*q[4]*q[2],usd:up2,name:(q[1]>0?"LONG ":"SHORT ")+q[2],acct:q[0]});
                 });
                 var _nw=Date.now();live=live.filter(function(o){return !(closing[o.acct]&&_nw-closing[o.acct]<2500);});
                 if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;}else curLast=null; // known with or without orders: the order ticket needs them
@@ -12156,9 +12157,16 @@ function chartTab(){
             // NinjaTrader pushes a tiny message on every order / fill (EdgeFeed /stream): re-read right away instead of waiting for the 2 s poll, which stays as a safety net
             // one stream per page (browsers allow only ~6 connections to this address); retries every 5 s, so nothing spams while NinjaTrader is off
             var onMsg=function(){if(!chartDiv.isConnected){relStream();return;}if(busy){want=true;}else tick();};
-            function relStream(){if(window._edgeOnMsg===onMsg){window._edgeOnMsg=null;if(window._edgeEs){try{window._edgeEs.close();}catch(e){}window._edgeEs=null;}}}
+            function onPx(d){var s=d.split("|");if(s[1]!==sym) return;var p=parseFloat(s[2]);if(!(p>0)) return;pushT=Date.now();curLast=p;if(!liveArr.length||raf) return;raf=requestAnimationFrame(function(){raf=0;liveArr.forEach(function(o){if(o.k==="E"&&o.kk2!=null) o.usd=(curLast-o.px)*o.kk2;});applyView();});}
+            function relStream(){if(window._edgeOnMsg===onMsg){window._edgeOnMsg=null;if(window._edgeOnPx===onPx){window._edgeOnPx=null;if(window._edgePs){try{window._edgePs.close();}catch(e){}window._edgePs=null;}}if(window._edgeEs){try{window._edgeEs.close();}catch(e){}window._edgeEs=null;}}}
             try{
-              window._edgeOnMsg=onMsg;
+              window._edgeOnMsg=onMsg;window._edgeOnPx=onPx;
+              // live price on its own stream (EdgeFeed /pstream): the open-trade PnL follows every tick instead of the 2 s poll
+              if(!window._edgePs) (function openPx(){
+                var e3=new EventSource("http://127.0.0.1:7881/pstream");window._edgePs=e3;
+                e3.onmessage=function(ev){var g=window._edgeOnPx;if(g&&ev.data) g(ev.data);};
+                e3.onerror=function(){try{e3.close();}catch(x){}if(window._edgePs===e3) window._edgePs=null;setTimeout(function(){if(window._edgeOnPx&&!window._edgePs) openPx();},5000);};
+              })();
               if(!window._edgeEs) (function open(){
                 var e2=new EventSource("http://127.0.0.1:7881/stream");window._edgeEs=e2;
                 e2.onmessage=function(){var f=window._edgeOnMsg;if(f) f();};
