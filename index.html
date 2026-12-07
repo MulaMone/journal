@@ -13162,13 +13162,22 @@ function expiryEvents(sym){
             }
           });
         }
+        var dIdbKey="nqema|"+oandaInst+"|D|"+dailyAlign;
+        function dlyApply(d){
+          var out=[];((d&&d.candles)||[]).forEach(function(c){if(!c.mid) return;var u=Math.floor(new Date(c.time).getTime()/1000);out.push({k:dayKey(u-etOff(u)),c:parseFloat(c.mid.c),done:c.complete!==false});});
+          if(out.length){dBars=out;dKey=null;if(repaint) repaint();}
+        }
         function dlyLoad(){
           chartFetchJson(OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity=D&price=M&count=250&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York")).then(function(d){
             if(myLoadToken!==_chartLoadToken) return;
-            var out=[];((d&&d.candles)||[]).forEach(function(c){if(!c.mid) return;var u=Math.floor(new Date(c.time).getTime()/1000);out.push({k:dayKey(u-etOff(u)),c:parseFloat(c.mid.c),done:c.complete!==false});});
-            if(out.length){dBars=out;dKey=null;if(repaint) repaint();}
+            dlyApply(d);
+            if(d&&d.candles&&d.candles.length) chartIdbPut(dIdbKey,{t:Date.now(),data:d});
           }).catch(_dbg);
         }
+        chartIdbGet(dIdbKey).then(function(e){ // paint the saved daily bars right away; the fetch below replaces them
+          if(myLoadToken!==_chartLoadToken||dBars||!e||!e.data||Date.now()-e.t>=CHART_CACHE_TTL) return;
+          dlyApply(e.data);
+        });
         dlyLoad();
         var dlyTimer=setInterval(function(){if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(dlyTimer);return;}dlyLoad();},300000); // picks up the 5pm ET roll-over
         var o14k=null,o14p=[];
@@ -13256,8 +13265,18 @@ function expiryEvents(sym){
           }};}}];},
           updateAllViews:function(){}
         });
-        chartFetchJson(url(3000)).then(function(d){
+        var m5Key="nqema|"+oandaInst+"|M5";
+        chartIdbGet(m5Key).then(function(e){
+          var raw=e&&e.data&&e.data.candles,fresh=raw&&raw.length>=2900&&Date.now()-e.t<CHART_CACHE_TTL;
+          if(!fresh) return chartFetchJson(url(3000));
+          if(myLoadToken===_chartLoadToken){bars=toBars({candles:raw});if(bars.length>50) build();} // paint the saved bars now, delta below
+          var last=raw[raw.length-1].time;
+          return chartFetchJson(url(5000)+"&from="+encodeURIComponent(last)).then(function(dd){
+            return {candles:raw.filter(function(x){return x.time<last;}).concat((dd&&dd.candles)||[]).slice(-3000)};
+          }).catch(function(){return {candles:raw};});
+        }).then(function(d){
           if(myLoadToken!==_chartLoadToken) return;
+          if(d&&d.candles&&d.candles.length>=2900) chartIdbPut(m5Key,{t:Date.now(),data:d});
           bars=toBars(d);if(bars.length<=50) return;
           build();
           var timer=setInterval(function(){ // live: every 30s patch the newest bars
@@ -13705,14 +13724,24 @@ function expiryEvents(sym){
         };
         series.attachPrimitive(emaPrimitive);
         function refresh(sp){sp.pts=buildPts(sp);if(_emaRepaint) _emaRepaint();}
-        function load(sp){
+        var inflight={};
+        function load(sp,early){ // one fetch per timeframe even when two lines share it (5m + 5m 200)
           var c=store[sp.g];
           if(c&&Date.now()-c.at<300000) return Promise.resolve(c.bars);
+          if(inflight[sp.g]) return inflight[sp.g];
+          var p=loadRaw(sp,early);
+          inflight[sp.g]=p;
+          var clr=function(){delete inflight[sp.g];};
+          p.then(clr,clr);
+          return p;
+        }
+        function loadRaw(sp,early){
           // Persisted in IndexedDB (raw candles): after a refresh only the candles since the saved last one are fetched.
           var ik="btcema|"+sp.g;
           return chartIdbGet(ik).then(function(e){
             var raw=e&&e.data&&e.data.candles,fresh=raw&&raw.length>=Math.min(sp.n,btcMaxBars(sp.g))-5&&Date.now()-e.t<CHART_CACHE_TTL;
             if(!fresh) return chartFetchJson(urlFor(sp,sp.n));
+            if(early){try{early(toBars({candles:raw}));}catch(x){_dbg(x);}} // draw the saved bars now, the delta fetch follows
             var last=raw[raw.length-1].time;
             return chartFetchJson(urlFor(sp,5000)+"&from="+encodeURIComponent(last)).then(function(dd){
               var fc=(dd&&dd.candles)||[];
@@ -13723,15 +13752,12 @@ function expiryEvents(sym){
             var b=toBars(d);store[sp.g]={at:Date.now(),bars:b};return b;
           });
         }
-        var chain=Promise.resolve();
-        SPECS.forEach(function(sp){ // one timeframe at a time (Coinbase rate limit), each line appears as it lands
-          chain=chain.then(function(){
-            if(myLoadToken!==_chartLoadToken) return;
-            return load(sp).then(function(b){
-              if(myLoadToken!==_chartLoadToken||b.length<=(sp.len||EMA_N)) return;
-              sp.bars=b;sp.ema=emaOf(b,sp.len);refresh(sp);
-            }).catch(_dbg);
-          });
+        SPECS.forEach(function(sp){ // all timeframes at once (btcGate still caps Coinbase at ~8 req/s), each line appears as it lands
+          var apply=function(b){
+            if(myLoadToken!==_chartLoadToken||b.length<=(sp.len||EMA_N)) return;
+            sp.bars=b;sp.ema=emaOf(b,sp.len);refresh(sp);
+          };
+          load(sp,apply).then(apply).catch(_dbg);
         });
         // Live: every 30s patch each timeframe's newest bars and repaint.
         var timer=setInterval(function(){
