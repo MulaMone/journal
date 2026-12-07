@@ -2746,13 +2746,15 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
                 _ => false,
             };
             let near = e50[t].map_or(false, |sl| (b.c - sl).abs() <= 60.0 || (b.c - sl) * d as f64 > 0.0);
-            let cl = !is_t && !wt && near && -(cs[t - 3].c - cs[t - 13].c) * d as f64 > 250.0;
-            out.push(NtSig { i: t, d, is_t, stop, end, wt, cl, br: wt || cl || (is_t && near) });
+            let cl = false;
+            let hr_m = (cs[t].e.rem_euclid(86400)) as f64 / 3600.0;
+            let ovn = !(hr_m >= 9.5 && hr_m < 16.0);
+            out.push(NtSig { i: t, d, is_t, stop, end, wt, cl, br: if is_t { wt || near } else { wt && ovn } });
         }
     }
     out
 }
-/// B signals on the 400R chart (same rules as the web chart): a closed bar closes beyond the last confirmed strength-5 swing (high for a long, low for a short),
+/// B signals on the 400R chart (same rules as the web chart): a closed bar closes beyond the last solid strength-5 swing line that is still showing (high for a long, low for a short),
 /// only WITH the 14/50 trend. `br` (bright) = outside regular hours (before 9:30 / after 16:00 ET) AND the B bar is the 1st or 2nd same-colour close of its run.
 struct NtBrk {
     i: usize,
@@ -2786,8 +2788,9 @@ fn nt_breaks(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64) 
             b += 1;
         }
         let (Some(f), Some(sl)) = (e14[t], e50[t]) else { continue };
-        let hh = if a > 0 { Some(cs[ph[a - 1]].h) } else { None };
-        let ll = if b > 0 { Some(cs[pl[b - 1]].l) } else { None };
+        // the solid line is gone once any bar has traded through it, so there is no B on it any more
+        let hh = if a > 0 { Some(cs[ph[a - 1]].h).filter(|&h| (ph[a - 1] + 1..t).all(|j| cs[j].h <= h + eps)) } else { None };
+        let ll = if b > 0 { Some(cs[pl[b - 1]].l).filter(|&l| (pl[b - 1] + 1..t).all(|j| cs[j].l >= l - eps)) } else { None };
         let (c, pc) = (cs[t].c, cs[t - 1].c);
         let longs = hh.map_or(false, |h| c > h && pc <= h) && f > sl && c > sl;
         let shorts = ll.map_or(false, |l| c < l && pc >= l) && f < sl && c < sl;
@@ -5207,7 +5210,7 @@ impl eframe::App for App {
                         if g.i < first_vis || g.i > last_vis.min(n - 1) {
                             continue;
                         }
-                        let col = if g.br { rgb(0xffffff) } else { hexc(0xffffff, 0.3) };
+                        let col = rgb(0xffffff);
                         let x = x_of(g.i as f32);
                         let long = g.d > 0;
                         let (y0, s) = if long { (y_of(cs[g.i].l) + 4.0, 1.0f32) } else { (y_of(cs[g.i].h) - 4.0, -1.0f32) };
@@ -5216,9 +5219,6 @@ impl eframe::App for App {
                         clip.add(egui::Shape::convex_polygon(vec![Pos2::new(x, y0), Pos2::new(x - 5.5, y0 + 9.0 * s), Pos2::new(x + 5.5, y0 + 9.0 * s)], col, Stroke::NONE));
                         clip.rect_filled(Rect::from_two_pos(Pos2::new(x - 2.0, y0 + 9.0 * s), Pos2::new(x + 2.0, y0 + 17.0 * s)), 0.0, col);
                         clip.text(Pos2::new(x, y0 + 27.0 * s), Align2::CENTER_CENTER, "B", fnt.clone(), col);
-                        if g.br {
-                            clip.circle_filled(Pos2::new(x, y0 + 40.0 * s), 3.5, rgb(0xffffff));
-                        }
                     }
                 }
             }

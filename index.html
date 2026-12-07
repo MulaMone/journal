@@ -9920,13 +9920,13 @@ function rangeChartTab(){
         }
         open[key]=t+8;
         var isT=cand[c][1]!=="M",wt=(e14[t]!=null&&e50[t]!=null)&&(d>0?(e14[t]>e50[t]&&b.close>e50[t]):(e14[t]<e50[t]&&b.close<e50[t])),near=e50[t]!=null&&(Math.abs(b.close-e50[t])<=60||(b.close-e50[t])*d>0); // clue = against-trend M that closes within 60 pts of the 50 EMA (or past it) after a >250 pt move against it in the 10 bars before the run
-        var cl=!isT&&!wt&&near&&-(cs[t-3].close-cs[t-13].close)*d>250; // M clue; a T against the trend turns bright only when it closes within 60 pts of the 50 (or past it)
-        out.push({i:t,d:d,k:isT?"T":"M",stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl,br:wt||cl||(isT&&near)});
+        var cl=false,hrM=(cs[t].time%86400)/3600,ovn=!(hrM>=9.5&&hrM<16); // M clue; a T against the trend turns bright only when it closes within 60 pts of the 50 (or past it)
+        out.push({i:t,d:d,k:isT?"T":"M",stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl,br:isT?(wt||near):(wt&&ovn)});
       }
     }
     return out;
   }
-  function ntBreaks(cs,e14,e50,eps){ // B = a closed bar closes beyond the last confirmed strength-5 swing (high for a long, low for a short), only WITH the 14/50 trend; br (bright) = outside regular hours (before 9:30 / after 16:00 ET) AND the B bar is the 1st or 2nd same-colour close of its run
+  function ntBreaks(cs,e14,e50,eps){ // B = a closed bar closes beyond the last solid strength-5 swing line that is still showing (high for a long, low for a short), only WITH the 14/50 trend; br (bright) = outside regular hours (before 9:30 / after 16:00 ET) AND the B bar is the 1st or 2nd same-colour close of its run
     var n=cs.length;while(n>0&&!cs[n-1].done)n--;
     var K=5,ph=[],pl=[],out=[],i,j,t,d,ok,a=0,b=0,hh,ll;
     for(i=K;i<n-K;i++){
@@ -9936,6 +9936,8 @@ function rangeChartTab(){
     for(t=60;t<n;t++){
       while(a<ph.length&&ph[a]+K<=t)a++;while(b<pl.length&&pl[b]+K<=t)b++;
       hh=a>0?cs[ph[a-1]].high:null;ll=b>0?cs[pl[b-1]].low:null;
+      if(hh!==null)for(j=ph[a-1]+1;j<t;j++)if(cs[j].high>hh+eps){hh=null;break;} // the solid line is gone once any bar has traded through it, so no B on it any more
+      if(ll!==null)for(j=pl[b-1]+1;j<t;j++)if(cs[j].low<ll-eps){ll=null;break;}
       if(e14[t]==null||e50[t]==null)continue;
       [[1,hh!==null&&cs[t].close>hh&&cs[t-1].close<=hh&&e14[t]>e50[t]&&cs[t].close>e50[t]],[-1,ll!==null&&cs[t].close<ll&&cs[t-1].close>=ll&&e14[t]<e50[t]&&cs[t].close<e50[t]]].forEach(function(x){
         if(!x[1])return;d=x[0];var run=0,q;for(q=t;q>0;q--){if((cs[q].close>cs[q].open)===(d>0))run++;else break;}
@@ -10145,8 +10147,8 @@ function rangeChartTab(){
     sg.forEach(function(g){var br=g.br;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#4ac3ff":"rgba(74,195,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
     ntBreaks(RB,e14,e50,0.125).forEach(function(g){ // B arrows (white): bright + white dot when it passes both filters, faded otherwise; no stop line
       var pos=g.d>0?"belowBar":"aboveBar";
-      mk.push({time:RB[g.i].time,position:pos,color:g.br?"#ffffff":"rgba(255,255,255,0.3)",shape:g.d>0?"arrowUp":"arrowDown",text:"B"});
-      if(g.br)mk.push({time:RB[g.i].time,position:pos,color:"#ffffff",shape:"circle",size:1});
+      mk.push({time:RB[g.i].time,position:pos,color:"#ffffff",shape:g.d>0?"arrowUp":"arrowDown",text:"B"});
+      
     });
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
