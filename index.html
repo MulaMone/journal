@@ -10154,11 +10154,12 @@ function rangeChartTab(){
     var liveAt=0;
     function livePaint(on){tag.textContent=on?"\u25cf LIVE":"DELAYED ~10 MIN";tag.style.color=on?"#00e676":"#ffbf00";}
     function liveCheck(){liveAt=Date.now();fetch(SUPA_URL+"/rest/v1/nq_tv_min?select=received&order=t.desc&limit=1",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():[];}).then(function(j){livePaint(!!(j&&j[0])&&Date.now()/1000-j[0].received<180);}).catch(function(){livePaint(false);});}
-    liveCheck();
+    liveCheck();clkPaint();
     clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){}clkPaint();if(Date.now()-liveAt>15000)liveCheck();},500);
   }
   function build(rows){
     var bars=rows.map(barOf);
+    chgAt=Date.now(); // the tick count / timer strip shows from the first paint (it was hidden until the forming bar next changed); it still hides after 10 min without a change
     chart=LightweightCharts.createChart(chartDiv,{
       width:chartDiv.clientWidth,height:chartDiv.clientHeight,
       layout:{background:{color:"#040d1a"},textColor:"#e8f0ff"},
@@ -10205,12 +10206,15 @@ function rangeChartTab(){
       status(rows[rows.length-1],Object.keys(tmap).length);failN=0;
     }).catch(function(e){_dbg(e);});
   }
-  function loadAll(off,acc){ // Supabase returns at most 1000 rows per request, so page through newest-first
-    return fetch(Q+"&order=id.desc&limit=1000&offset="+off,{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(p){
-      acc=acc.concat(p);return (p.length===1000&&acc.length<6000)?loadAll(off+1000,acc):acc;
+  function loadAll(){ // Supabase returns at most 1000 rows per request: the six newest-first pages are requested at the same time (they used to chain, six round trips in a row)
+    var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
+    return ps[0].then(function(p0){
+      var acc=p0.slice(),chain=Promise.resolve(p0.length===1000);
+      ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(){return false;});});}); // an older page that fails just means less history
+      return chain.then(function(){return acc;});
     });
   }
-  loadAll(0,[]).then(function(rows){
+  loadAll().then(function(rows){
     if(gone()) return;
     rows.reverse();
     if(!rows.length){status(null,0);return;}

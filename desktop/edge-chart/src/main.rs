@@ -457,32 +457,39 @@ fn rb_rows(query: &str) -> Result<Vec<(i64, Candle)>, String> {
     Ok(out)
 }
 
-/// Whole history, newest page first (Supabase returns at most 1000 rows per request), up to 6000 bars, oldest first.
-/// The pages are requested at the same time (six sequential round trips made the first 400R open take seconds).
-fn rb_load() -> Result<Vec<(i64, Candle)>, String> {
+/// Whole history (up to 6000 bars, oldest first). The newest 300 rows are requested on their own and handed to `on_first` as soon as they
+/// arrive, so the chart (and its tick count / timer strip) opens after one small request; the older pages are requested at the same time.
+fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>, String> {
     let hs: Vec<_> = (0..6usize)
-        .map(|page| std::thread::spawn(move || rb_rows(&format!("order=id.desc&limit=1000&offset={}", page * 1000))))
+        .map(|page| std::thread::spawn(move || rb_rows(&format!("order=id.desc&limit=1000&offset={}", 300 + page * 1000))))
         .collect();
-    let mut acc: Vec<(i64, Candle)> = vec![];
-    for (i, h) in hs.into_iter().enumerate() {
-        match h.join() {
-            Ok(Ok(p)) => {
-                let n = p.len();
-                acc.extend(p);
-                if n < 1000 {
-                    break;
+    let mut acc = rb_rows("order=id.desc&limit=300&offset=0")?; // the newest page is the one that matters; older pages missing just means less history
+    if acc.is_empty() {
+        return Err("no 400R bars in Supabase yet".into());
+    }
+    let mut first = acc.clone();
+    first.sort_by_key(|r| r.0);
+    on_first(&first);
+    if acc.len() >= 300 {
+        for h in hs {
+            match h.join() {
+                Ok(Ok(p)) => {
+                    let n = p.len();
+                    acc.extend(p);
+                    if n < 1000 {
+                        break;
+                    }
                 }
+                _ => break,
             }
-            Ok(Err(e)) => {
-                if i == 0 { return Err(e); } // the newest page is the one that matters; older pages missing just means less history
-                break;
-            }
-            Err(_) => break,
         }
     }
     acc.sort_by_key(|r| r.0);
     acc.dedup_by_key(|r| r.0);
-    if acc.is_empty() { Err("no 400R bars in Supabase yet".into()) } else { Ok(acc) }
+    if acc.len() > 6000 {
+        acc.drain(..acc.len() - 6000);
+    }
+    Ok(acc)
 }
 
 /// New rows since the last one we hold (the last row itself is re-read: it is the forming bar). True when something changed.
@@ -1757,11 +1764,22 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 } else {
                     None
                 };
+                let mut early = false; // the 400R chart already opened on the newest bars (see rb_load)
                 let res = if is_range && sym == "NQ" && rb_warm {
                     rb_poll(&mut rb).map(|_| rb.iter().map(|r| r.1).collect::<Vec<Candle>>())
                 } else if is_range && sym == "NQ" {
                     set_status("loading 400R bars…");
-                    rb_load().map(|rows| {
+                    rb_load(|first| {
+                        // newest bars are in: open the chart now, the older history swaps in behind it without moving the view
+                        let mut s = shared.lock().unwrap();
+                        s.main = first.iter().map(|r| r.1).collect();
+                        s.status.clear();
+                        s.version += 1;
+                        early = true;
+                        drop(s);
+                        ctx.request_repaint();
+                    })
+                    .map(|rows| {
                         let bars: Vec<Candle> = rows.iter().map(|r| r.1).collect();
                         rb = rows;
                         bars
@@ -1784,7 +1802,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         let mut s = shared.lock().unwrap();
                         s.main = cs;
                         s.status.clear();
-                        if !shown {
+                        if !shown && !early {
                             s.version += 1; // a cached view was already shown (and zoomed); the refresh just swaps the data in
                         }
                         cur = Some((sym.clone(), gran.to_string()));
