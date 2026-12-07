@@ -10146,7 +10146,7 @@ function rangeChartTab(){
     var narrow=chartDiv.clientWidth<420,bT=span(),bB=span(),bF=span(),bP=span(),bC=span();
     bT.style.color="#c9d6e6";bB.style.cssText="display:block;height:8px;background:#12233a;width:"+(narrow?40:90)+"px;";bF.style.cssText="display:block;height:8px;width:0;background:#3b82f6;";bB.appendChild(bF);
     bP.style.color="#00e676";bC.style.cssText="color:#00e5ff;font-weight:700;font-size:14px;border-left:1px solid #2a3d57;padding-left:8px;";
-    [bB,bP,bC].forEach(function(x){clk.appendChild(x);}); // fill bar, percent, timer (the tick count is not shown)chartDiv.appendChild(clk);
+    [bB,bP,bC].forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
     function clkPaint(){var d=Math.max(0,Math.floor(Date.now()/1000)-lastRawT),L=RB[RB.length-1];clk.style.display=(!L||Date.now()-chgAt>600000)?"none":"flex";if(!L)return;
       var tk=Math.max(0,Math.min(400,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk/4);bT.textContent=tk+"/400";bF.style.width=(tk/4)+"%";bP.textContent=pc+"%";
       bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
