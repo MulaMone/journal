@@ -9920,8 +9920,8 @@ function rangeChartTab(){
         }
         open[key]=t+8;
         var isT=cand[c][1]!=="M",wt=(e14[t]!=null&&e50[t]!=null)&&(d>0?(e14[t]>e50[t]&&b.close>e50[t]):(e14[t]<e50[t]&&b.close<e50[t])),near=e50[t]!=null&&(Math.abs(b.close-e50[t])<=60||(b.close-e50[t])*d>0); // clue = against-trend M that closes within 60 pts of the 50 EMA (or past it) after a >250 pt move against it in the 10 bars before the run
-        var cl=false,hrM=(cs[t].time%86400)/3600,ovn=!(hrM>=9.5&&hrM<16); // M clue; a T against the trend turns bright only when it closes within 60 pts of the 50 (or past it)
-        out.push({i:t,d:d,k:isT?"T":"M",stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl,br:isT?(wt||near):(wt&&ovn)});
+        var cl=false; // M and T are bright only with the 14/50 trend; against the trend they are dim
+        out.push({i:t,d:d,k:isT?"T":"M",stop:stop,end:end,hit:hit,r:m/risk,wt:wt,cl:cl,br:wt});
       }
     }
     return out;

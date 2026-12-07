@@ -2688,7 +2688,7 @@ struct NtSig {
     end: usize,
     wt: bool,
     cl: bool,
-    br: bool, // bright arrow: with the trend, an M with both clues, or a T against the trend that closes within 60 pts of the 50 (or past it)
+    br: bool, // bright arrow = with the 14/50 trend (M and T); against the trend it is dim
 }
 fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64) -> Vec<NtSig> {
     let mut n = cs.len();
@@ -2745,11 +2745,8 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
                 }
                 _ => false,
             };
-            let near = e50[t].map_or(false, |sl| (b.c - sl).abs() <= 60.0 || (b.c - sl) * d as f64 > 0.0);
             let cl = false;
-            let hr_m = (cs[t].e.rem_euclid(86400)) as f64 / 3600.0;
-            let ovn = !(hr_m >= 9.5 && hr_m < 16.0);
-            out.push(NtSig { i: t, d, is_t, stop, end, wt, cl, br: if is_t { wt || near } else { wt && ovn } });
+            out.push(NtSig { i: t, d, is_t, stop, end, wt, cl, br: wt });
         }
     }
     out
