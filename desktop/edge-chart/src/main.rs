@@ -5163,7 +5163,7 @@ impl eframe::App for App {
                         }
                     }
                 }
-                // M / T signals: arrow on the trigger bar (T blue, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
+                // M / T signals: arrow on the trigger bar (T indigo, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
                 // stop line (dashed, same colour) for the newest T and the newest M only, kept drawn to the newest bar even after the stop is hit, until the next one replaces it
                 {
                     let sigs = nt_signals(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk);
@@ -5174,7 +5174,7 @@ impl eframe::App for App {
                             let y = y_of(g.stop);
                             let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of((n - 1) as f32).min(plot.right()));
                             if y >= plot.top() && y <= plot.bottom() && xb > xa {
-                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, rgb(if is_t { 0x4ac3ff } else { 0xc878ff })));
+                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, rgb(if is_t { 0x5a4bff } else { 0xc878ff })));
                             }
                         }
                     }
@@ -5182,7 +5182,7 @@ impl eframe::App for App {
                         if g.i < first_vis || g.i > last_vis.min(n - 1) {
                             continue;
                         }
-                        let base = if g.is_t { 0x4ac3ffu32 } else { 0xc878ffu32 };
+                        let base = if g.is_t { 0x5a4bffu32 } else { 0xc878ffu32 };
                         let col = if g.br { rgb(base) } else { hexc(base, 0.3) };
                         let x = x_of(g.i as f32);
                         let long = g.d > 0;

@@ -10141,13 +10141,13 @@ function rangeChartTab(){
     if(dashRepaint)dashRepaint();
     var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar); stop line only for the newest T and the newest M, kept drawn to the newest bar even after the stop is hit, until the next one replaces it
     if(!OV.sp)OV.sp={T:null,M:null};
-    ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T blue, M purple
-      if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries({color:kd==="T"?"#4ac3ff":"#c878ff",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
+    ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T indigo, M purple
+      if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries({color:kd==="T"?"#5a4bff":"#c878ff",lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
       var g=null;for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd&&(kd!=="T"||sgAll[q].br)){g=sgAll[q];break;}
       if(!g||RB.length-1<=g.i){OV.sp[kd].setData([]);return;}
       OV.sp[kd].setData([{time:RB[g.i].time,value:g.stop},{time:RB[RB.length-1].time,value:g.stop}]);
     });
-    sg.forEach(function(g){var br=g.br;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#4ac3ff":"rgba(74,195,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
+    sg.forEach(function(g){var br=g.br;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#5a4bff":"rgba(90,75,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
     ntBreaks(RB,e14,e50,0.125).forEach(function(g){ // B arrows (white): bright + white dot when it passes both filters, faded otherwise; no stop line
       var pos=g.d>0?"belowBar":"aboveBar";
       mk.push({time:RB[g.i].time,position:pos,color:g.br?"#ffffff":"rgba(255,255,255,0.3)",shape:g.d>0?"arrowUp":"arrowDown",text:"B"});
