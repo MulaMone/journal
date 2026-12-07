@@ -10111,7 +10111,7 @@ function rangeChartTab(){
       if(e[0]==null){e[1].setData([]);return;}
       var v=RB[e[0]][e[2]];
       e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
-      mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[7]!==undefined?e[7]:(e[6]?"\u25CB ":"\u00B7 "))+e[5]+" "+v.toFixed(2)});
+      if(e[7]===undefined)mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)}); // the strength-1 dashes (temp and closed) have no label, just the line
     });
     var sgAll=ntSignals(RB,e14,e50,0.125),sg=sgAll.slice(-20); // M / T trade signals: arrow on the trigger bar (last 20); stop line only for the newest T and the newest M, drawn to the bar that hit it (or the newest bar while still open)
     if(!OV.sp)OV.sp={T:null,M:null};

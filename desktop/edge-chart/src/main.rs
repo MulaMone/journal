@@ -4754,18 +4754,17 @@ impl eframe::App for App {
                                 clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.0, col));
                             }
                         }
-                        let name = match (tier, is_high) {
-                            (3, true) => "SH?",
-                            (3, false) => "SL?",
-                            (2, true) => "sh",
-                            (2, false) => "sl",
-                            (1, true) => "s1 sh",
-                            (1, false) => "s1 sl",
-                            (_, true) => "s1 sh?",
-                            (_, false) => "s1 sl?",
-                        };
-                        let tag = format!("{} {}", name, fmt_price(v, step));
-                        clip.text(Pos2::new(plot.right() - 4.0, snapc(y) + if is_high { -3.0 } else { 3.0 }), if is_high { Align2::RIGHT_BOTTOM } else { Align2::RIGHT_TOP }, tag, FontId::monospace(11.0), col);
+                        if tier >= 2 {
+                            // the strength-1 dashes (temp and closed) carry no label, just the line
+                            let name = match (tier, is_high) {
+                                (3, true) => "SH?",
+                                (3, false) => "SL?",
+                                (_, true) => "sh",
+                                (_, false) => "sl",
+                            };
+                            let tag = format!("{} {}", name, fmt_price(v, step));
+                            clip.text(Pos2::new(plot.right() - 4.0, snapc(y) + if is_high { -3.0 } else { 3.0 }), if is_high { Align2::RIGHT_BOTTOM } else { Align2::RIGHT_TOP }, tag, FontId::monospace(11.0), col);
+                        }
                     }
                 }
             }
