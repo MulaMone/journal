@@ -3459,7 +3459,7 @@ function edgeRaysAttach(o){
 // Called from the web chart each time a chart is built.
 function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
-  var lines=[],lineBy={},pills={},dead=false,menu=null;
+  var lines=[],lineBy={},pills={},dead=false,menu=null,dragging=false;
   // fut (400R): alerts stay stored and checked on the CFD price; this chart shows them on futures = CFD price minus fut.gap(). The chart's own rays layer is reused.
   function gap(){return fut?fut.gap():0;}
   var lastGap=gap();
@@ -3506,7 +3506,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     d.appendChild(ic);d.appendChild(t);d.appendChild(x);
     d.addEventListener("pointerdown",function(e){
       if(e.target===x) return;
-      e.preventDefault();e.stopPropagation();drag=true;dragPx=null;
+      e.preventDefault();e.stopPropagation();drag=true;dragging=true;dragPx=null;
       try{d.setPointerCapture(e.pointerId);}catch(er){}
     });
     d.addEventListener("pointermove",function(e){
@@ -3518,8 +3518,11 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     });
     var end=function(){
       if(!drag) return;
-      drag=false;
-      if(dragPx!=null) alMove(a.id,dragPx,lastPx());
+      drag=false;dragging=false;
+      if(dragPx!=null){
+        if(fut&&!isFinite(lastPx())) alToast("Try again in a moment.","warn","No live price: alert not moved"); // without it the alert's up / down side can't be set
+        else alMove(a.id,dragPx,lastPx());
+      }
       sync();
     };
     d.addEventListener("pointerup",end);d.addEventListener("pointercancel",end);
@@ -3566,7 +3569,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
   function loop(){
     if(dead) return;
     if(!chartDiv.isConnected||(fut?fut.dead():(typeof _chartLive!=="undefined"&&_chartLive&&_chartLive.chart!==chart))){stop();return;}
-    if(gap()!==lastGap) sync();
+    if(!dragging&&gap()!==lastGap) sync(); // never rebuild the tags under a finger
     place();if(!fut) RAY.draw();requestAnimationFrame(loop);
   }
   function stop(){dead=true;clearInterval(scanT);hideMenu();clearUI();try{RAY.stop();}catch(e){_dbg(e);}if(_al.att&&_al.att.chart===chart)_al.att=null;}
