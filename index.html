@@ -9881,6 +9881,15 @@ function rangeChartTab(){
     }
     return {hp:hp,lp:lp,ph:ph,pl:pl};
   }
+  function ntEarly(cs,eps){ // early swing candidate (dash stage before the strength-2 star): newest closed bar i+1 closed through bar i's extreme, 5 bars before i all lower/higher; lives until the next bar closes or the forming bar trades through it
+    var n=cs.length;while(n>0&&!cs[n-1].done)n--;
+    var out={h:null,l:null};if(n<7)return out;
+    var i=n-2,b=cs[i],nx=cs[i+1],f=cs[n]||null,j,hi=true,lo=true;
+    for(j=i-5;j<i;j++){if(!(cs[j].high<b.high-eps))hi=false;if(!(cs[j].low>b.low+eps))lo=false;}
+    if(hi&&nx.high<=b.high+eps&&nx.close<b.low&&(!f||f.high<=b.high+eps))out.h=i;
+    if(lo&&nx.low>=b.low-eps&&nx.close>b.high&&(!f||f.low>=b.low-eps))out.l=i;
+    return out;
+  }
   function runsOf(pl){var out=[];for(var i=0;i<pl.length;i++){var v=pl[i];if(v==null)continue;var r=out[out.length-1];if(r&&r.b+1===i&&Math.abs(r.v-v)<1e-9)r.b=i;else out.push({a:i,b:i,v:v});}return out;}
   function fvgCalc(){ // 3-candle fair value gaps (completed bars only): open ones shrink as price trades back in, closed ones drop (last 5 kept grey)
     fvgZ=[];fvgD=[];var N=RB.length,i,j;
@@ -10058,6 +10067,14 @@ function rangeChartTab(){
     var mk=[];
     sm.ph.forEach(function(k){mk.push({time:RB[k].time,position:"aboveBar",color:"#ff2a2a",shape:"circle",size:0,text:"★"});});
     sm.pl.forEach(function(k){mk.push({time:RB[k].time,position:"belowBar",color:"#1fe05a",shape:"circle",size:0,text:"★"});});
+    var er=ntEarly(RB,0.125);
+    if(!OV.dh){var mkL=function(c){return chart.addLineSeries({color:c,lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});};OV.dh=mkL("#ff4444");OV.dl=mkL("#00e676");}
+    [[er.h,OV.dh,"high","aboveBar","#ff4444","SH?"],[er.l,OV.dl,"low","belowBar","#00e676","SL?"]].forEach(function(e){
+      if(e[0]==null){e[1].setData([]);return;}
+      var v=RB[e[0]][e[2]];
+      e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
+      mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:"\u25CB "+e[5]+" "+v.toFixed(2)});
+    });
     mk.sort(function(x,y){return x.time-y.time;});
     try{series.setMarkers(mk);}catch(e){_dbg(e);}
     // previous day / week levels, one dashed line per period at the prior period's close / high / low (same as the regular chart); tags on the newest only
