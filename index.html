@@ -9847,7 +9847,7 @@ function rangeChartTab(){
 
 
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
-  var tmap={},lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
+  var tmap={},dashTop=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   function barOf(r){
     var tm=tmap[r.id];
@@ -10126,16 +10126,19 @@ function rangeChartTab(){
     sm.pl.forEach(function(k){mk.push({time:RB[k].time,position:"belowBar",color:"#1fe05a",shape:"circle",size:0,text:"★"});});
     var er=ntEarly(RB,0.125,5),ew=ntEarly(RB,0.125,2),e1=ntEarly(RB,0.125,1),et=ntTemp(RB,0.125);
     if(!OV.dh){var mkL=function(c,w,st){return chart.addLineSeries({color:c,lineWidth:w,lineStyle:st,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});};
-      OV.dh=mkL("#ff4444",2,2);OV.dl=mkL("#00e676",2,2);OV.wh=mkL("#a33232",1,1);OV.wl=mkL("#0f8a4d",1,1);OV.s1h=mkL("#ffaaaa",2,2);OV.s1l=mkL("#96ffbe",2,2);OV.t1h=mkL("#ffaaaa",1,1);OV.t1l=mkL("#96ffbe",1,1);} // strong = bright dashed, weak = thin dotted
+      OV.dh=mkL("#ff4444",2,2);OV.dl=mkL("#00e676",2,2);OV.wh=mkL("#a33232",1,1);OV.wl=mkL("#0f8a4d",1,1);OV.s1h=mkL("#ffaaaa",2,2);OV.s1l=mkL("#96ffbe",2,2);OV.t1h=mkL("#ffaaaa",1,1);OV.t1l=mkL("#96ffbe",1,1);
+        series.attachPrimitive({attached:function(pr){dashRepaint=pr.requestUpdate;},detached:function(){dashRepaint=null;},paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){var ctx=sc.context,W=sc.mediaSize.width,ts=chart.timeScale();ctx.save();dashTop.forEach(function(d){var x0=ts.timeToCoordinate(d.t),y=series.priceToCoordinate(d.v);if(y==null)return;x0=x0==null?0:Math.max(0,x0);y=Math.round(y)+0.5;ctx.strokeStyle=d.c;ctx.lineWidth=d.w;ctx.setLineDash(d.st===2?[6,4]:[2,4]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(W,y);ctx.stroke();});ctx.restore();});}};}}];}}); /* early swing dashes are painted on the top layer, over the candles, out to the right edge */} // strong = bright dashed, weak = thin dotted
+    dashTop=[];
     [[er.h,OV.dh,"high","aboveBar","#ff4444","SH?",true],[er.l,OV.dl,"low","belowBar","#00e676","SL?",true],
      [ew.h===er.h?null:ew.h,OV.wh,"high","aboveBar","#a33232","sh",false],[ew.l===er.l?null:ew.l,OV.wl,"low","belowBar","#0f8a4d","sl",false],
      [e1.h===er.h||e1.h===ew.h?null:e1.h,OV.s1h,"high","aboveBar","#ffaaaa","s1 sh",false,""],[e1.l===er.l||e1.l===ew.l?null:e1.l,OV.s1l,"low","belowBar","#96ffbe","s1 sl",false,""],
      [et.h,OV.t1h,"high","aboveBar","#ffaaaa","s1 sh?",false,""],[et.l,OV.t1l,"low","belowBar","#96ffbe","s1 sl?",false,""]].forEach(function(e){
-      if(e[0]==null){e[1].setData([]);return;}
+      e[1].setData([]);if(e[0]==null)return;
       var v=RB[e[0]][e[2]];
-      e[1].setData([{time:RB[e[0]].time,value:v},{time:RB[n-1].time,value:v}]);
+      var wk=(e[1]===OV.wh||e[1]===OV.wl||e[1]===OV.t1h||e[1]===OV.t1l);dashTop.push({t:RB[e[0]].time,v:v,c:e[4],w:wk?1:2,st:wk?1:2});
       if(false)mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)}); // no price labels on any swing dash, just the lines
     });
+    if(dashRepaint)dashRepaint();
     var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar); stop line only for the newest T and the newest M, drawn to the bar that hit it (or the newest bar while still open)
     if(!OV.sp)OV.sp={T:null,M:null};
     ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T blue, M purple
