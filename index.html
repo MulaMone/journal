@@ -4244,7 +4244,9 @@ function fxLoad(force){
   return Promise.all([core,extra]).then(function(){_fxCache={t:Date.now(),q:q};fxSave();return q;});
 }
 function fxStreamFresh(inst){
-  return typeof _oFeed!=="undefined"&&_oFeed.mids&&_oFeed.mids[inst]!=null&&_fxTick[inst]&&Date.now()-_fxTick[inst]<60000;
+  if(typeof _oFeed==="undefined"||!_oFeed.mids||_oFeed.mids[inst]==null) return false;
+  var t=Math.max(_oFeed.at&&_oFeed.at[inst]||0,_fxTick[inst]||0); // the feed stamps every tick all session, so 7/7 is there the moment the popup opens
+  return t>0&&Date.now()-t<120000;
 }
 // REST snapshot with the stream's latest mid laid over every instrument that is ticking.
 function fxLiveQ(q){
@@ -9309,7 +9311,7 @@ function btcCacheTick(px,ms){
 var OANDA_FEED_INSTS=["SPX500_USD","NAS100_USD","WTICO_USD","XAU_USD","NATGAS_USD","EUR_USD","USD_JPY","GBP_USD","USD_CAD","USD_SEK","USD_CHF","AUD_USD","NZD_USD"];
 var OANDA_PER={M2:120,M5:300,M30:1800,H1:3600,H4:14400,H8:28800,D:86400,W:604800};
 var OANDA_FLOOR={M2:1,M5:1,M30:1,H1:1}; // bars aligned to plain epoch multiples; H4 and up sit on the 17/18:00 ET anchor, so a new bar is fetched, not guessed
-var _oFeed={ac:null,subs:[],lastMsg:0,fail:0,proxy:null,got:false,wd:null,savedAt:0,mids:{},fixAt:{},fixing:{},prov:{}};
+var _oFeed={ac:null,subs:[],lastMsg:0,fail:0,proxy:null,got:false,wd:null,savedAt:0,mids:{},at:{},fixAt:{},fixing:{},prov:{}};
 function oandaFeedOpen(){
   var f=_oFeed;
   if(!f.wd) f.wd=setInterval(function(){ // silent stream (sleep / wifi change): drop and reconnect
@@ -9373,7 +9375,7 @@ function oandaFetchSince(k,from){
 function oandaCacheTick(inst,px,ms){
   if(!isFinite(px)||!isFinite(ms)) return;
   var f=_oFeed,now=Date.now(),save=now-f.savedAt>15000;
-  f.mids[inst]=px;try{edgeAlertTick(inst,px);}catch(e){_dbg(e);}
+  f.mids[inst]=px;f.at[inst]=now;try{edgeAlertTick(inst,px);}catch(e){_dbg(e);}
   if(OANDA_DXY_PAIRS.some(function(p){return p.inst===inst;})){ // DXY = ICE formula over the latest mid of each leg
     var v=50.14348112,ok=true;
     OANDA_DXY_PAIRS.forEach(function(p){var m=f.mids[p.inst];if(m==null) ok=false;else v*=Math.pow(m,p.weight);});
@@ -10379,8 +10381,8 @@ function chartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){n.addEventListener(ev,function(e){e.stopPropagation();},{capture:false});});
   });
   fvgBox.appendChild(fvgBtn);
-  // HTF FVG (desktop, intraday mode only): open fair value gaps from a higher timeframe in orange. Timeframe chips 1H / 4H / D, default 4H. Both choices are remembered.
-  var htfOn=intraday&&!eodOnly&&!useWheels,showHtf=htfOn&&State.chart_show_htf_fvg===true,htfTf=(["1H","4H","D"].indexOf(State.chart_htf_fvg_tf)>-1)?State.chart_htf_fvg_tf:"4H";
+  // HTF FVG (desktop, intraday mode only): open fair value gaps from a higher timeframe in orange. Timeframe chips 1H / 4H / 8H / D, default 4H. Both choices are remembered.
+  var htfOn=intraday&&!eodOnly&&!useWheels,showHtf=htfOn&&State.chart_show_htf_fvg===true,htfTf=(["1H","4H","8H","D"].indexOf(State.chart_htf_fvg_tf)>-1)?State.chart_htf_fvg_tf:"4H";
   var applyHtf=null,htfEnsure=null;
   if(htfOn){
     var htfBtn=h("button",{className:"btn"}),htfChips=div();
@@ -10391,7 +10393,7 @@ function chartTab(){
       htfBtn.style.cssText="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;"+(showHtf?"border-color:#ff7a1a;color:#ff7a1a;background:#ff7a1a18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
       htfChips.style.display=showHtf?"flex":"none";
     };
-    ["1H","4H","D"].forEach(function(v){
+    ["1H","4H","8H","D"].forEach(function(v){
       var cb=h("button",{className:"btn"});
       cb.textContent=v;
       cb.style.cssText="padding:6px 9px;font-size:11px;font-weight:700;touch-action:manipulation;"+(v===htfTf?"border-color:#ff7a1a;color:#040d1a;background:#ff7a1a;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
@@ -10874,11 +10876,11 @@ function chartTab(){
   var htfP=null,htfLoad=null,htfGR=null,htfKey="",htfStore=(window._htfStore=window._htfStore||{});
   var htfUrl=function(n,fromU){return OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+htfGR+"&price=M"+(fromU?"&from="+encodeURIComponent(new Date(fromU*1000).toISOString()):"")+"&count="+n+"&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York");};
   if(htfOn){
-    htfGR={"1H":"H1","4H":"H4","D":"D"}[htfTf];htfKey=oandaInst+"|"+htfGR+"|"+dailyAlign;
+    htfGR={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[htfTf];htfKey=oandaInst+"|"+htfGR+"|"+dailyAlign;
     htfLoad=function(){ // resolves {bars,cached} or null on failure
       var st=htfStore[htfKey];
       if(st&&Date.now()-st.at<3600000) return Promise.resolve({bars:st.bars.slice(),cached:true});
-      return chartFetchJson(htfUrl({"1H":1500,"4H":1000,"D":500}[htfTf])).then(function(d){
+      return chartFetchJson(htfUrl({"1H":1500,"4H":1000,"8H":700,"D":500}[htfTf])).then(function(d){
         var out=[];
         ((d&&d.candles)||[]).forEach(function(c){
           if(!c.mid) return;

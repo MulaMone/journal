@@ -69,7 +69,7 @@ const TFS: [(&str, &str, i64); 9] = [
     ("400R", "RANGE", 300), // range bars built from 1-minute candles (300 = treated like an intraday chart for sessions/levels)
 ];
 const INTRA_TFS: [&str; 4] = ["2m", "5m", "30m", "1h"];
-const HTFS: [(&str, &str, u32); 3] = [("1H", "H1", 1500), ("4H", "H4", 1000), ("D", "D", 500)];
+const HTFS: [(&str, &str, u32); 4] = [("1H", "H1", 1500), ("4H", "H4", 1000), ("8H", "H8", 700), ("D", "D", 500)];
 const FUTURES: [&str; 7] = ["ES", "NQ", "CL", "GC", "NG", "DXY", "BTC"]; // sessions open 18:00 ET (the web chart's FUTURES_ALIGN_SYMS)
 
 fn inst_for(sym: &str) -> &'static str {
@@ -569,7 +569,7 @@ fn nt_sig(shared: &Arc<Mutex<Shared>>, sym: &str) -> (bool, bool) {
 }
 
 fn htf_secs(gran: &str) -> i64 {
-    match gran { "H1" => 3600, "H4" => 14400, _ => 86400 }
+    match gran { "H1" => 3600, "H4" => 14400, "H8" => 28800, _ => 86400 }
 }
 
 /// Rebuild every feed (main, 5m, daily, HTF) from the NinjaTrader 1-minute bars. False when NinjaTrader has nothing for `sym`.
