@@ -4972,21 +4972,18 @@ impl eframe::App for App {
                 let big = FontId::monospace(14.0);
                 let tw = text_w(&painter, &txt, &big);
                 let (rx, by) = (plot.right() - 8.0, plot.bottom() - 8.0);
-                // how much of the 400-tick range the forming bar has filled: ticks done, a fill bar, percent (left of the timer)
+                // how much of the 400-tick range the forming bar has filled: a fill bar and percent (left of the timer)
                 let done_t = (((cs[cs.len() - 1].h - cs[cs.len() - 1].l) / tick_size(&self.sym)).round()).clamp(0.0, RANGE_TICKS) as i32;
                 let pct = (done_t as f64 / RANGE_TICKS * 100.0).round() as i32;
                 let small13 = FontId::monospace(13.0);
-                let t_done = format!("{}/{}", done_t, RANGE_TICKS as i32);
                 let t_pct = format!("{}%", pct);
-                let (w_done, w_pct, bar_w, gap) = (text_w(&painter, &t_done, &small13), text_w(&painter, &t_pct, &small13), 90.0, 8.0);
+                let (w_pct, bar_w, gap) = (text_w(&painter, &t_pct, &small13), 90.0, 8.0);
                 let sep_w = 1.0;
-                let total = w_done + gap + bar_w + gap + w_pct + gap + sep_w + gap + tw;
+                let total = bar_w + gap + w_pct + gap + sep_w + gap + tw;
                 let lx = rx - total;
                 clip.rect_filled(Rect::from_min_max(Pos2::new(lx - 6.0, by - 19.0), Pos2::new(rx + 4.0, by + 3.0)), 0.0, hexc(0x040d1a, 0.75));
                 let cy = by - 8.0;
                 let mut x = lx;
-                clip.text(Pos2::new(x, cy), Align2::LEFT_CENTER, t_done, small13.clone(), rgb(0xc9d6e6));
-                x += w_done + gap;
                 let bar = Rect::from_min_size(Pos2::new(x, cy - 4.0), Vec2::new(bar_w, 8.0));
                 clip.rect_filled(bar, 0.0, rgb(0x12233a));
                 clip.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar_w * (done_t as f32 / RANGE_TICKS as f32), 8.0)), 0.0, rgb(0x3b82f6));
