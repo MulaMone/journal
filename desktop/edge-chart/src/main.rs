@@ -2789,20 +2789,14 @@ fn nt_breaks(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64) 
         let hh = if a > 0 { Some(cs[ph[a - 1]].h).filter(|&h| (ph[a - 1] + 1..t).all(|j| cs[j].h <= h + eps)) } else { None };
         let ll = if b > 0 { Some(cs[pl[b - 1]].l).filter(|&l| (pl[b - 1] + 1..t).all(|j| cs[j].l >= l - eps)) } else { None };
         let (c, pc) = (cs[t].c, cs[t - 1].c);
-        let longs = hh.map_or(false, |h| c > h && pc <= h) && f > sl && c > sl;
-        let shorts = ll.map_or(false, |l| c < l && pc >= l) && f < sl && c < sl;
+        let longs = hh.map_or(false, |h| c > h && pc <= h);
+        let shorts = ll.map_or(false, |l| c < l && pc >= l);
         for (d, hit) in [(1i8, longs), (-1i8, shorts)] {
             if !hit {
                 continue;
             }
-            let mut run = 0;
-            let mut q = t;
-            while q > 0 && (cs[q].c > cs[q].o) == (d > 0) {
-                run += 1;
-                q -= 1;
-            }
-            let hr = (cs[t].e.rem_euclid(86400)) as f64 / 3600.0;
-            out.push(NtBrk { i: t, d, br: !(hr >= 9.5 && hr < 16.0) && run <= 2 });
+            let wt_b = if d > 0 { f > sl && c > sl } else { f < sl && c < sl };
+            out.push(NtBrk { i: t, d, br: wt_b });
         }
     }
     out
@@ -5201,13 +5195,13 @@ impl eframe::App for App {
                             clip.circle_filled(Pos2::new(x, y0 + 40.0 * s), 3.5, rgb(0xffd24a)); // gold dot = against-trend M with both clues
                         }
                     }
-                    // B signals (white): bright + dot when outside regular hours and on the 1st/2nd bar of a run, faded otherwise; no stop line
+                    // B signals (white): bright with the 14/50 trend, faded against it; no stop line
                     // (pushed one slot further out when an M or T arrow is already on the same bar)
                     for g in nt_breaks(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk) {
                         if g.i < first_vis || g.i > last_vis.min(n - 1) {
                             continue;
                         }
-                        let col = rgb(0xffffff);
+                        let col = if g.br { rgb(0xffffff) } else { hexc(0xffffff, 0.3) };
                         let x = x_of(g.i as f32);
                         let long = g.d > 0;
                         let (y0, s) = if long { (y_of(cs[g.i].l) + 4.0, 1.0f32) } else { (y_of(cs[g.i].h) - 4.0, -1.0f32) };
