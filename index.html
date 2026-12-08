@@ -10084,15 +10084,21 @@ function rangeChartTab(){
     var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t;
     b.style.cssText=t==="400R"?"border-color:#00e676;color:#00e676;padding:6px 10px;":"border-color:var(--red);color:var(--red);padding:6px 10px;";
     b.addEventListener("click",function(){_chartKeepView=null;if(["2m","5m","30m","1h"].indexOf(t)<0)setIntraday(false);State.chart_interval=t;render();});
-    if(t==="400R")tmbLegendHover(b);
+    if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";tmbLegendHover(b);}
     ctrl.appendChild(b);
   });
+  if(!useWheels){
+    var idb=h("button",{className:"btn"});idb.textContent="INTRADAY";idb.title="Intraday mode: zoom in close + prev day/week/month levels (2m\u20131h only)";
+    idb.style.cssText="border-color:var(--border);color:var(--text3);padding:6px 10px;";
+    idb.addEventListener("click",function(){_chartKeepView=null;setIntraday(true);State.chart_interval="30m";render();});
+    ctrl.appendChild(idb);
+  }
   if(!useWheels)hrow.appendChild(ctrl);el.appendChild(hrow);
   var info=div("xs m");info.style.cssText="margin-bottom:8px;color:var(--text3);font-family:'Courier New',monospace;";info.textContent="Loading 400R bars…";el.appendChild(info);
   var chartDiv=div();chartDiv.id="chart-canvas-anchor";
   chartDiv.style.cssText="width:100%;height:calc(100vh - 260px);min-height:"+(window.innerHeight<800?260:500)+"px;border:1px solid var(--border2);border-radius:4px;background:#040d1a;position:relative;box-shadow:0 0 0 1px #00000080,0 4px 16px #00000040;";
   el.appendChild(chartDiv);
-  var sym="NQ",tf="400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
+  var sym="NQ",tf="400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
   var SYMS=[{l:"ES",n:"E-mini S&P 500"},{l:"NQ",n:"E-mini Nasdaq"},{l:"DXY",n:"US Dollar Index"},{l:"CL",n:"Crude Oil"},{l:"GC",n:"Gold"},{l:"NG",n:"Natural Gas"},{l:"BTC",n:"Bitcoin"}];
   var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R"];
   { // chart fills the screen below the header (no trades list on 400R): phone = down to the wheels, desktop = to the bottom edge
@@ -11131,7 +11137,7 @@ function chartTab(){
   var monthlyOk=eodOnly||sym==="CL"||sym==="DXY"||sym==="BTC"||sym==="NG"; // 1M / 1Y exist on US10Y, Oil, NG, DXY and BTC only
   if(!monthlyOk&&(tf==="1m"||tf==="1y")) tf="1d";
   if(sym==="BTC"&&tf==="1y") tf="1m"; // BTC has monthly but no yearly
-  var TF_LBL=function(t){return t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;}; // day / week / month / year shown as a single capital letter
+  var TF_LBL=function(t){return t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;}; // day / week / month / year shown as a single capital letter
   // Intraday mode: tight zoom on the latest candles + prev day/week/month level tags. Works on 2m/5m/30m/1h only (not 4h and up).
   var INTRA_TFS=["2m","5m","30m","1h"];
   if(State.chart_intraday&&(eodOnly||INTRA_TFS.indexOf(tf)<0)) State.chart_intraday=false;
@@ -11185,6 +11191,7 @@ function chartTab(){
       ? "border-color:#00e676;color:#00e676;padding:6px 10px;"
       : "border-color:"+tfBase+";color:"+tfBase+";padding:6px 10px;";
     b.textContent=TF_LBL(t);
+    if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";}
     b.addEventListener("click",function(){
       // If the user zoomed/panned, carry that time range into the new timeframe.
       _chartKeepView=null;
