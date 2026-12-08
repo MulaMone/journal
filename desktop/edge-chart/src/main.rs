@@ -2895,8 +2895,19 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
     let mut at: Vec<(usize, usize)> = vec![]; // per 250 pt bar: the 400R bar that made its (high, low)
     let mut cur = Candle { o: cs[0].o, h: cs[0].o, l: cs[0].o, c: cs[0].o, done: false, ..cs[0] };
     let mut cat = (0usize, 0usize);
+    let mut ses = (cs[0].e + 21_600).div_euclid(86_400); // e = ET wall clock, so the day turns over at 18:00 ET
     for i in 0..n {
         let k = cs[i];
+        let day = (k.e + 21_600).div_euclid(86_400);
+        if day != ses {
+            // new session: a new 250 bar, like the real 250 chart
+            cur.done = true;
+            big.push(cur);
+            at.push(cat);
+            cur = Candle { o: k.o, h: k.o, l: k.o, c: k.o, done: false, ..k };
+            cat = (i, i);
+            ses = day;
+        }
         let path = if k.c >= k.o { [k.o, k.l, k.h, k.c] } else { [k.o, k.h, k.l, k.c] };
         for p in path {
             loop {

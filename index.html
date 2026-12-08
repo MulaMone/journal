@@ -10383,7 +10383,11 @@ function rangeChartTab(){
       if(p<cur.low){cur.low=p;cur.li=i;}
       cur.close=p;
     }
-    for(i=0;i<n;i++){var c=cs[i];(c.close>=c.open?[c.open,c.low,c.high,c.close]:[c.open,c.high,c.low,c.close]).forEach(function(p){feed(p,i);});}
+    var ses=null;
+    for(i=0;i<n;i++){var c=cs[i],day=Math.floor((c.time+21600)/86400); // time = ET wall clock, so the day turns over at 18:00 ET
+      if(cur&&day!==ses){cur.done=true;big.push(cur);cur=null;} // new session: a new 250 bar, like the real 250 chart
+      ses=day;
+      (c.close>=c.open?[c.open,c.low,c.high,c.close]:[c.open,c.high,c.low,c.close]).forEach(function(p){feed(p,i);});}
     if(cur)big.push(cur);
     var sw=ntSwing(big,2,eps),five=ntSwing(cs,5,eps),out={stars:[],poss:[]};
     [[true,sw.ph,five.ph,"high","hi"],[false,sw.pl,five.pl,"low","li"]].forEach(function(s){
