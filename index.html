@@ -10291,7 +10291,7 @@ function rangeChartTab(){
 
 
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
-  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
+  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   function barOf(r){
     var tm=tmap[r.id];
@@ -10367,6 +10367,38 @@ function rangeChartTab(){
     var v=hi?cs[k].high:cs[k].low;
     for(var j=k+1;j<cs.length;j++)if(ntThrough(cs[j],hi,v,eps))return 0;
     return 1;
+  }
+  function nt250(cs,eps){ // NQ 250 pt swings, worked out from the 400R (100 pt) bars. stars = strength-2 swings of the 250 pt range bars (confirmed); poss = glow stars that can still become one. i = 400R bar, v = price
+    var R=250,T=0.25,n=cs.length;while(n>0&&!cs[n-1].done)n--;
+    var big=[],cur=null,i;
+    function nu(p,i){return {open:p,high:p,low:p,close:p,hi:i,li:i,done:false};}
+    function feed(p,i){
+      if(!cur)cur=nu(p,i);
+      for(;;){
+        if(p>cur.low+R){var t=cur.low+R;if(t>cur.high){cur.high=t;cur.hi=i;}cur.close=t;cur.done=true;big.push(cur);cur=nu(t+T,i);continue;}
+        if(p<cur.high-R){var b=cur.high-R;if(b<cur.low){cur.low=b;cur.li=i;}cur.close=b;cur.done=true;big.push(cur);cur=nu(b-T,i);continue;}
+        break;
+      }
+      if(p>cur.high){cur.high=p;cur.hi=i;}
+      if(p<cur.low){cur.low=p;cur.li=i;}
+      cur.close=p;
+    }
+    for(i=0;i<n;i++){var c=cs[i];(c.close>=c.open?[c.open,c.low,c.high,c.close]:[c.open,c.high,c.low,c.close]).forEach(function(p){feed(p,i);});}
+    if(cur)big.push(cur);
+    var sw=ntSwing(big,2,eps),five=ntSwing(cs,5,eps),out={stars:[],poss:[]};
+    [[true,sw.ph,five.ph,"high","hi"],[false,sw.pl,five.pl,"low","li"]].forEach(function(s){
+      var hi=s[0],key=s[3],at=s[4],sg=hi?1:-1,mine=[],where={};
+      s[1].forEach(function(k){var x={i:big[k][at],hi:hi,v:big[k][key]};out.stars.push(x);mine.push(x);});
+      big.forEach(function(b,k){var id=b[at]+"|"+b[key];if(where[id]===undefined)where[id]=k;});
+      s[2].forEach(function(j){
+        var v=cs[j][key],k=where[j+"|"+v],t;
+        if(k===undefined||k<2||mine.some(function(x){return Math.abs(x.i-j)<=5&&Math.abs(x.v-v)<=eps;}))return;
+        if(!(sg*big[k-1][key]<sg*v-eps&&sg*big[k-2][key]<sg*v-eps))return;
+        for(t=j+1;t<cs.length;t++)if(ntThrough(cs[t],hi,v,eps))return;
+        out.poss.push({i:j,hi:hi,v:v});
+      });
+    });
+    return out;
   }
   function ntSignals(cs,e14,e50,eps,maxN){ // M = 3 closes in a row the same way; T = weak 2-bar dash WITH the 14/50 trend; both on closed bars, same type and direction repeats only after an 8-bar lockout, stop = the trigger bar's other end
     var n=cs.length;while(n>0&&!cs[n-1].done)n--;
@@ -10549,11 +10581,12 @@ function rangeChartTab(){
           updateAllViews:function(){}
         });}catch(e){_dbg(e);}
   }
-  function ovLanes(segs,color,pool){ // one 2-point line series per swing segment (whitespace gaps didn't break the line), pooled and reused
+  function ovLanes(segs,color,pool,w){ // one 2-point line series per swing segment (whitespace gaps didn't break the line), pooled and reused
     segs.sort(function(x,y){return x.a-y.a;});
     segs.forEach(function(sg,k){
       if(!pool[k])pool[k]=chart.addLineSeries({color:color,lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
       var d=[{time:RB[sg.a].time,value:sg.v}];if(sg.b>sg.a)d.push({time:RB[sg.b].time,value:sg.v});
+      var st=color+(w||2);if(pool[k]._st!==st){pool[k].applyOptions({color:color,lineWidth:w||2});pool[k]._st=st;}
       pool[k].setData(d);
     });
     for(var k=segs.length;k<pool.length;k++)pool[k].setData([]);
@@ -10590,17 +10623,32 @@ function rangeChartTab(){
       runsOf(big.hp).forEach(function(r){hs.push({a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v});});
       runsOf(big.lp).forEach(function(r){ls.push({a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v});});
     }
-    ovLanes(hs,"#ff4444",OV.hi);ovLanes(ls,"#00e676",OV.lo);
+    ovLanes(hs,swingExt?"rgba(255,68,68,0.4)":"#ff4444",OV.hi,swingExt?1:2);ovLanes(ls,swingExt?"rgba(0,230,118,0.4)":"#00e676",OV.lo,swingExt?1:2);
+    var q=nt250(RB,0.125),comet={};cometTop=[];line250=[];
+    [[q.stars,false],[q.poss,true]].forEach(function(g){g[0].forEach(function(x){
+      comet[x.i+(x.hi?"h":"l")]=1;
+      cometTop.push({t:RB[x.i].time,v:x.v,hi:x.hi,poss:g[1]});
+      if(!swingExt)return;
+      var e=-1,j;for(j=x.i+1;j<n;j++)if(x.hi?RB[j].high>=x.v:RB[j].low<=x.v){e=j;break;}
+      line250.push({a:RB[x.i].time,b:RB[e<0?n-1:e].time,v:x.v,hi:x.hi,poss:g[1],run:e<0});
+    });});
     var mk=[];
     starTop=[];
     [[sm.ph,big.ph,true],[sm.pl,big.pl,false]].forEach(function(g){var isBig={};g[1].forEach(function(k){isBig[k]=1;});g[0].forEach(function(k){
       var kind=ntStarKind(RB,k,g[2],!!isBig[k],0.125);
-      mk.push({time:RB[k].time,position:g[2]?"aboveBar":"belowBar",color:kind?"rgba(0,0,0,0)":(g[2]?"#ff2a2a":"#1fe05a"),shape:"circle",size:0,text:"\u2605"}); // ringed / glow stars: marker is invisible (only keeps the arrows stacked clear), the top layer paints them
-      if(kind)starTop.push({t:RB[k].time,v:g[2]?RB[k].high:RB[k].low,hi:g[2],kind:kind});
+      mk.push({time:RB[k].time,position:g[2]?"aboveBar":"belowBar",color:(kind||comet[k+(g[2]?"h":"l")])?"rgba(0,0,0,0)":(g[2]?"#ff2a2a":"#1fe05a"),shape:"circle",size:0,text:"\u2605"}); // ringed / glow stars: marker is invisible (only keeps the arrows stacked clear), the top layer paints them
+      if(kind&&!comet[k+(g[2]?"h":"l")])starTop.push({t:RB[k].time,v:g[2]?RB[k].high:RB[k].low,hi:g[2],kind:kind});
     });});
     var er=ntEarly(RB,0.125,5),ew=ntEarly(RB,0.125,2),et=ntTemp(RB,0.125),pr=ntPressure(RB,0.125);
     if(!OV.dp){OV.dp=true;
-      series.attachPrimitive({attached:function(p){dashRepaint=p.requestUpdate;},detached:function(){dashRepaint=null;},paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){
+      series.attachPrimitive({attached:function(p){dashRepaint=p.requestUpdate;},detached:function(){dashRepaint=null;},paneViews:function(){return [{zOrder:function(){return "bottom";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){ // 250 pt lines (EXTEND on)
+        var ctx=sc.context,ts=chart.timeScale();ctx.save();
+        line250.forEach(function(d){
+          var x0=ts.timeToCoordinate(d.a),x1=ts.timeToCoordinate(d.b),y=series.priceToCoordinate(d.v);if(x0==null||x1==null||y==null)return;
+          ctx.strokeStyle=d.hi?"#ff4444":"#00e676";ctx.lineWidth=3.5;ctx.setLineDash(d.poss?[10,6]:[]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(d.run?x1+14:x1,y);ctx.stroke();
+        });
+        ctx.restore();
+      });}};}},{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){
         var ctx=sc.context,W=sc.mediaSize.width,ts=chart.timeScale();
         function line(x0,x1,y,c,w,dash){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.setLineDash(dash);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();}
         function ring(x,y,r,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.setLineDash([]);ctx.beginPath();ctx.arc(x,y,r,0,6.2832);ctx.stroke();}
@@ -10624,6 +10672,24 @@ function rangeChartTab(){
           y+=d.hi?-12:12;var c=d.hi?"#ff2a2a":"#1fe05a";
           if(d.kind===2){disc(x,y,15,c,0.18);disc(x,y,10,c,0.3);star(x,y,8,c);}
           else{star(x,y,6,c);ring(x,y,10,c,1.5);}
+        });
+        var ends=[],lastX=RB.length?ts.timeToCoordinate(RB[RB.length-1].time):null; // planet ring at the end of each running, confirmed 250 line
+        if(lastX!=null)line250.forEach(function(d){var y=series.priceToCoordinate(d.v);if(d.run&&!d.poss&&y!=null)ends.push({y:y,c:d.hi?"#ff4444":"#00e676"});});
+        var py=-1e9,slot=0;ends.sort(function(a,b){return a.y-b.y;}).forEach(function(o){
+          slot=o.y-py<20?slot+1:0;py=o.y;var x=lastX+16-slot*28;
+          disc(x,o.y,8,"#040d1a",1);star(x,o.y,6,o.c);
+          ctx.strokeStyle=o.c;ctx.lineWidth=1.6;ctx.setLineDash([]);ctx.beginPath();ctx.ellipse(x,o.y,12,4.2,-0.35,0,6.2832);ctx.stroke();
+        });
+        cometTop.forEach(function(d){ // comets: streaks = possible 250 pt swing, long tail + white star = confirmed
+          var x=ts.timeToCoordinate(d.t),y=series.priceToCoordinate(d.v);if(x==null||y==null||x<-20||x>W+80)return;
+          y+=d.hi?-18:18;var c=d.hi?"#ff2a2a":"#1fe05a",M=1.1,a=Math.atan2(d.hi?-0.5:0.5,-1),ux=Math.cos(a),uy=Math.sin(a);
+          function at(l,s){return [x+(ux*l-uy*s)*M,y+(uy*l+ux*s)*M];}
+          if(d.poss){
+            [[-7,26,0.6],[0,40,1],[7,26,0.6]].forEach(function(s){var p=at(9,s[0]),e=at(s[1],s[0]);ctx.globalAlpha=s[2];ctx.strokeStyle=c;ctx.lineWidth=2*M;ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(e[0],e[1]);ctx.stroke();});ctx.globalAlpha=1;
+          }else{
+            [[10,58,0.22],[6,40,0.4]].forEach(function(s){var p=at(0,s[0]),m=at(s[1],0),e=at(0,-s[0]);ctx.globalAlpha=s[2];ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(m[0],m[1]);ctx.lineTo(e[0],e[1]);ctx.closePath();ctx.fill();});ctx.globalAlpha=1;
+          }
+          disc(x,y,15*M,c,0.2);disc(x,y,11*M,c,0.35);star(x,y,10*M,d.poss?c:"#ffffff");
         });
         ctx.restore();
       });}};}}];}});

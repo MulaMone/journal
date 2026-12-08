@@ -2877,6 +2877,117 @@ fn nt_star_kind(cs: &[Candle], k: usize, is_high: bool, is_big: bool, eps: f64) 
     }
     1
 }
+/// NQ 250 pt swings, worked out from the 400R (100 pt) bars. Returns (confirmed, possible), each as (400R bar, is high, price).
+/// Confirmed = strength-2 swings of the 250 pt range bars. Possible = glow stars (strength 5) that can still become one.
+#[allow(clippy::type_complexity)]
+fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool, f64)>) {
+    const R: f64 = 250.0;
+    const T: f64 = 0.25;
+    let mut n = cs.len();
+    while n > 0 && !cs[n - 1].done {
+        n -= 1;
+    }
+    let (mut stars, mut poss) = (vec![], vec![]);
+    if n == 0 {
+        return (stars, poss);
+    }
+    let mut big: Vec<Candle> = vec![];
+    let mut at: Vec<(usize, usize)> = vec![]; // per 250 pt bar: the 400R bar that made its (high, low)
+    let mut cur = Candle { o: cs[0].o, h: cs[0].o, l: cs[0].o, c: cs[0].o, done: false, ..cs[0] };
+    let mut cat = (0usize, 0usize);
+    for i in 0..n {
+        let k = cs[i];
+        let path = if k.c >= k.o { [k.o, k.l, k.h, k.c] } else { [k.o, k.h, k.l, k.c] };
+        for p in path {
+            loop {
+                let next = if p > cur.l + R {
+                    let top = cur.l + R;
+                    if top > cur.h {
+                        cur.h = top;
+                        cat.0 = i;
+                    }
+                    cur.c = top;
+                    top + T
+                } else if p < cur.h - R {
+                    let bot = cur.h - R;
+                    if bot < cur.l {
+                        cur.l = bot;
+                        cat.1 = i;
+                    }
+                    cur.c = bot;
+                    bot - T
+                } else {
+                    break;
+                };
+                cur.done = true;
+                big.push(cur);
+                at.push(cat);
+                cur = Candle { o: next, h: next, l: next, c: next, done: false, ..k };
+                cat = (i, i);
+            }
+            if p > cur.h {
+                cur.h = p;
+                cat.0 = i;
+            }
+            if p < cur.l {
+                cur.l = p;
+                cat.1 = i;
+            }
+            cur.c = p;
+        }
+    }
+    big.push(cur);
+    at.push(cat);
+    let (_, _, sh, sl) = nt_swing(&big, 2, eps);
+    let (_, _, fh, fl) = nt_swing(cs, 5, eps);
+    for (is_high, small, five) in [(true, sh, fh), (false, sl, fl)] {
+        let price = |c: &Candle| if is_high { c.h } else { c.l };
+        let bar = |k: usize| if is_high { at[k].0 } else { at[k].1 };
+        let sg = if is_high { 1.0 } else { -1.0 };
+        let first = stars.len();
+        for &k in &small {
+            stars.push((bar(k), is_high, price(&big[k])));
+        }
+        let mine = &stars[first..];
+        for &j in &five {
+            let v = price(&cs[j]);
+            if mine.iter().any(|&(i, _, p)| i.abs_diff(j) <= 5 && (p - v).abs() <= eps) {
+                continue;
+            }
+            // the 250 pt bar whose extreme this swing made (bar order follows the 400R bars, so search by position)
+            let lo = at.partition_point(|a| (if is_high { a.0 } else { a.1 }) < j);
+            let Some(k) = (lo..big.len()).take_while(|&k| bar(k) == j).find(|&k| price(&big[k]) == v) else { continue };
+            if k < 2 || !(sg * price(&big[k - 1]) < sg * v - eps && sg * price(&big[k - 2]) < sg * v - eps) {
+                continue;
+            }
+            if cs[j + 1..].iter().any(|c| nt_through(c, is_high, v, eps)) {
+                continue;
+            }
+            poss.push((j, is_high, v));
+        }
+    }
+    (stars, poss)
+}
+/// 250 pt comet: three streaks = possible, long tail with a white star = confirmed. The tail points left, away from the candles.
+fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool) {
+    let col: u32 = if is_high { 0xff2a2a } else { 0x1fe05a };
+    let m = 1.1f32;
+    let a = (if is_high { -0.5f32 } else { 0.5 }).atan2(-1.0);
+    let (ux, uy) = (a.cos(), a.sin());
+    let at = |l: f32, s: f32| Pos2::new(c.x + (ux * l - uy * s) * m, c.y + (uy * l + ux * s) * m);
+    if possible {
+        for (s, l, al) in [(-7.0, 26.0, 0.6), (0.0, 40.0, 1.0), (7.0, 26.0, 0.6)] {
+            p.line_segment([at(9.0, s), at(l, s)], Stroke::new(2.0 * m, hexc(col, al)));
+        }
+    } else {
+        for (w, l, al) in [(10.0, 58.0, 0.22), (6.0, 40.0, 0.4)] {
+            p.add(egui::Shape::convex_polygon(vec![at(0.0, w), at(l, 0.0), at(0.0, -w)], hexc(col, al), Stroke::NONE));
+        }
+    }
+    p.circle_filled(c, 15.0 * m, hexc(col, 0.2));
+    p.circle_filled(c, 11.0 * m, hexc(col, 0.35));
+    star_shape(p, c, 10.0 * m, if possible { rgb(col) } else { Color32::WHITE });
+}
 /// M / T trade signals on the 400R chart (same rules as the web chart), on closed bars only.
 /// M = 3 closes in a row the same way. T = weak 2-bar dash WITH the 14/50 trend (pivot with 2 higher bars before, next closed bar closes through its extreme).
 /// Same type + direction repeats only after an 8-bar lockout. Stop = trigger bar's other end -/+ 0.25, `end` = bar that hit it (or the newest bar while open).
@@ -5034,9 +5145,14 @@ impl eframe::App for App {
             } else {
                 (vec![], vec![])
             };
+            // 250 pt swings (NQ only): comets always; with EXTEND on their lines stay bright and the ordinary ones fade
+            let nq_250 = is_range && self.sym == "NQ";
+            let (stars_250, poss_250) = if nq_250 { nt_250(&cs, swing_tk) } else { (vec![], vec![]) };
+            let mut ends_250: Vec<(f32, Color32)> = vec![]; // running confirmed 250 lines: (y, colour) for the planet rings
             if is_range {
                 let (hp, lp, ph, pl) = nt_swing(&cs, BIG_SWING, swing_tk);
                 let (red, grn) = (rgb(0xff4444), UP_FILL);
+                let fade = self.swing_ext && nq_250;
                 let mut segs: Vec<(usize, usize, f64, bool)> = vec![]; // (from bar, to bar, price, is high)
                 if self.swing_ext {
                     // every confirmed swing runs on until a later bar hits its price (or to the right edge)
@@ -5066,7 +5182,35 @@ impl eframe::App for App {
                     if x1 < plot.left() || x0 > plot.right() {
                         continue;
                     }
-                    clip.hline(x0.max(plot.left())..=x1.min(plot.right()), snapc(y), Stroke::new(2.0, if is_high { red } else { grn }));
+                    let col = if is_high { red } else { grn };
+                    let st = if fade { Stroke::new(1.0, col.gamma_multiply(0.4)) } else { Stroke::new(2.0, col) };
+                    clip.hline(x0.max(plot.left())..=x1.min(plot.right()), snapc(y), st);
+                }
+            }
+            if self.swing_ext {
+                for (list, possible) in [(&stars_250, false), (&poss_250, true)] {
+                    for &(i, is_high, v) in list.iter() {
+                        let y = y_of(v);
+                        if y < plot.top() || y > plot.bottom() {
+                            continue;
+                        }
+                        let hit = (i + 1..n).find(|&j| if is_high { cs[j].h >= v } else { cs[j].l <= v });
+                        let col = if is_high { rgb(0xff4444) } else { UP_FILL };
+                        let x0 = x_of(i as f32);
+                        let x1 = hit.map_or(plot.right(), |j| x_of(j as f32));
+                        if x1 < plot.left() || x0 > plot.right() {
+                            continue;
+                        }
+                        let (a, b) = (x0.max(plot.left()), x1.min(plot.right()));
+                        if possible {
+                            dash_h(&clip, a, b, snapc(y), 10.0, 6.0, Stroke::new(3.5, col));
+                        } else {
+                            clip.hline(a..=b, snapc(y), Stroke::new(3.5, col));
+                            if hit.is_none() {
+                                ends_250.push((snapc(y), col));
+                            }
+                        }
+                    }
                 }
             }
             // swing dashes. Nova (2-4 bars behind) = light, one circle; Supernova (5+) = dark, two circles; thin dotted while forming (Nebula), dashed once formed.
@@ -5165,7 +5309,8 @@ impl eframe::App for App {
                 for (list, big, is_high, col, dy) in [(&small_h, &big_h, true, 0xff2a2au32, -11.0f32), (&small_l, &big_l, false, 0x1fe05a, 11.0)] {
                     for &i in list {
                         let p = Pos2::new(x_of(i as f32), y_of(if is_high { cs[i].h } else { cs[i].l }) + dy);
-                        if !plot.expand(16.0).contains(p) {
+                        let has_comet = stars_250.iter().chain(poss_250.iter()).any(|&(j, h, _)| j == i && h == is_high);
+                        if has_comet || !plot.expand(16.0).contains(p) {
                             continue;
                         }
                         match nt_star_kind(&cs, i, is_high, big.binary_search(&i).is_ok(), swing_tk) {
@@ -5181,6 +5326,34 @@ impl eframe::App for App {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // planet ring at the right end of each running 250 pt line (stepped left when levels sit close together)
+            ends_250.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (mut prev_y, mut slot) = (f32::MIN, 0u32);
+            for &(y, col) in &ends_250 {
+                slot = if y - prev_y < 20.0 { slot + 1 } else { 0 };
+                prev_y = y;
+                let c = Pos2::new(plot.right() - 16.0 - slot as f32 * 28.0, y);
+                clip.circle_filled(c, 8.0, BG);
+                star_shape(&clip, c, 6.0, col);
+                let (s, co) = (-0.35f32).sin_cos();
+                let ring: Vec<Pos2> = (0..32)
+                    .map(|k| {
+                        let t = k as f32 / 32.0 * std::f32::consts::TAU;
+                        let (ex, ey) = (12.0 * t.cos(), 4.2 * t.sin());
+                        Pos2::new(c.x + ex * co - ey * s, c.y + ex * s + ey * co)
+                    })
+                    .collect();
+                clip.add(egui::Shape::closed_line(ring, Stroke::new(1.6, col)));
+            }
+            for (list, possible) in [(&stars_250, false), (&poss_250, true)] {
+                for &(i, is_high, v) in list.iter() {
+                    let p = Pos2::new(x_of(i as f32), y_of(v) + if is_high { -18.0 } else { 18.0 });
+                    if plot.expand(70.0).contains(p) {
+                        comet_250(&clip, p, is_high, possible);
                     }
                 }
             }
