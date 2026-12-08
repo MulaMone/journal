@@ -639,6 +639,11 @@ fn rb_poll(rows: &mut Vec<(i64, Candle)>) -> Result<bool, String> {
     let last_id = rows.last().map(|r| r.0);
     let new = rb_rows(&format!("id=gte.{}&order=id.asc&limit=200", last_id.unwrap_or(0)))?;
     let mut changed = false;
+    // the forming row we held was deleted (contract roll): take it off the chart too
+    if new.first().map_or(false, |n| Some(n.0) != last_id) && rows.last().map_or(false, |r| !r.1.done) {
+        rows.pop();
+        changed = true;
+    }
     for (id, c) in new {
         let last_id = rows.last().map(|r| r.0);
         if Some(id) == last_id {
