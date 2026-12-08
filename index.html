@@ -3160,13 +3160,16 @@ function alPanel(onChange){
 // cloud row) the native GPU chart. Rays are kept per symbol as {id,t,p,col,txt,ta,dash,w,ext,u}: t is REAL unix seconds, p the price, u the ms of the
 // last edit. They live in localStorage "edge_chart_rays" ({SYM:[...]}), deletes leave a tombstone in "edge_chart_rays_del", and both sync through
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
-var RAY_COLS=["#2f80ff","#ffb020","#00e676","#ff4444","#c084fc","#ffffff"];
+var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff"];
+var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
+function rayTagText(col){return col==="#00804a"||col==="#c62828"?"#ffffff":"#040d1a";}
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
 // The web chart keys its feed by OANDA name (NAS100_USD); the 400R and GPU charts say NQ. Rays are always kept under the short name.
 var RAY_SYM={NAS100_USD:"NQ",SPX500_USD:"ES",XAU_USD:"GC",WTICO_USD:"CL",NATGAS_USD:"NG",US30_USD:"YM",US2000_USD:"RTY",BTCUSD_CB:"BTC"};
 function rayAll(){
   var o=ls("chart_rays",{});if(!o||typeof o!=="object"||Array.isArray(o))return {};
   var ch=false;Object.keys(o).forEach(function(k){var c=RAY_SYM[k];if(c&&c!==k){o[c]=(Array.isArray(o[c])?o[c]:[]).concat(Array.isArray(o[k])?o[k]:[]);delete o[k];ch=true;}});
+  Object.keys(o).forEach(function(k){if(Array.isArray(o[k]))o[k].forEach(function(r){if(r&&RAY_RECOL[r.col]){r.col=RAY_RECOL[r.col];ch=true;}});});
   if(ch){try{localStorage.setItem("edge_chart_rays",JSON.stringify(o));}catch(e){_dbg(e);}}
   return o;
 }
@@ -3217,6 +3220,7 @@ function rayMerge(local,cloud,del){
   var seen={},out={};
   function eat(map){Object.keys(map||{}).forEach(function(s){(Array.isArray(map[s])?map[s]:[]).forEach(function(x){
     if(!x||!x.id||del.indexOf(x.id)>-1) return;
+    if(RAY_RECOL[x.col]) x=Object.assign({},x,{col:RAY_RECOL[x.col]}); // a copy, so a cloud row with old colours reads as changed and gets rewritten once
     var o=seen[x.id];if(!o||(x.u||0)>(o.x.u||0)) seen[x.id]={s:s,x:x};
   });});}
   eat(cloud);eat(local);
@@ -3327,7 +3331,7 @@ function edgeRaysAttach(o){
       if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-(sel?12:6));}
       x.restore();
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
-      x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
+      x.fillStyle=rayTagText(r.col);x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
     });
   }
   function hit(cx,cy,tol){

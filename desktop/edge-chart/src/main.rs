@@ -1296,7 +1296,7 @@ struct RayAdd {
     px: f64,
     t: i64,
 }
-const RAY_COLS: [&str; 6] = ["#2f80ff", "#ffb020", "#00e676", "#ff4444", "#c084fc", "#ffffff"];
+const RAY_COLS: [&str; 6] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff"];
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
 
@@ -1316,7 +1316,13 @@ fn ray_parse(v: &serde_json::Value) -> Option<Ray> {
         id: v["id"].as_str()?.to_string(),
         t: num("t")?,
         p: v["p"].as_f64()?,
-        col: v["col"].as_str().unwrap_or("#2f80ff").to_string(),
+        // older bright green / red rays move to the darker ones
+        col: match v["col"].as_str().unwrap_or("#2f80ff") {
+            "#00e676" => "#00804a",
+            "#ff4444" => "#c62828",
+            c => c,
+        }
+        .to_string(),
         txt: v["txt"].as_str().unwrap_or("").chars().take(40).collect(),
         ta: if v["ta"].as_str() == Some("c") { "c".to_string() } else { "r".to_string() },
         dash: v["dash"].as_str().unwrap_or("").to_string(),
@@ -5445,7 +5451,7 @@ impl eframe::App for App {
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                     painter.rect_filled(tag, 2.0, col);
-                    painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), BG);
+                    painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" { Color32::WHITE } else { BG });
                     geo.push((r.id.clone(), xs, ys));
                 }
                 self.ray_geo = geo;
