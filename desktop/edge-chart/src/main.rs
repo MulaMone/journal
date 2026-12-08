@@ -3016,7 +3016,7 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
 /// 250 pt comet: three streaks = possible, long tail with a white star = confirmed. The tail points left, away from the candles.
 fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool, kind: u8) {
     let col: u32 = if is_high { 0xff2a2a } else { 0x1fe05a };
-    let m: f32 = if possible { 0.9 } else { 1.1 };
+    let m = 1.1f32;
     let a = (if is_high { -0.5f32 } else { 0.5 }).atan2(-1.0);
     let (ux, uy) = (a.cos(), a.sin());
     let at = |l: f32, s: f32| Pos2::new(c.x + (ux * l - uy * s) * m, c.y + (uy * l + ux * s) * m);
@@ -3031,7 +3031,7 @@ fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool, kind: u8
     }
     p.circle_filled(c, if possible { 15.0 } else { 15.0 * m }, hexc(col, 0.2));
     p.circle_filled(c, if possible { 10.0 } else { 11.0 * m }, hexc(col, 0.35));
-    star_shape(p, c, 10.0 * m, if possible { rgb(col) } else if kind == 2 { rgb(0xffc400) } else { Color32::WHITE });
+    star_shape(p, c, if possible { 9.0 } else { 10.0 * m }, if possible { rgb(col) } else if kind == 2 { rgb(0xffc400) } else { Color32::WHITE });
     if kind == 1 {
         p.circle_stroke(c, 15.0, Stroke::new(2.0, rgb(0xffc400)));
     }
