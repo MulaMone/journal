@@ -3308,7 +3308,7 @@ function edgeRaysAttach(o){
     if(rcv.width!==Math.round(w*dpr)||rcv.height!==Math.round(h*dpr)){rcv.width=Math.round(w*dpr);rcv.height=Math.round(h*dpr);rcv.style.width=w+"px";rcv.style.height=h+"px";}
     var x=rcv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
     if(!rays.length) return;
-    var aw=axW(),pw=w-aw,ph=h-timeH(),bs=basis();
+    var aw=axW(),pw=w-aw,ph=h-timeH()-(chartDiv._entryH||0),bs=basis();
     rays.forEach(function(r){
       var y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
       var a=rayX(r);
@@ -3336,7 +3336,7 @@ function edgeRaysAttach(o){
   }
   function hit(cx,cy,tol){
     if(tol==null) tol=6;
-    var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH(),bs=basis();
+    var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH()-(chartDiv._entryH||0),bs=basis();
     var list=rays.filter(function(k){return k.id!==rSel;}).concat(rays.filter(function(k){return k.id===rSel;})); // selected one is checked first
     for(var i=list.length-1;i>=0;i--){
       var r=list[i],y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
@@ -3434,7 +3434,7 @@ function edgeRaysAttach(o){
     if(rTap&&Math.abs(q[0]-rTap.x)+Math.abs(q[1]-rTap.y)>8) rTap=null;
     if(rDrag){
       if(!rDrag.moved&&Math.abs(q[0]-rDrag.x)+Math.abs(q[1]-rDrag.y)<4) return;
-      rDrag.moved=true;var p=null;try{p=series.coordinateToPrice(q[1]);}catch(er){}
+      rDrag.moved=true;var p=null;try{p=series.coordinateToPrice(edgeAboveEntry(chart,chartDiv,q[1]));}catch(er){}
       if(p!=null) rDrag.r.p=snap(p-basis());
       if(rDrag.sx!=null){ // sideways: move the ray's start point with the finger/mouse
         var tm=null;try{tm=chart.timeScale().coordinateToTime(rDrag.sx+(q[0]-rDrag.x));}catch(er){}
@@ -3531,10 +3531,10 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     });
     d.addEventListener("pointermove",function(e){
       if(!drag) return;
-      var r=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(e.clientY-r.top);
+      var r=chartDiv.getBoundingClientRect(),ey=edgeAboveEntry(chart,chartDiv,e.clientY-r.top),p=series.coordinateToPrice(ey);
       if(p==null) return;
       var l=lastPx();
-      dragPx=p+gap();d.style.top=(e.clientY-r.top)+"px";try{if(lineBy[a.id])lineBy[a.id].applyOptions({price:Math.round(p*100)/100});}catch(er){_dbg(er);}t.textContent=(isFinite(l)?arrow(dragPx>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
+      dragPx=p+gap();d.style.top=ey+"px";try{if(lineBy[a.id])lineBy[a.id].applyOptions({price:Math.round(p*100)/100});}catch(er){_dbg(er);}t.textContent=(isFinite(l)?arrow(dragPx>l?1:-1):arrow(a.dir))+alFmt(Math.round(p*100)/100);
     });
     var end=function(){
       if(!drag) return;
@@ -3554,7 +3554,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     mine().forEach(function(a){
       var p=pills[a.id];if(!p||p._drag) return;
       var y=null;try{y=series.priceToCoordinate(a.px-gap());}catch(e){}
-      if(y==null||y<0||y>chartDiv.clientHeight-30){p.style.display="none";return;}
+      if(y==null||y<0||y>chartDiv.clientHeight-30-(chartDiv._entryH||0)){p.style.display="none";return;}
       p.style.display="flex";
       if(p._y!==y){p._y=y;p.style.top=y+"px";}
     });
@@ -9558,7 +9558,7 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
       if(_chartLive&&_chartLive.xhHide&&_chartLive.chart===chart) _chartLive.xhHide(); // this chart is being hovered itself: drop the linked overlay
       var pt=p.time;if(pt==null&&typeof p.logical==="number") pt=lt(p.logical); // empty space right of the last candle has no bar time: use the extrapolated one, like the native crosshair
       if(pt==null) return;
-      var S=getS&&getS(),pr=null;try{if(S)pr=S.coordinateToPrice(p.point.y);}catch(e){}
+      var S=getS&&getS(),pr=null,ep=chartDiv.querySelector("canvas.entry-pane");try{if(S&&!(ep&&p.point.y>ep.offsetTop))pr=S.coordinateToPrice(p.point.y);}catch(e){}
       xhPend={time:pt,price:pr};
       var dt=Date.now()-xhLast;
       if(dt>=6) xhSend(); else if(!xhTrail) xhTrail=setTimeout(xhSend,6-dt); // send straight away (no frame wait), at most every ~6 ms, latest position always goes out
@@ -9662,7 +9662,7 @@ function edgeMeasureAttach(chart,series,chartDiv,sym,durOf){
         function snap(p){return snapTk?Math.round(p/snapTk)*snapTk:p;}
         function pt(e){
           var r=chartDiv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-          var l=ts.coordinateToLogical(x),p=series.coordinateToPrice(y);
+          var l=ts.coordinateToLogical(x),p=series.coordinateToPrice(edgeAboveEntry(chart,chartDiv,y));
           if(l==null||p==null) return null;
           return {l:Math.round(l),p:snap(p)};
         }
@@ -9764,6 +9764,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                   if(cvL.width!==Math.round(W*dpr)||cvL.height!==Math.round(H*dpr)){cvL.width=Math.round(W*dpr);cvL.height=Math.round(H*dpr);}
                   var cx=cvL.getContext("2d");cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
                   var ph=28;try{ph=chart.timeScale().height()||28;}catch(e2){}
+                  ph+=chartDiv._entryH||0;
                   cx.save();cx.beginPath();cx.rect(0,0,W,Math.max(0,H-ph));cx.clip();
                   cx.font="500 14px monospace";cx.textBaseline="middle";
                   function plate(x,y,w,acc){cx.fillStyle="#0a1424";cx.fillRect(x,y,w,24);cx.lineWidth=1.5;cx.strokeStyle=acc;cx.strokeRect(x+0.75,y+0.75,w-1.5,22.5);cx.fillStyle=acc;cx.fillRect(x,y,6,24);}
@@ -9897,7 +9898,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
             }
             function move(py){
               if(!drag) return;
-              var b=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(py-b.top);
+              var b=chartDiv.getBoundingClientRect(),p=series.coordinateToPrice(edgeAboveEntry(chart,chartDiv,py-b.top));
               if(p==null) return;
               var fp=Math.max(TK,Math.round((p-curBs)/TK)*TK);
               drag.px=+fp.toFixed(6);drag.moved=true;applyView();
@@ -10845,6 +10846,11 @@ function rangeChartTab(){
 
 // ── ENTRY pane (2m + INTRADAY only): the "ENTRY" ADMF Pine script with its saved settings, drawn under the price chart ──
 // ADMF length 14, price factored in, A/D weight 0.7, SMA 20, Bollinger 2. cs = chart candles, vol = {utcSec: volume}.
+// y limited to the price area: nothing with a price may be read from, or dragged into, the ENTRY pane (no pane = unchanged)
+function edgeAboveEntry(chart,div,y){
+  var eh=div._entryH||0;
+  return eh?Math.min(y,div.clientHeight-chart.timeScale().height()-eh):y;
+}
 function edgeEntryCalc(cs,vol){
   var LEN=14,W=0.7,ML=20,K=2,n=cs.length,ln=new Array(n),ma=new Array(n),up=new Array(n),dn=new Array(n),r=null,sum=0;
   for(var i=0;i<n;i++){
@@ -10864,7 +10870,7 @@ function edgeEntryCalc(cs,vol){
   }
   return {ln:ln,ma:ma,up:up,dn:dn};
 }
-function edgeEntryPaint(cv,chart,cs,vol){
+function edgeEntryPaint(cv,chart,cs,vol,xh){
   var W=cv.clientWidth,H=cv.clientHeight,ts=chart.timeScale(),pw=ts.width(),dpr=window.devicePixelRatio||1;
   if(!W||!H) return;
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);}
@@ -10883,16 +10889,25 @@ function edgeEntryPaint(cv,chart,cs,vol){
   for(i=i0;i<=i1;i++){
     [d.ln[i],d.ma[i],d.up[i],d.dn[i]].forEach(function(v){if(v!=null){if(v<lo)lo=v;if(v>hi)hi=v;if(v!==0)any=true;}});
   }
-  if(!any) return; // no volume from this feed
+  // crosshair: the pane covers the library's own lines, so they are drawn again here (xh = {x, y in this pane, or y null})
+  function cross(){
+    if(!xh) return;
+    g.strokeStyle="#758696";g.lineWidth=1;g.setLineDash([6,6]);g.beginPath();
+    if(xh.x!=null&&xh.x>=0&&xh.x<=pw){g.moveTo(Math.round(xh.x)+0.5,0);g.lineTo(Math.round(xh.x)+0.5,H);}
+    if(xh.y!=null){g.moveTo(0,Math.round(xh.y)+0.5);g.lineTo(pw,Math.round(xh.y)+0.5);}
+    g.stroke();g.setLineDash([]);
+  }
+  if(!any){cross();return;} // no volume from this feed
   var pad=(hi-lo)*0.07;lo-=pad;hi+=pad;
   var Y=function(v){return H-(v-lo)/(hi-lo)*H;};
   g.save();g.beginPath();g.rect(0,0,pw,H);g.clip();
   // grid
   g.fillStyle="rgba(26,50,96,0.6)";
   var raw=(hi-lo)/4,mag=Math.pow(10,Math.floor(Math.log(raw)/Math.LN10)),f=raw/mag,step=(f<1.5?1:f<3?2:f<7?5:10)*mag;
-  for(var v=Math.ceil(lo/step)*step;v<hi;v+=step) g.fillRect(0,Math.round(Y(v)),pw,1);
+  for(var v=Math.ceil(lo/step)*step;v<hi;v+=step) g.fillRect(0,Math.round(Y(v)*dpr)/dpr,pw,Math.max(1,Math.floor(dpr))/dpr);
   var bs=(i1>i0)?(X[i1]-X[i0])/(i1-i0):10,every=[600,1800,3600,7200,14400].filter(function(s){return s/120*bs>=90;})[0]||28800; // same steps as the time labels above
-  for(i=i0;i<=i1;i++) if(X[i]!=null&&cs[i].time%every===0) g.fillRect(Math.round(X[i]),0,1,H);
+  for(i=i0;i<=i1;i++) if(X[i]!=null&&cs[i].time%every===0) g.fillRect(Math.round(X[i]*dpr)/dpr,0,Math.max(1,Math.floor(dpr))/dpr,H);
+  g.lineJoin="round";g.lineCap="round";function runs(a,pick,w){var i=i0+1;while(i<=i1){if(a[i]==null||a[i-1]==null||X[i]==null||X[i-1]==null){i++;continue;}var col=pick(i);g.strokeStyle=col;g.lineWidth=Math.floor(w*dpr)/dpr;g.setLineDash([]);g.beginPath();g.moveTo(X[i-1],Y(a[i-1]));while(i<=i1&&a[i]!=null&&X[i]!=null&&pick(i)===col){g.lineTo(X[i],Y(a[i]));i++;}g.stroke();}}
   function path(a,col,w,dash){
     g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.beginPath();
     var on=false;
@@ -10903,15 +10918,13 @@ function edgeEntryPaint(cv,chart,cs,vol){
     }
     g.stroke();
   }
-  // two-colour lines: each segment takes the colour of the bar it ends on
-  function seg(i,a,col,w){g.strokeStyle=col;g.lineWidth=w;g.setLineDash([]);g.beginPath();g.moveTo(X[i-1],Y(a[i-1]));g.lineTo(X[i],Y(a[i]));g.stroke();}
-  path(d.up,"#8e2f45",1.3,[7,6]);path(d.dn,"#2f7a46",1.3,[7,6]);
-  var zero=d.ln.map(function(){return 0;});
-  for(i=i0+1;i<=i1;i++) if(d.ln[i]!=null&&X[i]!=null&&X[i-1]!=null) seg(i,zero,d.ln[i]>=0?"#26a69a":"#ef5350",1.2);
-  path(d.ln,"#c6ff00",1.5);
-  g.lineCap="round";
-  for(i=i0+1;i<=i1;i++) if(d.ma[i]!=null&&d.ma[i-1]!=null&&X[i]!=null&&X[i-1]!=null) seg(i,d.ma,d.ln[i]>=d.ma[i]?"#26a69a":"#ef5350",2.4);
+  // two-colour lines: one continuous stroke per colour run, each segment coloured by the bar it ends on
+  path(d.up,"#ff4d78",1.3,[7,6]);path(d.dn,"#2fe07a",1.3,[7,6]);
+  var zy=Math.round(Y(0)*dpr)/dpr,zh=Math.round(1.2*dpr)/dpr;for(i=i0+1;i<=i1;i++) if(d.ln[i]!=null&&X[i]!=null&&X[i-1]!=null){g.fillStyle=d.ln[i]>=0?"#00f5d4":"#ff3b4d";var xa=Math.round(X[i-1]*dpr)/dpr,xb=Math.round(X[i]*dpr)/dpr;g.fillRect(xa,zy,xb-xa,zh);}
+  path(d.ln,"#d4ff00",2);
+  runs(d.ma,function(i){return d.ln[i]>=d.ma[i]?"#00f5d4":"#ff3b4d";},2);
   g.restore();
+  cross();
 }
 
 function chartTab(){
@@ -11216,24 +11229,15 @@ function chartTab(){
   // chart is stretched to the bottom of the actual window, so it fills the
   // desktop app and a taller/shorter browser window alike. The chart's
   // ResizeObserver handles the redraw.
-  // ENTRY pane: only on 2m with INTRADAY on (DXY is built from FX legs and has no volume)
-  var entryPane=null,entryVol={},entryPaint=null;
+  // ENTRY pane: only on 2m with INTRADAY on (DXY is built from FX legs and has no volume). It lies inside the chart, just above the
+  // time axis, and lets the mouse through, so drag, zoom and crosshair work on it exactly like on the candles.
+  var entryPane=null,entryVol={},entryPaint=null,entryH=0,entryCross=null;
   if(intraday&&tf==="2m"&&!eodOnly&&sym!=="DXY"){
     entryPane=document.createElement("canvas");
     entryPane.className="entry-pane";
-    entryPane.style.cssText="display:block;width:100%;height:0;box-sizing:border-box;background:#040d1a;border:1px solid var(--border2);border-top-color:#2b4a86;border-radius:0 0 4px 4px;";
-    el.appendChild(entryPane);
+    entryPane.style.cssText="display:block;position:absolute;left:0;width:100%;height:0;box-sizing:border-box;background:#040d1a;border-top:1px solid #2b4a86;pointer-events:none;z-index:8;";
   }
   function entryNote(list){if(entryPane) (list||[]).forEach(function(c){var v=parseFloat(c.volume);if(isFinite(v)) entryVol[Math.floor(Date.parse(c.time)/1000)]=v;});}
-  // after layoutTrades has sized the chart: hand the bottom 29% of that height to the ENTRY pane
-  function entrySplit(){
-    if(!entryPane) return;
-    var total=chartDiv.offsetHeight;
-    if(!total){if(!chartDiv.isConnected) requestAnimationFrame(function(){if(chartDiv.isConnected) layoutTrades();});return;}
-    var eh=Math.round(total*0.29);
-    chartDiv.style.minHeight="0px";chartDiv.style.height=(total-eh)+"px";entryPane.style.height=eh+"px";
-    if(entryPaint) requestAnimationFrame(entryPaint);
-  }
   var tradeListEls=[];
   var _ohlcEl=null; // OHLC readout element (created once candles load); desktop chart height reserves room for it
   var layoutTrades=function(tries){
@@ -11248,10 +11252,9 @@ function chartTab(){
       var _ct=chartDiv.getBoundingClientRect().top+window.scrollY;
       chartDiv.style.minHeight="260px";
       chartDiv.style.height=Math.max(260,Math.floor(window.innerHeight-_tbH-_ct-(19*3+4+2)-6))+"px";
-      entrySplit();
       return;
     }
-    if(showTrades){chartDiv.style.minHeight=(window.innerHeight<800?260:500)+"px";chartDiv.style.height="calc(100vh - 260px)";entrySplit();return;}
+    if(showTrades){chartDiv.style.minHeight=(window.innerHeight<800?260:500)+"px";chartDiv.style.height="calc(100vh - 260px)";return;}
     // render() builds the page detached, so the chart has no position yet —
     // wait until it's in the document before measuring.
     if(!chartDiv.isConnected){
@@ -11259,7 +11262,7 @@ function chartTab(){
       return;
     }
     var top=chartDiv.getBoundingClientRect().top+window.scrollY;
-    var _minH=window.innerHeight<800?260:500;chartDiv.style.minHeight=_minH+"px";var _res=(_ohlcEl&&_ohlcEl.offsetHeight?_ohlcEl.offsetHeight:14)+6+6;chartDiv.style.height=Math.max(_minH,window.innerHeight-top-_res)+"px";entrySplit();
+    var _minH=window.innerHeight<800?260:500;chartDiv.style.minHeight=_minH+"px";var _res=(_ohlcEl&&_ohlcEl.offsetHeight?_ohlcEl.offsetHeight:14)+6+6;chartDiv.style.height=Math.max(_minH,window.innerHeight-top-_res)+"px";
   };
   layoutTrades();
   var _lt=function(){if(!chartDiv.isConnected){window.removeEventListener("resize",_lt);return;}layoutTrades();};
@@ -11998,10 +12001,34 @@ function chartTab(){
         wickUpColor:"#00e676",wickDownColor:"#ff4444",
       });
       series.setData(candles);
-      if(entryPane){ // the library redraws this (empty) primitive on every pan / zoom / price update, which is when ENTRY must redraw too
-        entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{edgeEntryPaint(entryPane,chart,candles,entryVol);}catch(e){_dbg(e);}};
+      if(entryPane){
+        chartDiv.appendChild(entryPane);
+        var entryXh=null,entryFit=function(){
+          var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
+          if(ph<=0) return;
+          var eh=Math.round(ph*0.29);
+          entryPane.style.bottom=th+"px";entryPane.style.height=eh+"px";chartDiv._entryH=eh;
+          chartDiv.querySelectorAll(".zoom-bar,.roll-btn").forEach(function(b){b.style.bottom=(th+eh+8)+"px";});
+          if(eh!==entryH){entryH=eh;series.priceScale().applyOptions({scaleMargins:{top:0.08,bottom:eh/ph+0.04}});} // candles stay above the pane
+        };
+        entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{entryFit();edgeEntryPaint(entryPane,chart,candles,entryVol,window._xhairOff?null:entryXh);}catch(e){_dbg(e);}};
         var _entryQ=0,_entryKick=function(){if(!_entryQ) _entryQ=requestAnimationFrame(function(){_entryQ=0;entryPaint();});};
+        // the library redraws this (empty) primitive on every pan / zoom / price update, which is when ENTRY must redraw too
         series.attachPrimitive({paneViews:function(){return [{renderer:function(){return {draw:_entryKick};}}];},updateAllViews:function(){}});
+        entryCross=function(x,y){ // chart pixels; no x = crosshair gone
+          if(x==null) entryXh=null;
+          else{var py=y-(chartDiv.clientHeight-chart.timeScale().height()-entryH);entryXh={x:x,y:py>=0?py:null};}
+          _entryKick();
+        };
+        chart.subscribeCrosshairMove(function(pm){
+          if(!pm||!pm.point) entryCross(null);
+          else entryCross(pm.logical!=null?chart.timeScale().logicalToCoordinate(pm.logical):pm.point.x,pm.point.y);
+        });
+        // no right-click price menu on the indicator: there is no price there
+        chartDiv.addEventListener("contextmenu",function(e){
+          var y=e.clientY-chartDiv.getBoundingClientRect().top,b=chartDiv.clientHeight-chart.timeScale().height();
+          if(y>b-entryH&&y<b){e.preventDefault();e.stopImmediatePropagation();}
+        },true);
         _entryKick();
       }
       try{edgeAlertsAttach(chart,series,chartDiv,sym,oandaInst,function(){var c=candles[candles.length-1];return c?c.close:NaN;},function(){return candles;});}catch(e){_dbg(e);}
@@ -12205,7 +12232,7 @@ function chartTab(){
                         if(tf==="30m"&&d.name==="WED"&&d.t0!==liveWedT0) return; // drawn by the Wednesday bands (the live Wednesday has no band yet)
                         var x0=chart.timeScale().timeToCoordinate(d.t0),x1=chart.timeScale().timeToCoordinate(d.t1);
                         if(x0==null||x1==null||x1<0||x0>paneW||x1-x0<(d.name.length>1?26:10)) return; // off-screen or too squeezed to read
-                        ctx.fillText(d.name,Math.max(x0,0)+4,paneH-3);
+                        ctx.fillText(d.name,Math.max(x0,0)+4,paneH-entryH-3);
                       });
                       ctx.globalAlpha=1;
                     }
@@ -13385,7 +13412,7 @@ function expiryEvents(sym){
             try{
               var sw=chart.priceScale("right").width()||76;
               var plotR=chartDiv.clientWidth-sw-4;
-              var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||26);
+              var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||26)-entryH;
               var items=[];
               lv.forEach(function(L){
                 var y=series.priceToCoordinate(L.price);
@@ -14287,7 +14314,7 @@ function expiryEvents(sym){
         cdBadge.style.display="";
         // Price outside the visible scale (chart scrolled away or behind): pin the tag
         // to the plot's top/bottom edge rather than letting it float off the chart.
-        var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||0);
+        var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||0)-entryH;
         // Only pin when the price is actually off the visible scale; while it's on screen the
         // tag sits exactly on the price (covering the axis label) with no clamping.
         cdBadge.style.top=((y<0||y>paneH)?Math.max(26,Math.min(paneH-26,y)):y)+"px";
@@ -14407,6 +14434,7 @@ function expiryEvents(sym){
           try{window._rollOff=localStorage.getItem("edge_roll_off")==="1";}catch(e){window._rollOff=false;}
           var rb=h("button",{className:"btn",title:"Show / hide the contract roll and expiry lines","aria-label":"Roll lines"});
           rb.textContent=mob?"R":"ROLL";
+          rb.classList.add("roll-btn");
           rb.style.cssText="position:absolute;left:"+(8+sz+6)+"px;bottom:34px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
           function paintRb(){
             var off=!!window._rollOff;
@@ -14459,7 +14487,7 @@ function expiryEvents(sym){
         chart.subscribeCrosshairMove(function(pm){
           if(window._xhairOff||!pm||!pm.point||pm.point.y==null){xhLbl.style.display="none";return;}
           var pr=series.coordinateToPrice(pm.point.y);
-          if(pr==null){xhLbl.style.display="none";return;}
+          if(pr==null||(entryH&&pm.point.y>chartDiv.clientHeight-chart.timeScale().height()-entryH)){xhLbl.style.display="none";return;}
           xhLbl.textContent=fmtPx(pr);
           var w=chart.priceScale("right").width();
           if(w) xhLbl.style.width=w+"px";
@@ -14469,13 +14497,13 @@ function expiryEvents(sym){
         if(window._xhairOff) setXhair(false);
         _chartLive.setXhair=setXhair;
         _chartLive.xhShow=function(pr){ // linked chart: put the price tag where the other window's pointer is (the library fires no move event for setCrosshairPosition)
-          try{var y=series.coordinateToPrice?series.priceToCoordinate(pr):null;if(y==null||y<0||y>chartDiv.clientHeight-30||window._xhairOff){xhLbl.style.display="none";return;}
+          try{var y=series.coordinateToPrice?series.priceToCoordinate(pr):null;if(y==null||y<0||y>chartDiv.clientHeight-30-entryH||window._xhairOff){xhLbl.style.display="none";return;}
             xhLbl.textContent=fmtPx(pr);var w=chart.priceScale("right").width();if(w) xhLbl.style.width=w+"px";xhLbl.style.top=y+"px";xhLbl.style.display="";}catch(e){}
         };
         // Linked crosshair drawn by us (not setCrosshairPosition): the library can only snap to a candle of THIS chart, so a 30m chart
         // moved in 30-minute steps while the 5m chart was smooth. Here the line sits at the exact moment, so both move together.
         var lkV=div(),lkH=div(),lkT=div();
-        lkV.style.cssText="position:absolute;top:0;left:0;width:0;border-left:1px dashed rgba(165,176,200,.65);display:none;pointer-events:none;z-index:7;";
+        lkV.style.cssText="position:absolute;top:0;left:0;width:0;border-left:1px dashed rgba(165,176,200,.65);display:none;pointer-events:none;z-index:8;";
         lkH.style.cssText="position:absolute;left:0;top:0;height:0;border-top:1px dashed rgba(165,176,200,.65);display:none;pointer-events:none;z-index:7;";
         lkT.style.cssText="position:absolute;top:0;left:0;display:none;transform:translateX(-50%);border-radius:2px;padding:2px 6px;font-size:12px;font-weight:700;color:#fff;background:#4c525e;font-family:'Courier New',monospace;white-space:nowrap;pointer-events:none;z-index:8;line-height:1.3;";
         chartDiv.appendChild(lkV);chartDiv.appendChild(lkH);chartDiv.appendChild(lkT);
@@ -14501,7 +14529,7 @@ function expiryEvents(sym){
               lkT.textContent=fmtXhairTime(time);lkT.style.display="";lkT.style.top=ph+"px";
               var tw=lkT.offsetWidth/2;lkT.style.left=Math.max(tw,Math.min(pw-tw,Math.round(x)))+"px";}
             var y=(typeof pr==="number")?series.priceToCoordinate(pr):null;
-            if(y==null||y<0||y>ph){lkH.style.display="none";xhLbl.style.display="none";}
+            if(y==null||y<0||y>ph-entryH){lkH.style.display="none";xhLbl.style.display="none";}
             else{lkH.style.top=Math.round(y)+"px";lkH.style.width=pw+"px";lkH.style.display="";
               xhLbl.textContent=fmtPx(pr);var w=chart.priceScale("right").width();if(w) xhLbl.style.width=w+"px";xhLbl.style.top=y+"px";xhLbl.style.display="";}
           }catch(e){}
@@ -14522,7 +14550,7 @@ function expiryEvents(sym){
         });
         chartDiv.appendChild(chip);
         function placeChip(){
-          if(!pin||window._xhairOff){chip.style.display="none";return;}
+          if(!pin||window._xhairOff||(entryH&&pin.y>chartDiv.clientHeight-chart.timeScale().height()-entryH)){chip.style.display="none";return;}
           var w=0;try{w=chart.priceScale("right").width()||0;}catch(er){}
           chip.style.right=(w+8)+"px";chip.style.top=pin.y+"px";chip.style.display="flex";
         }
@@ -14530,12 +14558,13 @@ function expiryEvents(sym){
         // The shown crosshair is kept at a fixed SPOT ON THE SCREEN (like the mouse crosshair on desktop),
         // not on a candle — so panning the chart slides the candles under it instead of carrying it away.
         function applyPin(){
-          if(!pin){chip.style.display="none";return;}
+          if(!pin){chip.style.display="none";if(entryCross) entryCross(null);return;}
           try{
             var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);
             if(li==null||pr==null) return;
             var idx=Math.max(0,Math.min(candles.length-1,Math.round(li)));
             chart.setCrosshairPosition(pr,candles[idx].time,series);
+            if(entryCross) entryCross(chart.timeScale().timeToCoordinate(candles[idx].time),pin.y);
           }catch(e){_dbg(e);}
           placeChip();
         }
@@ -21884,7 +21913,7 @@ function hvMove(e){
   if(!t||e.buttons){hvHide();return;}
   var d=t.div,r=d.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,aw=t.axisW(),W=d.clientWidth,H=d.clientHeight;
   var tg=e.target;
-  if(x<0||x>W-aw||y<4||y>H-30||(tg&&tg.tagName==="CANVAS"&&tg.style.zIndex==="6")||(tg&&tg.closest&&(tg.closest(".al-menu")||tg.closest(".etp")))){hvHide();return;}
+  if(x<0||x>W-aw||y<4||y>H-30-(d._entryH||0)||(tg&&tg.tagName==="CANVAS"&&tg.style.zIndex==="6")||(tg&&tg.closest&&(tg.closest(".al-menu")||tg.closest(".etp")))){hvHide();return;}
   var fp=t.fut(y);if(fp==null){hvHide();return;}
   hvEnsure(d);
   hv.fp=fp;

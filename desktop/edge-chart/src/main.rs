@@ -414,20 +414,37 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         g += step;
     }
     let series = |f: &dyn Fn(EntryPt) -> Option<f64>| -> Vec<Pos2> { (i0..=i1).filter_map(|i| f(at(i)).map(|v| Pos2::new(x_of(i), y(v)))).collect() };
-    let (teal, red) = (Color32::from_rgb(0x26, 0xa6, 0x9a), Color32::from_rgb(0xef, 0x53, 0x50));
-    clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.1)), Stroke::new(1.3, Color32::from_rgb(0x8e, 0x2f, 0x45)), 7.0, 6.0));
-    clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.2)), Stroke::new(1.3, Color32::from_rgb(0x2f, 0x7a, 0x46)), 7.0, 6.0));
-    // two-colour lines: each segment takes the colour of the bar it ends on
-    for i in (i0 + 1)..=i1 {
-        if let Some(v) = at(i).ln {
-            clip.line_segment([Pos2::new(x_of(i - 1), y(0.0)), Pos2::new(x_of(i), y(0.0))], Stroke::new(1.2, if v >= 0.0 { teal } else { red }));
-        }
+    let (teal, red) = (Color32::from_rgb(0x00, 0xf5, 0xd4), Color32::from_rgb(0xff, 0x3b, 0x4d));
+    clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.1)), Stroke::new(1.3, Color32::from_rgb(0xff, 0x4d, 0x78)), 7.0, 6.0));
+    clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.2)), Stroke::new(1.3, Color32::from_rgb(0x2f, 0xe0, 0x7a)), 7.0, 6.0));
+    // zero line: one pixel-snapped bar per colour run, so there are no seams
+    let px = 1.0 / hair; // physical pixels per point
+    let snap = |v: f32| (v * px).round() / px;
+    let (zy, zh) = (snap(y(0.0)), snap(1.2));
+    let up_at = |i: usize| at(i).ln.map(|v| v >= 0.0);
+    let mut i = i0 + 1;
+    while i <= i1 {
+        let Some(up) = up_at(i) else { i += 1; continue };
+        let x0 = snap(x_of(i - 1));
+        while i <= i1 && up_at(i) == Some(up) { i += 1; }
+        clip.rect_filled(Rect::from_min_max(Pos2::new(x0, zy), Pos2::new(snap(x_of(i - 1)), zy + zh)), 0.0, if up { teal } else { red });
     }
-    clip.add(egui::Shape::line(series(&|p| p.ln), Stroke::new(1.5, Color32::from_rgb(0xc6, 0xff, 0x00))));
-    for i in (i0 + 1)..=i1 {
-        if let (Some(a), Some(b), Some(v)) = (at(i - 1).band, at(i).band, at(i).ln) {
-            clip.line_segment([Pos2::new(x_of(i - 1), y(a.0)), Pos2::new(x_of(i), y(b.0))], Stroke::new(2.4, if v >= b.0 { teal } else { red }));
+    clip.add(egui::Shape::line(series(&|p| p.ln), Stroke::new(2.0, Color32::from_rgb(0xd4, 0xff, 0x00))));
+    // two-colour average: one continuous line per colour run, each segment coloured by the bar it ends on
+    let side = |i: usize| match (at(i - 1).band, at(i).band, at(i).ln) {
+        (Some(_), Some(b), Some(v)) => Some(v >= b.0),
+        _ => None,
+    };
+    let ma = |i: usize| at(i).band.map(|b| Pos2::new(x_of(i), y(b.0)));
+    let mut i = i0 + 1;
+    while i <= i1 {
+        let Some(up) = side(i) else { i += 1; continue };
+        let mut run: Vec<Pos2> = ma(i - 1).into_iter().collect();
+        while i <= i1 && side(i) == Some(up) {
+            run.extend(ma(i));
+            i += 1;
         }
+        clip.add(egui::Shape::line(run, Stroke::new(2.0, if up { teal } else { red })));
     }
 }
 
@@ -4033,7 +4050,7 @@ impl eframe::App for App {
                                 if let (Some(f), Some(to)) = (v["from"].as_i64(), v["to"].as_i64()) { got_range = Some((f, to)); }
                             }
                             "xh" => {
-                                if let (Some(tm), Some(pr)) = (v["time"].as_i64(), v["price"].as_f64()) { self.link_xh = Some((tm, pr, std::time::Instant::now())); }
+                                if let Some(tm) = v["time"].as_i64() { self.link_xh = Some((tm, v["price"].as_f64().unwrap_or(f64::NAN), std::time::Instant::now())); } // no price: vertical line only
                             }
                             "xhc" => self.link_xh = None,
                             "xhoff" => {
@@ -6094,12 +6111,14 @@ impl eframe::App for App {
                 }
             }
             // ═════════ linked crosshair (other window's pointer) ═════════
-            let hovering = resp.hover_pos().map_or(false, |p| plot.contains(p));
+            let xh_area = Rect::from_min_max(plot.min, Pos2::new(plot.right(), plot.bottom() + entry_h)); // price plot + ENTRY pane
+            let hovering = resp.hover_pos().map_or(false, |p| xh_area.contains(p));
             if let Some(g) = self.link_g {
                 if hovering && !self.xh_off {
                     if let Some(pos) = resp.hover_pos() {
                         let tm = l_to_t((ri - (plot.right() - pos.x) / sp) as f64) as i64;
-                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"xh\",\"time\":{},\"price\":{}}}", self.link_id, g, tm, p_of(pos.y)));
+                        let price = if pos.y <= plot.bottom() { p_of(pos.y).to_string() } else { "null".into() }; // the ENTRY pane has no price
+                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"xh\",\"time\":{},\"price\":{}}}", self.link_id, g, tm, price));
                         self.link_xh = None;
                         self.link_xh_sent = true;
                     }
@@ -6125,7 +6144,7 @@ impl eframe::App for App {
                 }
             }
             // ═════════ crosshair + readout ═════════
-            let hov_now = resp.hover_pos().filter(|p| plot.contains(*p));
+            let hov_now = resp.hover_pos().filter(|p| xh_area.contains(*p));
             if hov_now.is_some() {
                 self.xh_last = hov_now;
             }
@@ -6141,9 +6160,11 @@ impl eframe::App for App {
                     };
                     dash(Pos2::new(plot.left(), snapc(pos.y)), Pos2::new(plot.right(), snapc(pos.y)));
                     dash(Pos2::new(snapc(pos.x), plot.top()), Pos2::new(snapc(pos.x), plot.bottom() + entry_h));
-                    let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, pos.y - 10.0), Vec2::new(AXIS_W - 4.0, 20.0));
-                    tag_box(&painter, r, tagc);
-                    painter.text(r.center(), Align2::CENTER_CENTER, fmt_price(p_of(pos.y), step), FontId::monospace(13.0), wh);
+                    if pos.y <= plot.bottom() { // no price tag over the indicator
+                        let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, pos.y - 10.0), Vec2::new(AXIS_W - 4.0, 20.0));
+                        tag_box(&painter, r, tagc);
+                        painter.text(r.center(), Align2::CENTER_CENTER, fmt_price(p_of(pos.y), step), FontId::monospace(13.0), wh);
+                    }
                     let d = et(c.t);
                     let tl = if secs >= 86400 { d.format("%a %d %b %Y").to_string() } else { d.format("%a %d %b %Y  %H:%M").to_string() };
                     let tw = 150.0;
