@@ -2825,6 +2825,58 @@ fn nt_temp(cs: &[Candle], eps: f64) -> (Option<usize>, Option<usize>) {
         if p.l > b.l + eps && f.l >= b.l - eps { Some(i) } else { None },
     )
 }
+/// Bars in a row before `i` that are lower than it (higher, for a low).
+fn nt_behind(cs: &[Candle], i: usize, is_high: bool, eps: f64) -> usize {
+    (0..i).rev().take_while(|&j| if is_high { cs[j].h < cs[i].h - eps } else { cs[j].l > cs[i].l + eps }).count()
+}
+fn nt_through(c: &Candle, is_high: bool, v: f64, eps: f64) -> bool {
+    if is_high { c.h > v + eps } else { c.l < v - eps }
+}
+/// Pressure = confirmed dash with exactly 1 bar behind. It stays until price trades through it, a newer one replaces it,
+/// or a Nova / Supernova forms on that side. Returns (high bar, low bar).
+fn nt_pressure(cs: &[Candle], eps: f64) -> (Option<usize>, Option<usize>) {
+    let mut n = cs.len();
+    while n > 0 && !cs[n - 1].done {
+        n -= 1;
+    }
+    let side = |is_high: bool| {
+        let mut cur: Option<usize> = None;
+        for j in 1..cs.len() {
+            if let Some(i) = cur {
+                let v = if is_high { cs[i].h } else { cs[i].l };
+                if nt_through(&cs[j], is_high, v, eps) {
+                    cur = None;
+                }
+            }
+            if j >= n {
+                continue;
+            }
+            let (i, b, nx) = (j - 1, &cs[j - 1], &cs[j]);
+            let formed = if is_high { nx.h <= b.h + eps && nx.c < b.l } else { nx.l >= b.l - eps && nx.c > b.h };
+            if !formed {
+                continue;
+            }
+            match nt_behind(cs, i, is_high, eps) {
+                0 => {}
+                1 => cur = Some(i),
+                _ => cur = None,
+            }
+        }
+        cur
+    };
+    (side(true), side(false))
+}
+/// 2 = Horizon (glow), 1 = 5+ bars behind and still holding (ring), 0 = regular star.
+fn nt_star_kind(cs: &[Candle], k: usize, is_high: bool, is_big: bool, eps: f64) -> u8 {
+    if is_big {
+        return 2;
+    }
+    let v = if is_high { cs[k].h } else { cs[k].l };
+    if nt_behind(cs, k, is_high, eps) < 5 || cs[k + 1..].iter().any(|c| nt_through(c, is_high, v, eps)) {
+        return 0;
+    }
+    1
+}
 /// M / T trade signals on the 400R chart (same rules as the web chart), on closed bars only.
 /// M = 3 closes in a row the same way. T = weak 2-bar dash WITH the 14/50 trend (pivot with 2 higher bars before, next closed bar closes through its extreme).
 /// Same type + direction repeats only after an 8-bar lockout. Stop = trigger bar's other end -/+ 0.25, `end` = bar that hit it (or the newest bar while open).
@@ -5017,52 +5069,58 @@ impl eframe::App for App {
                     clip.hline(x0.max(plot.left())..=x1.min(plot.right()), snapc(y), Stroke::new(2.0, if is_high { red } else { grn }));
                 }
             }
-            // early swing candidate: dashed line + hollow dot, the stage before the strength-2 star (hidden once the star or the next bar decides it)
-            // strong = 5 bars lower before it (bright dashed), weak = only 2 bars lower (faint dotted, small): catches the pullbacks inside a trend
+            // swing dashes. Nova (2-4 bars behind) = light, one circle; Supernova (5+) = dark, two circles; thin dotted while forming (Nebula), dashed once formed.
+            // Pressure (1 bar behind, formed only) = thick stub on the wick tip, then a dash-dot line.
             if is_range {
                 let strong = nt_early(&cs, swing_tk, 5);
                 let weak = nt_early(&cs, swing_tk, 2);
-                let s1 = nt_early(&cs, swing_tk, 1);
                 let temp = nt_temp(&cs, swing_tk);
-                // ladder: 0 = strength-1 temp dash (forming bar only), 1 = strength-1 dash (after the close), 2 = weak, 3 = strong; the highest tier on a bar wins
-                for (tier, (eh, el)) in [(0u8, temp), (1, s1), (2, weak), (3, strong)] {
-                    for (idx, is_high) in [(eh, true), (el, false)] {
-                        let Some(i) = idx else { continue };
-                        let pick = |t: (Option<usize>, Option<usize>)| if is_high { t.0 } else { t.1 };
-                        if (tier == 2 && pick(strong) == Some(i)) || (tier == 1 && (pick(strong) == Some(i) || pick(weak) == Some(i))) {
-                            continue; // already drawn as a higher tier
+                let press = nt_pressure(&cs, swing_tk);
+                for is_high in [true, false] {
+                    let pick = |t: (Option<usize>, Option<usize>)| if is_high { t.0 } else { t.1 };
+                    let price = |i: usize| if is_high { cs[i].h } else { cs[i].l };
+                    let light = if is_high { rgb(0xffaaaa) } else { rgb(0x96ffbe) };
+                    let dark = if is_high { rgb(0xa33232) } else { rgb(0x0f8a4d) };
+                    let mut dashes: Vec<(usize, bool, bool)> = vec![]; // (bar, forming, supernova)
+                    if let Some(i) = pick(strong) {
+                        dashes.push((i, false, true));
+                    } else if let Some(i) = pick(weak) {
+                        dashes.push((i, false, false));
+                    }
+                    if let Some(i) = pick(temp) {
+                        let k = nt_behind(&cs, i, is_high, swing_tk);
+                        if k >= 2 {
+                            dashes.push((i, true, k >= 5));
                         }
-                        let v = if is_high { cs[i].h } else { cs[i].l };
-                        let y = y_of(v);
-                        if y < plot.top() || y > plot.bottom() {
+                    }
+                    for (i, forming, sup) in dashes {
+                        let (x0, y) = (x_of(i as f32), y_of(price(i)));
+                        if y < plot.top() || y > plot.bottom() || x0 > plot.right() {
                             continue;
                         }
-                        let base = if is_high { rgb(0xff4444) } else { UP_FILL };
-                        let col = match tier {
-                            3 => base,
-                            2 => base.gamma_multiply(0.6),
-                            _ => if is_high { Color32::from_rgb(255, 170, 170) } else { Color32::from_rgb(150, 255, 190) },
-                        };
-                        let x0 = x_of(i as f32);
-                        if x0 > plot.right() {
-                            continue;
+                        let col = if sup { dark } else { light };
+                        let (on, off, w) = if forming { (2.0, 4.0, 1.0) } else { (6.0, 4.0, 2.0) };
+                        dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), on, off, Stroke::new(w, col));
+                        clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.2, col));
+                        if sup {
+                            clip.circle_stroke(Pos2::new(x0, snapc(y)), 7.0, Stroke::new(1.2, col));
                         }
-                        match tier {
-                            3 => {
-                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 6.0, 4.0, Stroke::new(2.0, col));
-                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 4.5, Stroke::new(2.0, col));
+                    }
+                    if let Some(i) = pick(press) {
+                        let (x0, y) = (x_of(i as f32), y_of(price(i)));
+                        if y >= plot.top() && y <= plot.bottom() && x0 <= plot.right() {
+                            let tail = if is_high { rgb(0xc27095) } else { rgb(0x12a594) };
+                            let mut x = (x0 + 34.0).max(plot.left());
+                            while x < plot.right() {
+                                // dash-dot: 8 on, 3 off, 2 on, 3 off
+                                clip.hline(x..=(x + 8.0).min(plot.right()), snapc(y), Stroke::new(2.0, tail));
+                                if x + 11.0 < plot.right() {
+                                    clip.hline(x + 11.0..=(x + 13.0).min(plot.right()), snapc(y), Stroke::new(2.0, tail));
+                                }
+                                x += 16.0;
                             }
-                            2 => {
-                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 2.0, 4.0, Stroke::new(1.3, col));
-                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.3, col));
-                            }
-                            1 => {
-                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 10.0, 3.0, Stroke::new(2.0, col));
-                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.5, Stroke::new(1.6, col));
-                            }
-                            _ => {
-                                dash_h(&clip, x0.max(plot.left()), plot.right(), snapc(y), 2.0, 4.0, Stroke::new(1.0, col));
-                                clip.circle_stroke(Pos2::new(x0, snapc(y)), 3.0, Stroke::new(1.0, col));
+                            if x0 + 34.0 > plot.left() {
+                                clip.hline((x0 - 4.0).max(plot.left())..=(x0 + 34.0).min(plot.right()), snapc(y), Stroke::new(3.5, light));
                             }
                         }
                     }
@@ -5101,17 +5159,29 @@ impl eframe::App for App {
                 }
             }
 
-            // small swings (strength 2): a star past the wick
-            for &i in &small_h {
-                let p = Pos2::new(x_of(i as f32), y_of(cs[i].h) - 11.0);
-                if plot.expand(8.0).contains(p) {
-                    star_shape(&clip, p, 6.0, rgb(0xff2a2a));
-                }
-            }
-            for &i in &small_l {
-                let p = Pos2::new(x_of(i as f32), y_of(cs[i].l) + 11.0);
-                if plot.expand(8.0).contains(p) {
-                    star_shape(&clip, p, 6.0, rgb(0x1fe05a));
+            // small swings (strength 2): a star past the wick. Ringed = 5+ bars behind and still holding; glow = it became a Horizon (strength 5)
+            if is_range {
+                let (_, _, big_h, big_l) = nt_swing(&cs, BIG_SWING, swing_tk);
+                for (list, big, is_high, col, dy) in [(&small_h, &big_h, true, 0xff2a2au32, -11.0f32), (&small_l, &big_l, false, 0x1fe05a, 11.0)] {
+                    for &i in list {
+                        let p = Pos2::new(x_of(i as f32), y_of(if is_high { cs[i].h } else { cs[i].l }) + dy);
+                        if !plot.expand(16.0).contains(p) {
+                            continue;
+                        }
+                        match nt_star_kind(&cs, i, is_high, big.binary_search(&i).is_ok(), swing_tk) {
+                            2 => {
+                                clip.circle_filled(p, 15.0, hexc(col, 0.18));
+                                clip.circle_filled(p, 10.0, hexc(col, 0.3));
+                                star_shape(&clip, p, 8.0, rgb(col));
+                            }
+                            kind => {
+                                star_shape(&clip, p, 6.0, rgb(col));
+                                if kind == 1 {
+                                    clip.circle_stroke(p, 10.0, Stroke::new(1.5, rgb(col)));
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
