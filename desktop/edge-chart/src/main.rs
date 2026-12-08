@@ -153,6 +153,9 @@ struct Shared {
     htf: Vec<Candle>,
     status: String,
     version: u64, // bumps when a fresh full load replaces the main data
+    asked: (String, String), // symbol / timeframe last requested by the buttons
+    want: u64,               // bumps when that changes
+    have: u64,               // `want` of the request `main` belongs to: while they differ, `main` is the previous view and is not drawn
     nt: HashMap<String, Vec<Candle>>, // 1-minute futures bars pushed by NinjaTrader, per symbol
     nt_r: HashMap<String, Vec<Candle>>, // NinjaTrader's own 400-range bars (exact tick fills), per symbol; the 400R chart uses these when present
     nt_d: HashMap<String, Vec<Candle>>, // NinjaTrader's own daily bars (long history for D / W / levels)
@@ -176,7 +179,7 @@ struct Shared {
 }
 
 enum Req {
-    Load { sym: String, tf: String, htf: String }, // htf is an HTFS label, fetched in parallel with the main data
+    Load { sym: String, tf: String, htf: String, seq: u64 }, // htf is an HTFS label, fetched in parallel with the main data
     Htf { sym: String, tf: String }, // tf is an HTFS label
     Nt { sym: String },              // NinjaTrader pushed new bars
     NtGone { sym: String },          // a NinjaTrader connection closed
@@ -1775,6 +1778,7 @@ fn prefetch(base: &str, tok: &str, sym: &str, skip: &str, cache: &Cache, pgen: &
 
 fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex<Shared>>, ctx: egui::Context, base: String, tok: String) {
     let mut cur_tf = String::new();
+    let mut cur_seq = 0u64; // `seq` of the last Load handled
     let mut src_sig = (false, false); // nt_sig() the main series was last built from
     let mut nt_active = false;
     let mut cur: Option<(String, String)> = None; // (sym, main gran)
@@ -1799,7 +1803,11 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     let mut nt_dirty = false;
     loop {
         match rx.recv_timeout(if nt_dirty { NT_GAP } else { Duration::from_secs(2) }) {
-            Ok(Req::Load { sym, tf, htf }) => {
+            Ok(Req::Load { sym, tf, htf, seq }) => {
+                if seq < shared.lock().unwrap().want {
+                    continue; // a newer button press is waiting (or this is a late retry of an old view): never load it over the current one
+                }
+                cur_seq = seq;
                 // daily / 5m / HTF data belong to the symbol, not the timeframe: keep them when only the timeframe changes
                 let cfd_now = shared.lock().unwrap().force_cfd;
                 let feed_changed = cfd_now != last_cfd; // futures prices and CFD prices differ: nothing may carry over
@@ -1830,6 +1838,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         let mut s = shared.lock().unwrap();
                         s.status.clear();
                         s.version += 1;
+                        s.have = s.have.max(seq);
                     }
                     ctx.request_repaint();
                     continue;
@@ -1849,14 +1858,20 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         s.main = seed_main.clone();
                         s.status.clear();
                         s.version += 1;
+                        s.have = s.have.max(seq);
                     }
                     cur = Some((sym.clone(), gran.to_string()));
                     ctx.request_repaint();
                 } else {
                     // nothing saved for this view: no old symbol / timeframe candles under the new label while it loads
-                    shared.lock().unwrap().main.clear();
+                    {
+                        let mut s = shared.lock().unwrap();
+                        s.main.clear();
+                        s.have = s.have.max(seq);
+                    }
                     cur = None;
                     set_status("loading…");
+                    ctx.request_repaint();
                 }
                 if !same_sym {
                     let sd = cached_get(&cache, &sym, "D");
@@ -2011,7 +2026,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                     nt_active = false;
                     shared.lock().unwrap().src = "OANDA".into();
                     let hl = htf_cur.as_ref().and_then(|h| HTFS.iter().find(|x| x.1 == h.1)).map(|x| x.0).unwrap_or("4H");
-                    let _ = tx_self.send(Req::Load { sym: sym.clone(), tf: cur_tf.clone(), htf: hl.to_string() });
+                    let _ = tx_self.send(Req::Load { sym: sym.clone(), tf: cur_tf.clone(), htf: hl.to_string(), seq: cur_seq });
                     if let Some(h) = htf_cur.as_ref().and_then(|h| HTFS.iter().find(|x| x.1 == h.1)) {
                         let _ = tx_self.send(Req::Htf { sym, tf: h.0.to_string() });
                     }
@@ -3192,7 +3207,15 @@ impl App {
     }
 
     fn reload(&self) {
-        let _ = self.tx.send(Req::Load { sym: self.sym.clone(), tf: self.tf.clone(), htf: HTFS[self.htf_i].0.to_string() });
+        let seq = {
+            let mut s = self.shared.lock().unwrap();
+            if s.asked.0 != self.sym || s.asked.1 != self.tf {
+                s.asked = (self.sym.clone(), self.tf.clone());
+                s.want += 1;
+            }
+            s.want
+        };
+        let _ = self.tx.send(Req::Load { sym: self.sym.clone(), tf: self.tf.clone(), htf: HTFS[self.htf_i].0.to_string(), seq });
         let _ = self.tx.send(Req::Htf { sym: self.sym.clone(), tf: HTFS[self.htf_i].0.to_string() });
     }
 
@@ -3852,9 +3875,10 @@ impl eframe::App for App {
             let snapc = |v: f32| ((v * ppp).floor() + 0.5) / ppp; // centre of a physical pixel: 1px lines stay crisp
             let hair = 1.0 / ppp;
 
-            let (cs, ds, m5, hb, ver) = {
+            let (cs, ds, m5, hb, ver, stale) = {
                 let s = self.shared.lock().unwrap();
-                (s.main.clone(), s.daily.clone(), s.m5.clone(), s.htf.clone(), s.version)
+                let stale = s.have != s.want; // a button was pressed and the loader has not answered yet
+                (if stale { vec![] } else { s.main.clone() }, s.daily.clone(), s.m5.clone(), s.htf.clone(), s.version, stale)
             };
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
             let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
@@ -3972,6 +3996,7 @@ impl eframe::App for App {
                 }
             }
             if cs.is_empty() {
+                if stale { return; } // plain background for the instant a switch takes, no old candles and no flashing text
                 let wait_nt = self.tf == "400R" && self.shared.lock().unwrap().src == "NT";
                 painter.text(plot.center(), Align2::CENTER_CENTER, if wait_nt { "waiting for NinjaTrader 400R bars…" } else { "loading…" }, FontId::proportional(16.0), AXIS_TXT);
                 return;
