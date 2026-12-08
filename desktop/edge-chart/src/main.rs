@@ -611,6 +611,7 @@ fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>
     first.sort_by_key(|r| r.0);
     rb_drop_ghosts(&mut first);
     on_first(&first);
+    let mut short = false;
     if acc.len() >= 300 {
         for h in hs {
             match h.join() {
@@ -621,12 +622,26 @@ fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>
                         break;
                     }
                 }
-                _ => break,
+                _ => {
+                    short = true;
+                    break;
+                }
             }
         }
     }
     acc.sort_by_key(|r| r.0);
     acc.dedup_by_key(|r| r.0);
+    if short {
+        // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
+        let saved = rb_saved();
+        let (id0, t0) = (acc[0].0, acc[0].1.t);
+        if saved.last().map_or(false, |l| l.t >= t0) {
+            let older: Vec<Candle> = saved.into_iter().filter(|c| c.t < t0).collect();
+            let n = older.len() as i64;
+            // saved bars carry no row id; only the newest id is ever polled, so these just need to sort before it
+            acc.splice(0..0, older.into_iter().enumerate().map(|(i, c)| (id0 - n + i as i64, c)));
+        }
+    }
     if acc.len() > 6000 {
         acc.drain(..acc.len() - 6000);
     }
@@ -1955,7 +1970,9 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 let res = if is_range && sym == "NQ" && rb_warm {
                     rb_poll(&mut rb).map(|_| rb.iter().map(|r| r.1).collect::<Vec<Candle>>())
                 } else if is_range && sym == "NQ" {
-                    set_status(if shown { "updating 400R bars…" } else { "loading 400R bars…" });
+                    if !shown {
+                        set_status("loading 400R bars…");
+                    }
                     rb_load(|first| {
                         // newest bars are in: open the chart now, the older history swaps in behind it without moving the view
                         let mut s = shared.lock().unwrap();
@@ -2004,7 +2021,9 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                     }
                     Err(e) => {
                         cur = Some((sym.clone(), gran.to_string())); // so a NinjaTrader feed that connects later is picked up
-                        set_status(&e);
+                        if !(shown && is_range) {
+                            set_status(&e); // 400R with saved bars on screen stays quiet and retries
+                        }
                         continue;
                     }
                 }
@@ -2030,6 +2049,22 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 }
                 data_sym = sym.clone();
                 ctx.request_repaint();
+                if sym == "NQ" && !is_range && rb.is_empty() {
+                    // preload 400R, like the other timeframes, so its button paints at once
+                    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // one preload at a time
+                    std::thread::spawn(|| {
+                        if BUSY.swap(true, Ordering::SeqCst) {
+                            return;
+                        }
+                        let age = std::fs::metadata(cache_file("NQ", "400R")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+                        if age.map_or(true, |a| a.as_secs() > 600) {
+                            if let Ok(rows) = rb_load(|_| {}) {
+                                rb_save(&rows);
+                            }
+                        }
+                        BUSY.store(false, Ordering::SeqCst);
+                    });
+                }
                 if !pf_done.contains(&sym) && sym != "BTC" {
                     pf_done.insert(sym.clone());
                     prefetch(&base, &tok, &sym, gran, &cache, &pf_gen, pf_gen.load(Ordering::SeqCst));

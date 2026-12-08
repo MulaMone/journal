@@ -10067,8 +10067,37 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
 var _rangeCache=null,RANGE_CACHE_KEY="range|NQ|400";
 function rangeCacheMerge(rows){
   if(!_rangeCache) return;
-  var first=rows[0].id;
+  var first=rows[0].id,had=_rangeCache.rows[_rangeCache.rows.length-1];
   _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
+  if(had&&rows[rows.length-1].id>had.id) chartIdbPut(RANGE_CACHE_KEY,_rangeCache); // a new bar opened: keep the disk copy current too
+}
+function rangeStore(rows){_rangeCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+// Up to 6000 rows, oldest first. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
+function rangeFetchAll(onFirst){
+  var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
+  var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
+  ps.forEach(function(p){p.catch(function(){});});
+  return ps[0].then(function(p0){
+    if(onFirst&&p0.length)try{onFirst(p0.slice().reverse());}catch(e){_dbg(e);}
+    var acc=p0.slice(),chain=Promise.resolve(p0.length===1000),short=false;
+    ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(){short=true;return false;});});}); // an older page that fails just means less history
+    return chain.then(function(){var seen={},out=acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;}).reverse();
+      if(!short||!out.length) return out;
+      return chartIdbGet(RANGE_CACHE_KEY).then(function(c){ // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
+        var old=((_rangeCache||c)||{}).rows||[],f=out[0].id;
+        return old.length&&old[old.length-1].id>=f?old.filter(function(r){return r.id<f;}).concat(out).slice(-6000):out;
+      });
+    }); // a bar that opened between two requests shifts the pages by one row: drop the repeat (setData rejects equal times)
+  });
+}
+// Preload, like the other timeframes, so 400R is already there before it is first opened.
+var _rangePre=null,_rangeLive={on:false,t:0};
+function rangePrefetch(){
+  if(_rangePre) return _rangePre;
+  if(navigator.onLine===false||(navigator.connection&&navigator.connection.saveData)) return Promise.resolve();
+  if(_rangeCache&&Date.now()-_rangeCache.t<600000) return Promise.resolve();
+  _rangePre=rangeFetchAll().then(function(rows){if(rows.length)rangeStore(rows);}).catch(function(e){_dbg(e);}).then(function(){_rangePre=null;});
+  return _rangePre;
 }
 function rangeChartTab(){
   var el=div();el.style.padding="16px 16px 8px";
@@ -10079,6 +10108,7 @@ function rangeChartTab(){
   if(ic){shT.innerHTML=ic;shT.appendChild(document.createTextNode(" — 400R"));}else shT.textContent="NQ — 400R";
   sh.appendChild(shT);
   var tag=span("xs");tag.style.cssText="color:#ffbf00;letter-spacing:1px;";tag.textContent="DELAYED ~10 MIN";sh.appendChild(tag);
+  if(_rangeLive.on&&Date.now()-_rangeLive.t<180000){tag.textContent="\u25cf LIVE";tag.style.color="#00e676";}
   hrow.appendChild(sh);
   var ctrl=div("row gap8");ctrl.style.flexWrap="wrap";ctrl.style.rowGap="8px";ctrl.style.marginLeft="auto";ctrl.style.justifyContent="flex-end";
   var SY=[["ES","#C8202F"],["NQ","#0996C7"],["DXY","#22c55e"],["CL","#3b82f6"],["GC","#fbbf24"],["NG","#3b82f6"],["BTC","#f7931a"]];
@@ -10104,7 +10134,7 @@ function rangeChartTab(){
     ctrl.appendChild(idb);
   }
   if(!useWheels)hrow.appendChild(ctrl);el.appendChild(hrow);
-  var info=div("xs m");info.style.cssText="margin-bottom:8px;color:var(--text3);font-family:'Courier New',monospace;";info.textContent="Loading 400R bars…";el.appendChild(info);
+  var info=div("xs m");info.style.cssText="margin-bottom:8px;color:var(--text3);font-family:'Courier New',monospace;";info.style.display="none";el.appendChild(info);
   var chartDiv=div();chartDiv.id="chart-canvas-anchor";
   chartDiv.style.cssText="width:100%;height:calc(100vh - 260px);min-height:"+(window.innerHeight<800?260:500)+"px;border:1px solid var(--border2);border-radius:4px;background:#040d1a;position:relative;box-shadow:0 0 0 1px #00000080,0 4px 16px #00000040;";
   el.appendChild(chartDiv);
@@ -10957,7 +10987,7 @@ function rangeChartTab(){
       bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
     // header label: LIVE while TradingView minutes are arriving (nq_tv_min), otherwise the delayed feed
     var liveAt=0;
-    function livePaint(on){tag.textContent=on?"\u25cf LIVE":"DELAYED ~10 MIN";tag.style.color=on?"#00e676":"#ffbf00";}
+    function livePaint(on){on=on&&!failed;_rangeLive={on:on,t:Date.now()};tag.textContent=on?"\u25cf LIVE":"DELAYED ~10 MIN";tag.style.color=on?"#00e676":"#ffbf00";}
     function liveCheck(){liveAt=Date.now();fetch(SUPA_URL+"/rest/v1/nq_tv_min?select=received&order=t.desc&limit=1",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():[];}).then(function(j){livePaint(!!(j&&j[0])&&Date.now()/1000-j[0].received<180);}).catch(function(){livePaint(false);});}
     liveCheck();clkPaint();
     clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){}clkPaint();if(Date.now()-liveAt>15000)liveCheck();},500);
@@ -11029,45 +11059,47 @@ function rangeChartTab(){
       status(rows[rows.length-1],Object.keys(tmap).length);failN=0;
     }).catch(function(e){_dbg(e);});
   }
-  function loadAll(){ // Supabase returns at most 1000 rows per request: the six newest-first pages are requested at the same time (they used to chain, six round trips in a row)
-    var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
-    ps.forEach(function(p){p.catch(function(){});});
-    return ps[0].then(function(p0){
-      var acc=p0.slice(),chain=Promise.resolve(p0.length===1000);
-      ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(){return false;});});}); // an older page that fails just means less history
-      return chain.then(function(){var seen={};return acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});}); // a bar that opened between two requests shifts the pages by one row: drop the repeat (setData rejects equal times)
-    });
-  }
-  // Paint the saved bars at once, then swap in the full fresh history (so corrected bars replace the saved ones). Live polling starts only after the fresh load: no gaps.
-  var fresh=false,failed=false;
-  function refill(rows){ // fresh history over the saved bars already on screen
+  // Saved bars paint at once. Fresh ones go under them silently: the chart is only redrawn if something differs, and the view stays put.
+  var failed=false;
+  function apply(rows){
+    var old=RB,n0=old.length,ts=chart.timeScale(),vr=ts.getVisibleLogicalRange();
     tmap={};idIdx={};RB=[];lastTime=0;
-    rows.forEach(barOf);dropGhosts();series.setData(RB);
-    lastId=rows[rows.length-1].id;ovRefresh();status(rows[rows.length-1],RB.length);
+    rows.forEach(barOf);dropGhosts();
+    var same=RB.length===n0&&RB.every(function(b,i){var o=old[i];return b.id===o.id&&b.time===o.time&&b.open===o.open&&b.high===o.high&&b.low===o.low&&b.close===o.close&&b.done===o.done;});
+    if(!same){
+      series.setData(RB);
+      if(vr){
+        var shift=RB.length-n0; // on the newest bar: stay on it
+        if(vr.to<n0-1){var i=Math.max(0,Math.floor(vr.to)),k=idIdx[old[i].id];if(k!==undefined)shift=k-i;} // scrolled back: same candles stay in view
+        ts.setVisibleLogicalRange({from:vr.from+shift,to:vr.to+shift});
+      }
+      ovRefresh();
+    }
+    lastId=rows[rows.length-1].id;status(rows[rows.length-1],RB.length);
   }
   function loadFresh(){
-    loadAll().then(function(rows){
-      rows.reverse();
-      if(rows.length){_rangeCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+    rangeFetchAll(function(newest){ // newest page first, laid over the saved bars when they overlap (never leaving a hole)
+      if(gone()||!series||!_rangeCache) return;
+      var f=newest[0].id,old=_rangeCache.rows;
+      if(old.length&&old[old.length-1].id>=f) apply(old.filter(function(r){return r.id<f;}).concat(newest).slice(-6000));
+    }).then(function(rows){
+      if(rows.length)rangeStore(rows);
       if(gone()) return;
-      fresh=true;
-      if(!rows.length){fresh=false;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
-      if(series)refill(rows);else build(rows);
+      if(!rows.length){failed=true;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
+      failed=false;
+      if(series)apply(rows);else build(rows);
       timer=setInterval(poll,3000);
     }).catch(function(e){
       _dbg(e);failed=true;if(gone()) return;
-      info.style.display="";
       setTimeout(function(){if(!gone())loadFresh();},5000);
-      if(series)info.textContent="Could not update 400R bars, showing saved ones. Retrying\u2026";
-      else info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";
+      if(series){try{livePaint(false);}catch(x){}}
+      else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
   }
-  loadFresh();
   (_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY)).then(function(c){
     setTimeout(function(){ // after the tab is on the page, so the chart has a size
-      if(fresh||series||gone()||!c||!c.rows||!c.rows.length||Date.now()-c.t>CHART_CACHE_TTL) return;
-      _rangeCache=c;
-      try{build(c.rows);info.style.display="";info.textContent=failed?"Could not update 400R bars, showing saved ones. Retrying\u2026":"Updating 400R bars\u2026";if(typeof fitH==="function")fitH();}catch(e){_dbg(e);}
+      if(!series&&!gone()&&c&&c.rows&&c.rows.length&&Date.now()-c.t<=CHART_CACHE_TTL){_rangeCache=c;try{build(c.rows);}catch(e){_dbg(e);}}
+      if(!gone())loadFresh();
     },0);
   });
   return el;
@@ -15063,6 +15095,7 @@ function expiryEvents(sym){
 
       // Once this view is up, quietly pre-load the other timeframes (one at a time) so switching to them is instant.
       if(cacheable&&!monthlyFetch) setTimeout(function(){ // intraday views only; monthly views are cached on open, never prefetched
+        if(sym==="NQ") rangePrefetch();
         var lanes=sym==="BTC"?1:2,lane=[]; // OANDA: two timeframes at a time; Coinbase is rate-limited, so BTC stays on one lane
         for(var li=0;li<lanes;li++) lane.push(Promise.resolve());
         ["2m","5m","30m","1h","4h","8h","1d","1w"].filter(function(t){return t!==tf;}).forEach(function(t,i){
@@ -21902,6 +21935,7 @@ if(window._edgeDetached){var _dq=_edgeQ.get("tab");if(_dq&&VIEWS[_dq])State.tab=
 // First render is now triggered by the cloud loader above
 // Warm the chart cache for the default chart view (NQ 1h) so the first Chart tab open is instant.
 setTimeout(function(){chartPrefetchView(State.chart_symbol||"NQ",State.chart_interval||"1h");},1000);
+setTimeout(rangePrefetch,2000); // NQ 400R too
 // Then warm ES / NQ / BTC across the main timeframes (one lane per symbol, in parallel) and start the live feeds, so the candles are
 // already cached and moving before the Chart tab is ever opened. Entries under 30 min old are skipped; BTC stays on one lane (Coinbase rate limit).
 setTimeout(function(){
