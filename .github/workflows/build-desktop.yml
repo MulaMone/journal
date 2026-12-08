@@ -42,7 +42,7 @@ jobs:
       - name: Set version from run number
         shell: bash
         run: |
-          node -e "const f='desktop/src-tauri/tauri.conf.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f,'utf8'));c.version='1.0.'+process.env.GITHUB_RUN_NUMBER;fs.writeFileSync(f,JSON.stringify(c,null,2));console.log('version',c.version)"
+          node -e "const f='desktop/src-tauri/tauri.conf.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f,'utf8')),n=+process.env.GITHUB_RUN_NUMBER;c.version=[Math.floor(n/100),Math.floor(n/10)%10,n%10].join('.');fs.writeFileSync(f,JSON.stringify(c,null,2));console.log('version',c.version)"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
