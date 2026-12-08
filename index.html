@@ -9624,6 +9624,28 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
 // Bars are built server-side (supabase/functions/range-collector) from CME's free delayed NQ quote (Yahoo NQ=F as fallback)
 // and stored in public.range_bars, so every device sees the same bars and history keeps building with Edge closed.
 // True range bars: every closed bar is exactly 400 ticks (100 pts) high-low; the next bar opens one tick beyond the close.
+// SWINGS column of the 400R legend card: Pressure / Nebula / Nova / Supernova / stars / Horizon
+function tmbSwingsColumn(){
+ const sv=x=>'<svg width="44" height="20" viewBox="0 0 44 20" style="flex:none">'+x+'</svg>';
+ const ln=(y,col,w,d,x0,x1)=>`<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${col}" stroke-width="${w}" stroke-dasharray="${d}"/>`;
+ const ci=(x,y,r,col)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${col}" stroke-width="1.2"/>`;
+ const st=(x,y,R,col)=>{let p=[];for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,q=i%2?R*.45:R;p.push((x+q*Math.cos(a))+","+(y+q*Math.sin(a)));}return `<polygon points="${p.join(" ")}" fill="${col}"/>`;};
+ const dash=(f,sup,y,col)=>ln(y,col,f?1:2,f?"2 4":"6 4",8,44)+ci(8,y,sup?2.2:3,col)+(sup?ci(8,y,4.6,col):"");
+ const R="#ff2a2a",G="#1fe05a";
+ const rows=[
+  ["Pressure",sv(ln(5,"#ffaaaa",3.5,"",0,16)+ln(5,"#c27095",2,"8 3 2 3",16,44)+ln(15,"#96ffbe",3.5,"",0,16)+ln(15,"#12a594",2,"8 3 2 3",16,44)),"1 candle behind. Stays until broken, replaced,<br>or a Nova / Supernova forms that side."],
+  ["Nebula",sv(dash(true,false,5,"#ffaaaa")+dash(true,true,15,"#a33232")),"Still forming. Thin dotted, in the<br>color of what it would become."],
+  ["Nova",sv(dash(false,false,5,"#ffaaaa")+dash(false,false,15,"#96ffbe")),"2 to 4 candles behind. Light, one circle.<br>Lasts one candle."],
+  ["Supernova",sv(dash(false,true,5,"#a33232")+dash(false,true,15,"#0f8a4d")),"5+ candles behind. Dark, two circles.<br>Lasts one candle."],
+  ["Star",sv(st(12,10,6,R)+st(32,10,6,G)),"Swing held 2 candles."],
+  ["Ringed",sv(st(11,10,5,R)+ci(11,10,8.5,R)+st(33,10,5,G)+ci(33,10,8.5,G)),"Supernova size. Can still become a Horizon."],
+  ["Glow",sv(`<circle cx="11" cy="10" r="10" fill="${R}" opacity=".18"/><circle cx="11" cy="10" r="7" fill="${R}" opacity=".3"/>`+st(11,10,6,R)+`<circle cx="33" cy="10" r="10" fill="${G}" opacity=".18"/><circle cx="33" cy="10" r="7" fill="${G}" opacity=".3"/>`+st(33,10,6,G)),"It became a Horizon (held 5)."],
+  ["Horizon",sv(ln(5,"#ff4444",2,"",0,44)+ln(15,"#00e676",2,"",0,44)),"The solid swing line."]];
+ const N=document.createElement("div");N.style.cssText="border-left:1px solid #1a3260;padding-left:12px";
+ N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:7px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:66px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+r[2]+'</span></div>').join("")
+ +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">Behind = candles in a row before it with lower<br>highs (higher lows for a low).<br>Formed = next candle closes past its other end.<br>Pink / red = high. Mint / green = low.</div>';
+ return N;
+}
 // TMB legend: hover the 400R button (desktop) to see what T / M / B and the stop line mean. Card is fixed under the button and removed on leave or re-render.
 function tmbLegendHover(btn){
   var card=null,chk=0;
@@ -9642,9 +9664,12 @@ function tmbLegendHover(btn){
       +row(arrow("#ffffff"),"B","Break","close beyond the last solid swing line")
       +row(stop,"","Stop line","dashed, same color, also an entry level",true)
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright stays until the next bright.<br>Dim ends where hit, next dim replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
+    var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
+    card.appendChild(left);card.appendChild(tmbSwingsColumn());
     var r=btn.getBoundingClientRect();
-    card.style.cssText="position:fixed;top:"+Math.round(r.bottom+6)+"px;right:"+Math.max(8,Math.round(window.innerWidth-r.right))+"px;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:11px;line-height:1.3;box-shadow:0 4px 16px #00000060;";
+    card.style.cssText="position:fixed;top:"+Math.round(r.bottom+6)+"px;right:"+Math.max(8,Math.round(window.innerWidth-r.right))+"px;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:11px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;flex-wrap:wrap;gap:12px;width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box;";
     document.body.appendChild(card);
+    if(card.getBoundingClientRect().left<8){card.style.right="auto";card.style.left="8px";} // button near the left edge: keep the wider card on screen
     chk=setInterval(function(){if(!btn.isConnected||!btn.matches(":hover"))hide();},400); // button replaced by a re-render, or hover lost
   }
   btn.addEventListener("mouseenter",show);
