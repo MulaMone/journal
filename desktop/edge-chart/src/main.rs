@@ -1749,6 +1749,14 @@ fn cache_save(sym: &str, g: &str, cs: &[Candle]) {
         }
     }
 }
+/// The 400R bars saved from the last visit, so a new window paints them at once. Nothing if the file is over 3 days old.
+fn rb_saved() -> Vec<Candle> {
+    let age = std::fs::metadata(cache_file("NQ", "400R")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age.map_or(false, |a| a.as_secs() < 259_200) { cache_load("NQ", "400R") } else { vec![] }
+}
+fn rb_save(rows: &[(i64, Candle)]) {
+    cache_save("NQ", "400R", &rows.iter().map(|r| r.1).collect::<Vec<_>>());
+}
 /// Memory first, then disk.
 fn cached_get(cache: &Cache, sym: &str, g: &str) -> Vec<Candle> {
     let key = (sym.to_string(), g.to_string());
@@ -1884,7 +1892,17 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 // 400R: the bars kept from the last visit show at once (then a small request catches up), like every other timeframe
                 let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                 let rb_warm = is_range && sym == "NQ" && rb.last().map_or(false, |r| now_s - r.1.t < 3600);
-                let seed_main = if rb_warm { rb.iter().map(|r| r.1).collect() } else if is_range { vec![] } else { cached_get(&cache, &sym, gran) };
+                let seed_main: Vec<Candle> = if rb_warm {
+                    rb.iter().map(|r| r.1).collect()
+                } else if is_range && sym == "NQ" {
+                    let old = if rb.is_empty() { rb_saved() } else { rb.iter().map(|r| r.1).collect() };
+                    rb.clear(); // only freshly loaded rows are ever polled: topping up old ones could leave a gap
+                    old
+                } else if is_range {
+                    vec![]
+                } else {
+                    cached_get(&cache, &sym, gran)
+                };
                 let shown = !seed_main.is_empty();
                 if shown {
                     {
@@ -1937,19 +1955,27 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 let res = if is_range && sym == "NQ" && rb_warm {
                     rb_poll(&mut rb).map(|_| rb.iter().map(|r| r.1).collect::<Vec<Candle>>())
                 } else if is_range && sym == "NQ" {
-                    set_status("loading 400R bars…");
+                    set_status(if shown { "updating 400R bars…" } else { "loading 400R bars…" });
                     rb_load(|first| {
                         // newest bars are in: open the chart now, the older history swaps in behind it without moving the view
                         let mut s = shared.lock().unwrap();
-                        s.main = first.iter().map(|r| r.1).collect();
-                        s.status.clear();
-                        s.version += 1;
-                        early = true;
+                        if !shown {
+                            s.main = first.iter().map(|r| r.1).collect();
+                            s.status.clear();
+                            s.version += 1;
+                            early = true;
+                        } else if let Some(f) = first.first().map(|r| r.1.t) {
+                            // saved bars on screen: put the newest rows on top of them, but only when they overlap (never leave a hole)
+                            if seed_main.last().map_or(false, |l| l.t >= f) {
+                                s.main = seed_main.iter().copied().filter(|c| c.t < f).chain(first.iter().map(|r| r.1)).collect();
+                            }
+                        }
                         drop(s);
                         ctx.request_repaint();
                     })
                     .map(|rows| {
                         let bars: Vec<Candle> = rows.iter().map(|r| r.1).collect();
+                        rb_save(&rows);
                         rb = rows;
                         bars
                     })
@@ -2083,8 +2109,26 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 if let Some((sym, gran)) = &cur {
                     let al = align_for(sym);
                     if gran == "RANGE" && sym == "NQ" {
-                        if let Ok(true) = rb_poll(&mut rb) {
-                            shared.lock().unwrap().main = rb.iter().map(|r| r.1).collect();
+                        if rb.is_empty() {
+                            // the load failed (saved bars may be on screen): retry the whole history
+                            if let Ok(rows) = rb_load(|_| {}) {
+                                rb_save(&rows);
+                                rb = rows;
+                                let mut s = shared.lock().unwrap();
+                                if s.main.is_empty() {
+                                    s.version += 1; // nothing was on screen yet: open on the newest bars
+                                }
+                                s.main = rb.iter().map(|r| r.1).collect();
+                                s.status.clear();
+                            }
+                        } else {
+                            let last = rb.last().map(|r| r.0);
+                            if let Ok(true) = rb_poll(&mut rb) {
+                                shared.lock().unwrap().main = rb.iter().map(|r| r.1).collect();
+                                if rb.last().map(|r| r.0) != last {
+                                    rb_save(&rb); // a new bar opened
+                                }
+                            }
                         }
                     } else if gran == "RANGE" {
                         if let Ok(cs) = fetch(&base, &tok, inst_for(sym), "M1", 3, al) {

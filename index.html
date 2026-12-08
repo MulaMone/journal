@@ -9691,7 +9691,7 @@ function tmbLegendHover(btn){
     card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
     document.body.appendChild(card);
     // stays under the button so it never covers the timeframe buttons: shrink if the room below or the width is too small
-    var top=Math.round(r.bottom+6),w=card.offsetWidth,ht=card.offsetHeight,k=Math.min(1,(window.innerWidth-16)/w,(window.innerHeight-top-8)/ht);
+    var top=Math.round(r.bottom+6),w=card.offsetWidth,ht=card.offsetHeight,k=Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(window.innerHeight-top-8)/ht));
     card.style.transform="scale("+k+")";
     card.style.left=Math.round(Math.max(8,Math.min(r.right-w*k,window.innerWidth-8-w*k)))+"px";
     card.style.top=top+"px";
@@ -10062,6 +10062,13 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
               })();
             }catch(e){}
             iv=setInterval(tick,2000);tick();
+}
+// Saved copy of the 400R bars (memory + the same IndexedDB store as the other charts), so opening the view paints at once.
+var _rangeCache=null,RANGE_CACHE_KEY="range|NQ|400";
+function rangeCacheMerge(rows){
+  if(!_rangeCache) return;
+  var first=rows[0].id;
+  _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
 }
 function rangeChartTab(){
   var el=div();el.style.padding="16px 16px 8px";
@@ -11013,6 +11020,7 @@ function rangeChartTab(){
     if(document.hidden||!series) return;
     fetch(Q+"&id=gte."+Math.max(0,lastId)+"&order=id.asc&limit=200",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(rows){
       if(gone()||!rows.length) return;
+      rangeCacheMerge(rows);
       var k=idIdx[lastId],cut=rows[0].id!==lastId&&k!==undefined&&!RB[k].done; // the forming row we held was deleted (contract roll): take it off the chart too
       if(cut){RB.splice(k,1);idIdx={};RB.forEach(function(b,i){idIdx[b.id]=i;});}
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
@@ -11023,19 +11031,45 @@ function rangeChartTab(){
   }
   function loadAll(){ // Supabase returns at most 1000 rows per request: the six newest-first pages are requested at the same time (they used to chain, six round trips in a row)
     var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
+    ps.forEach(function(p){p.catch(function(){});});
     return ps[0].then(function(p0){
       var acc=p0.slice(),chain=Promise.resolve(p0.length===1000);
       ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(){return false;});});}); // an older page that fails just means less history
       return chain.then(function(){var seen={};return acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});}); // a bar that opened between two requests shifts the pages by one row: drop the repeat (setData rejects equal times)
     });
   }
-  loadAll().then(function(rows){
-    if(gone()) return;
-    rows.reverse();
-    if(!rows.length){status(null,0);return;}
-    build(rows);
-    timer=setInterval(poll,3000);
-  }).catch(function(e){_dbg(e);if(!gone())info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";});
+  // Paint the saved bars at once, then swap in the full fresh history (so corrected bars replace the saved ones). Live polling starts only after the fresh load: no gaps.
+  var fresh=false,failed=false;
+  function refill(rows){ // fresh history over the saved bars already on screen
+    tmap={};idIdx={};RB=[];lastTime=0;
+    rows.forEach(barOf);dropGhosts();series.setData(RB);
+    lastId=rows[rows.length-1].id;ovRefresh();status(rows[rows.length-1],RB.length);
+  }
+  function loadFresh(){
+    loadAll().then(function(rows){
+      rows.reverse();
+      if(rows.length){_rangeCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+      if(gone()) return;
+      fresh=true;
+      if(!rows.length){fresh=false;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
+      if(series)refill(rows);else build(rows);
+      timer=setInterval(poll,3000);
+    }).catch(function(e){
+      _dbg(e);failed=true;if(gone()) return;
+      info.style.display="";
+      setTimeout(function(){if(!gone())loadFresh();},5000);
+      if(series)info.textContent="Could not update 400R bars, showing saved ones. Retrying\u2026";
+      else info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";
+    });
+  }
+  loadFresh();
+  (_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY)).then(function(c){
+    setTimeout(function(){ // after the tab is on the page, so the chart has a size
+      if(fresh||series||gone()||!c||!c.rows||!c.rows.length||Date.now()-c.t>CHART_CACHE_TTL) return;
+      _rangeCache=c;
+      try{build(c.rows);info.style.display="";info.textContent=failed?"Could not update 400R bars, showing saved ones. Retrying\u2026":"Updating 400R bars\u2026";if(typeof fitH==="function")fitH();}catch(e){_dbg(e);}
+    },0);
+  });
   return el;
 }
 
