@@ -417,7 +417,7 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         g += step;
     }
     let series = |f: &dyn Fn(EntryPt) -> Option<f64>| -> Vec<Pos2> { (i0..=i1).filter_map(|i| f(at(i)).map(|v| Pos2::new(x_of(i), y(v)))).collect() };
-    let (teal, red) = (Color32::from_rgb(0x00, 0xf5, 0xd4), Color32::from_rgb(0xff, 0x3b, 0x4d));
+    let (teal, red) = (Color32::from_rgb(0x26, 0xa6, 0x9a), Color32::from_rgb(0xef, 0x53, 0x50));
     { // faint shading between the two bands
         let (u, d) = (series(&|p| p.band.map(|b| b.1)), series(&|p| p.band.map(|b| b.2)));
         let col = Color32::from_rgba_unmultiplied(80, 130, 255, 23);
