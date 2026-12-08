@@ -5166,18 +5166,35 @@ impl eframe::App for App {
                 // M / T signals: arrow on the trigger bar (T indigo, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
                 // stop lines (dashed, same colour): bright = newest bright T and newest bright M, kept even after a hit until the next bright one;
                 // dim = newest dim T and newest dim M (a new dim one of the same type replaces it), faded line out to the bar that hit its stop (to the newest bar while open)
+                // Any B removes the T / M lines pointing the other way. B line: reversal B only (opposite to the B before), at the far end of its candle, out to the
+                // bar that hit it, until the next reversal B; while unhit an opposite bright T / M removes it
                 {
                     let sigs = nt_signals(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk);
                     let fnt = FontId::monospace(11.0);
+                    let brks = nt_breaks(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk);
                     let newest = [(true, false), (false, false), (true, true), (false, true)]; // (T?, bright?), dim first so bright draws on top
                     let newest = newest.into_iter().filter_map(|(is_t, br)| sigs.iter().rev().find(|g| g.is_t == is_t && g.br == br));
-                    for g in newest {
+                    for g in newest.filter(|g| !brks.iter().any(|b| b.d == -g.d && b.i > g.i)) {
                         if n - 1 > g.i {
                             let y = y_of(g.stop);
                             let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of((if g.br { n - 1 } else { g.end }) as f32).min(plot.right()));
                             if y >= plot.top() && y <= plot.bottom() && xb > xa {
                                 let base = if g.is_t { 0x5a4bffu32 } else { 0xc878ffu32 };
                                 dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, if g.br { rgb(base) } else { hexc(base, 0.3) }));
+                            }
+                        }
+                    }
+                    if let Some(w) = brks.windows(2).rev().find(|w| w[0].d != w[1].d) {
+                        let b = &w[1];
+                        let long = b.d > 0;
+                        let stop = if long { cs[b.i].l - 0.25 } else { cs[b.i].h + 0.25 };
+                        let hit = (b.i + 1..n).find(|&j| if long { cs[j].l <= stop } else { cs[j].h >= stop });
+                        let dropped = sigs.iter().any(|g| g.br && g.d == -b.d && g.i > b.i && hit.map_or(true, |h| g.i < h));
+                        if n - 1 > b.i && !dropped {
+                            let y = y_of(stop);
+                            let (xa, xb) = (x_of(b.i as f32).max(plot.left()), x_of(hit.unwrap_or(n - 1) as f32).min(plot.right()));
+                            if y >= plot.top() && y <= plot.bottom() && xb > xa {
+                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, if b.br { rgb(0xffffff) } else { hexc(0xffffff, 0.3) }));
                             }
                         }
                     }
@@ -5198,9 +5215,9 @@ impl eframe::App for App {
                             clip.circle_filled(Pos2::new(x, y0 + 40.0 * s), 3.5, rgb(0xffd24a)); // gold dot = against-trend M with both clues
                         }
                     }
-                    // B signals (white): bright with the 14/50 trend, faded against it; no stop line
+                    // B signals (white): bright with the 14/50 trend, faded against it; stop line drawn above
                     // (pushed one slot further out when an M or T arrow is already on the same bar)
-                    for g in nt_breaks(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk) {
+                    for g in &brks {
                         if g.i < first_vis || g.i > last_vis.min(n - 1) {
                             continue;
                         }

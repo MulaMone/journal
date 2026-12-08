@@ -9615,13 +9615,13 @@ function tmbLegendHover(btn){
     if(card||!btn.isConnected)return;
     card=document.createElement("div");
     card.id="tmb-legend-card";
-    var stop='<svg width="14" height="16" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="6" x2="14" y2="6" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="11" x2="14" y2="11" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
+    var stop='<svg width="14" height="16" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="3" x2="14" y2="3" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="8" x2="14" y2="8" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="13" x2="14" y2="13" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
     card.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">TMB</div>'
       +row(arrow("#5a4bff"),"T","Turn","swing holds, next bar closes back through")
       +row(arrow("#c878ff"),"M","Momentum","3 closes in a row the same way")
       +row(arrow("#ffffff"),"B","Break","close beyond the last solid swing line")
       +row(stop,"","Stop line","dashed, same color, also an entry level",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#00d4d4">Stop stays until the next T or M.</div><div style="color:#00d4d4">Bright = with the 14/50 trend. Dim = against.</div>';
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="color:#e8f0ff;margin-top:6px">T / M lines</div><div style="color:#00d4d4">Bright stays until the next bright.<br>Dim ends where hit, next dim replaces it.<br>Opposite B clears them.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#00d4d4">Bright = with the 14/50 trend. Dim = against.</div>';
     var r=btn.getBoundingClientRect();
     card.style.cssText="position:fixed;top:"+Math.round(r.bottom+6)+"px;right:"+Math.max(8,Math.round(window.innerWidth-r.right))+"px;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:11px;line-height:1.3;box-shadow:0 4px 16px #00000060;";
     document.body.appendChild(card);
@@ -10537,20 +10537,30 @@ function rangeChartTab(){
       if(false)mk.push({time:RB[e[0]].time,position:e[3],color:e[4],shape:"circle",size:0,text:(e[6]?"\u25CB ":"\u00B7 ")+e[5]+" "+v.toFixed(2)}); // no price labels on any swing dash, just the lines
     });
     if(dashRepaint)dashRepaint();
-    var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar). Stop lines: bright = newest bright T and M, kept even after a hit until the next bright one; dim = newest dim T and newest dim M (a new dim one of the same type replaces it), faded line out to the bar that hit its stop (to the newest bar while open), painted by the top-layer primitive
+    var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar). Stop lines: bright = newest bright T and M, kept even after a hit until the next bright one; dim = newest dim T and newest dim M (a new dim one of the same type replaces it), faded line out to the bar that hit its stop (to the newest bar while open), painted by the top-layer primitive. Any B removes the T / M lines pointing the other way. B line: reversal B only (opposite to the B before), at the far end of its candle, out to the bar that hit it, until the next reversal B; while unhit an opposite bright T / M removes it
+    var brk=ntBreaks(RB,e14,e50,0.125),gone=function(g){return brk.some(function(b){return b.d===-g.d&&b.i>g.i;});};
     if(!OV.sp)OV.sp={T:null,M:null};
     var spOpt=function(c){return {color:c,lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}};};
     var spData=function(g){return [{time:RB[g.i].time,value:g.stop},{time:RB[RB.length-1].time,value:g.stop}];};
     ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T indigo, M purple
       if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries(spOpt(kd==="T"?"#5a4bff":"#c878ff"));
       var g=null;for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd&&sgAll[q].br){g=sgAll[q];break;}
-      if(!g||RB.length-1<=g.i){OV.sp[kd].setData([]);return;}
+      if(!g||gone(g)||RB.length-1<=g.i){OV.sp[kd].setData([]);return;}
       OV.sp[kd].setData(spData(g));
     });
-    dimSp=["T","M"].map(function(kd){for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd&&!sgAll[q].br)return sgAll[q];return null;}).filter(function(g){return g&&RB.length-1>g.i;}).map(function(g){return {a:RB[g.i].time,b:RB[g.end].time,v:g.stop,c:g.k==="T"?"rgba(90,75,255,0.3)":"rgba(200,120,255,0.3)"};});
+    dimSp=["T","M"].map(function(kd){for(var q=sgAll.length-1;q>=0;q--)if(sgAll[q].k===kd&&!sgAll[q].br)return sgAll[q];return null;}).filter(function(g){return g&&!gone(g)&&RB.length-1>g.i;}).map(function(g){return {a:RB[g.i].time,b:RB[g.end].time,v:g.stop,c:g.k==="T"?"rgba(90,75,255,0.3)":"rgba(200,120,255,0.3)"};});
+    (function(){ // B line
+      var q=brk.length-1;while(q>0&&brk[q].d===brk[q-1].d)q--;
+      if(q<1)return;
+      var b=brk[q],up=b.d>0,v=up?RB[b.i].low-0.25:RB[b.i].high+0.25,last=RB.length-1,hit=-1,j;
+      if(last<=b.i)return;
+      for(j=b.i+1;j<=last;j++)if(up?RB[j].low<=v:RB[j].high>=v){hit=j;break;}
+      if(sgAll.some(function(g){return g.br&&g.d===-b.d&&g.i>b.i&&(hit<0||g.i<hit);}))return;
+      dimSp.push({a:RB[b.i].time,b:RB[hit<0?last:hit].time,v:v,c:b.br?"#ffffff":"rgba(255,255,255,0.3)"});
+    })();
     if(dashRepaint)dashRepaint();
     sg.forEach(function(g){var br=g.br;mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:g.k==="T"?(br?"#5a4bff":"rgba(90,75,255,0.3)"):(br?"#c878ff":"rgba(200,120,255,0.3)"),shape:g.d>0?"arrowUp":"arrowDown",text:g.k});if(g.cl)mk.push({time:RB[g.i].time,position:g.d>0?"belowBar":"aboveBar",color:"#ffd24a",shape:"circle",size:1}); /* gold dot = against-trend M with both clues, arrow stays bright */});
-    ntBreaks(RB,e14,e50,0.125).forEach(function(g){ // B arrows (white): bright + white dot when it passes both filters, faded otherwise; no stop line
+    brk.forEach(function(g){ // B arrows (white): bright + white dot when it passes both filters, faded otherwise; stop line drawn above
       var pos=g.d>0?"belowBar":"aboveBar";
       mk.push({time:RB[g.i].time,position:pos,color:g.br?"#ffffff":"rgba(255,255,255,0.3)",shape:g.d>0?"arrowUp":"arrowDown",text:"B"});
       
