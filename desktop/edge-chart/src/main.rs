@@ -2880,7 +2880,7 @@ fn nt_star_kind(cs: &[Candle], k: usize, is_high: bool, is_big: bool, eps: f64) 
 /// NQ 250 pt swings, worked out from the 400R (100 pt) bars. Returns (confirmed, possible), each as (400R bar, is high, price).
 /// Confirmed = strength-2 swings of the 250 pt range bars. Possible = glow stars (strength 5) that can still become one.
 #[allow(clippy::type_complexity)]
-fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool, f64)>) {
+fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool, f64)>, Vec<u8>) {
     const R: f64 = 250.0;
     const T: f64 = 0.25;
     let mut n = cs.len();
@@ -2888,8 +2888,9 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
         n -= 1;
     }
     let (mut stars, mut poss) = (vec![], vec![]);
+    let mut kinds: Vec<u8> = vec![]; // per star: 2 = strength 5 (gold), 1 = can still get there, 0 = it cannot
     if n == 0 {
-        return (stars, poss);
+        return (stars, poss, kinds);
     }
     let mut big: Vec<Candle> = vec![];
     let mut at: Vec<(usize, usize)> = vec![]; // per 250 pt bar: the 400R bar that made its (high, low)
@@ -2951,13 +2952,26 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
     at.push(cat);
     let (_, _, sh, sl) = nt_swing(&big, 2, eps);
     let (_, _, fh, fl) = nt_swing(cs, 5, eps);
+    let (_, _, gh, gl) = nt_swing(&big, 5, eps);
     for (is_high, small, five) in [(true, sh, fh), (false, sl, fl)] {
         let price = |c: &Candle| if is_high { c.h } else { c.l };
         let bar = |k: usize| if is_high { at[k].0 } else { at[k].1 };
         let sg = if is_high { 1.0 } else { -1.0 };
         let first = stars.len();
+        let g5 = if is_high { &gh } else { &gl };
         for &k in &small {
-            stars.push((bar(k), is_high, price(&big[k])));
+            let v = price(&big[k]);
+            kinds.push(if g5.contains(&k) {
+                2
+            } else if k >= 5
+                && (1..=5).all(|d| sg * price(&big[k - d]) < sg * v - eps)
+                && !big[k + 1..].iter().any(|b| sg * price(b) > sg * v + eps)
+            {
+                1
+            } else {
+                0
+            });
+            stars.push((bar(k), is_high, v));
         }
         let mine = &stars[first..];
         for &j in &five {
@@ -2977,10 +2991,10 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
             poss.push((j, is_high, v));
         }
     }
-    (stars, poss)
+    (stars, poss, kinds)
 }
 /// 250 pt comet: three streaks = possible, long tail with a white star = confirmed. The tail points left, away from the candles.
-fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool) {
+fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool, kind: u8) {
     let col: u32 = if is_high { 0xff2a2a } else { 0x1fe05a };
     let m = 1.1f32;
     let a = (if is_high { -0.5f32 } else { 0.5 }).atan2(-1.0);
@@ -2997,7 +3011,10 @@ fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool) {
     }
     p.circle_filled(c, 15.0 * m, hexc(col, 0.2));
     p.circle_filled(c, 11.0 * m, hexc(col, 0.35));
-    star_shape(p, c, 10.0 * m, if possible { rgb(col) } else { Color32::WHITE });
+    star_shape(p, c, 10.0 * m, if possible { rgb(col) } else if kind == 2 { rgb(0xffc400) } else { Color32::WHITE });
+    if kind == 1 {
+        p.circle_stroke(c, 15.0, Stroke::new(2.0, rgb(0xffc400)));
+    }
 }
 /// M / T trade signals on the 400R chart (same rules as the web chart), on closed bars only.
 /// M = 3 closes in a row the same way. T = weak 2-bar dash WITH the 14/50 trend (pivot with 2 higher bars before, next closed bar closes through its extreme).
@@ -5158,8 +5175,8 @@ impl eframe::App for App {
             };
             // 250 pt swings (NQ only): comets always; with EXTEND on their lines stay bright and the ordinary ones fade
             let nq_250 = is_range && self.sym == "NQ";
-            let (stars_250, poss_250) = if nq_250 { nt_250(&cs, swing_tk) } else { (vec![], vec![]) };
-            let mut ends_250: Vec<(f32, Color32)> = vec![]; // running confirmed 250 lines: (y, colour) for the planet rings
+            let (stars_250, poss_250, kinds_250) = if nq_250 { nt_250(&cs, swing_tk) } else { (vec![], vec![], vec![]) };
+            let mut ends_250: Vec<(f32, Color32, bool)> = vec![]; // running confirmed 250 lines: (y, colour, strength 5) for the planet rings
             if is_range {
                 let (hp, lp, ph, pl) = nt_swing(&cs, BIG_SWING, swing_tk);
                 let (red, grn) = (rgb(0xff4444), UP_FILL);
@@ -5200,7 +5217,7 @@ impl eframe::App for App {
             }
             if self.swing_ext {
                 for (list, possible) in [(&stars_250, false), (&poss_250, true)] {
-                    for &(i, is_high, v) in list.iter() {
+                    for (idx, &(i, is_high, v)) in list.iter().enumerate() {
                         let y = y_of(v);
                         if y < plot.top() || y > plot.bottom() {
                             continue;
@@ -5218,7 +5235,7 @@ impl eframe::App for App {
                         } else {
                             clip.hline(a..=b, snapc(y), Stroke::new(3.5, col));
                             if hit.is_none() {
-                                ends_250.push((snapc(y), col));
+                                ends_250.push((snapc(y), col, kinds_250[idx] == 2));
                             }
                         }
                     }
@@ -5344,12 +5361,12 @@ impl eframe::App for App {
             // planet ring at the right end of each running 250 pt line (stepped left when levels sit close together)
             ends_250.sort_by(|a, b| a.0.total_cmp(&b.0));
             let (mut prev_y, mut slot) = (f32::MIN, 0u32);
-            for &(y, col) in &ends_250 {
+            for &(y, col, gold) in &ends_250 {
                 slot = if y - prev_y < 20.0 { slot + 1 } else { 0 };
                 prev_y = y;
                 let c = Pos2::new(plot.right() - 16.0 - slot as f32 * 28.0, y);
                 clip.circle_filled(c, 8.0, BG);
-                star_shape(&clip, c, 6.0, col);
+                star_shape(&clip, c, if gold { 7.5 } else { 6.0 }, if gold { rgb(0xffc400) } else { col });
                 let (s, co) = (-0.35f32).sin_cos();
                 let ring: Vec<Pos2> = (0..32)
                     .map(|k| {
@@ -5361,10 +5378,10 @@ impl eframe::App for App {
                 clip.add(egui::Shape::closed_line(ring, Stroke::new(1.6, col)));
             }
             for (list, possible) in [(&stars_250, false), (&poss_250, true)] {
-                for &(i, is_high, v) in list.iter() {
+                for (idx, &(i, is_high, v)) in list.iter().enumerate() {
                     let p = Pos2::new(x_of(i as f32), y_of(v) + if is_high { -18.0 } else { 18.0 });
                     if plot.expand(70.0).contains(p) {
-                        comet_250(&clip, p, is_high, possible);
+                        comet_250(&clip, p, is_high, possible, if possible { 0 } else { kinds_250[idx] });
                     }
                 }
             }

@@ -9647,7 +9647,8 @@ function tmbSwingsColumn(){
  const rg=(x,c)=>star(x,10,4.5,c)+`<ellipse cx="${x}" cy="10" rx="9" ry="3.2" transform="rotate(-20 ${x} 10)" fill="none" stroke="${c}" stroke-width="1.3"/>`;
  rows.push(["Possible",sv(poss(15,R)+poss(36,G)),"Glow star that may be a 250 pt swing.<br>Shows 5 candles later. About half confirm."],
   ["Confirmed",sv(conf(15,R)+conf(36,G)),"A 250 pt swing. EXTEND keeps its<br>line bright and fades the others."],
-  ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"That 250 line is still unbroken.<br>Shows with EXTEND on. NQ only."]);
+  ["Gold",sv(dot(11,R)+star(11,10,5,"#fff")+`<circle cx="11" cy="10" r="8.5" fill="none" stroke="#ffc400" stroke-width="1.4"/>`+dot(33,G)+star(33,10,7,"#ffc400")),"Gold ring: can still reach strength 5.<br>Gold star: it did."],
+  ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"250 line still unbroken (EXTEND on).<br>Gold star = strength 5. NQ only."]);
  const N=document.createElement("div");N.style.cssText="border-left:1px solid #1a3260;padding-left:12px";
  N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:7px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:66px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+r[2]+'</span></div>').join("")
  +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">Behind = candles in a row before it with lower<br>highs (higher lows for a low).<br>Formed = next candle closes past its other end.<br>Pink / red = high. Mint / green = low.</div>';
@@ -10399,7 +10400,12 @@ function rangeChartTab(){
     var sw=ntSwing(big,2,eps),five=ntSwing(cs,5,eps),out={stars:[],poss:[]};
     [[true,sw.ph,five.ph,"high","hi"],[false,sw.pl,five.pl,"low","li"]].forEach(function(s){
       var hi=s[0],key=s[3],at=s[4],sg=hi?1:-1,mine=[],where={};
-      s[1].forEach(function(k){var x={i:big[k][at],hi:hi,v:big[k][key]};out.stars.push(x);mine.push(x);});
+      var g5=ntSwing(big,5,eps)[hi?"ph":"pl"];
+      s[1].forEach(function(k){var v=big[k][key],d,kind=g5.indexOf(k)>=0?2:0; // kind 2 = strength 5 (gold), 1 = can still get there, 0 = it cannot
+        if(!kind&&k>=5){kind=1;
+          for(d=1;d<=5;d++)if(!(sg*big[k-d][key]<sg*v-eps))kind=0;
+          for(d=k+1;d<big.length;d++)if(sg*big[d][key]>sg*v+eps)kind=0;}
+        var x={i:big[k][at],hi:hi,v:v,kind:kind};out.stars.push(x);mine.push(x);});
       big.forEach(function(b,k){var id=b[at]+"|"+b[key];if(where[id]===undefined)where[id]=k;});
       s[2].forEach(function(j){
         var v=cs[j][key],k=where[j+"|"+v],t;
@@ -10638,10 +10644,10 @@ function rangeChartTab(){
     var q=nt250(RB,0.125),comet={};cometTop=[];line250=[];
     [[q.stars,false],[q.poss,true]].forEach(function(g){g[0].forEach(function(x){
       comet[x.i+(x.hi?"h":"l")]=1;
-      cometTop.push({t:RB[x.i].time,v:x.v,hi:x.hi,poss:g[1]});
+      cometTop.push({t:RB[x.i].time,v:x.v,hi:x.hi,poss:g[1],kind:x.kind||0});
       if(!swingExt)return;
       var e=-1,j;for(j=x.i+1;j<n;j++)if(x.hi?RB[j].high>=x.v:RB[j].low<=x.v){e=j;break;}
-      line250.push({a:RB[x.i].time,b:RB[e<0?n-1:e].time,v:x.v,hi:x.hi,poss:g[1],run:e<0});
+      line250.push({a:RB[x.i].time,b:RB[e<0?n-1:e].time,v:x.v,hi:x.hi,poss:g[1],run:e<0,gold:x.kind===2});
     });});
     var mk=[];
     starTop=[];
@@ -10685,10 +10691,10 @@ function rangeChartTab(){
           else{star(x,y,6,c);ring(x,y,10,c,1.5);}
         });
         var ends=[],lastX=RB.length?ts.timeToCoordinate(RB[RB.length-1].time):null; // planet ring at the end of each running, confirmed 250 line
-        if(lastX!=null)line250.forEach(function(d){var y=series.priceToCoordinate(d.v);if(d.run&&!d.poss&&y!=null)ends.push({y:y,c:d.hi?"#ff4444":"#00e676"});});
+        if(lastX!=null)line250.forEach(function(d){var y=series.priceToCoordinate(d.v);if(d.run&&!d.poss&&y!=null)ends.push({y:y,c:d.hi?"#ff4444":"#00e676",gold:d.gold});});
         var py=-1e9,slot=0;ends.sort(function(a,b){return a.y-b.y;}).forEach(function(o){
           slot=o.y-py<20?slot+1:0;py=o.y;var x=lastX+16-slot*28;
-          disc(x,o.y,8,"#040d1a",1);star(x,o.y,6,o.c);
+          disc(x,o.y,8,"#040d1a",1);star(x,o.y,o.gold?7.5:6,o.gold?"#ffc400":o.c);
           ctx.strokeStyle=o.c;ctx.lineWidth=1.6;ctx.setLineDash([]);ctx.beginPath();ctx.ellipse(x,o.y,12,4.2,-0.35,0,6.2832);ctx.stroke();
         });
         cometTop.forEach(function(d){ // comets: streaks = possible 250 pt swing, long tail + white star = confirmed
@@ -10700,7 +10706,8 @@ function rangeChartTab(){
           }else{
             [[10,58,0.22],[6,40,0.4]].forEach(function(s){var p=at(0,s[0]),m=at(s[1],0),e=at(0,-s[0]);ctx.globalAlpha=s[2];ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(m[0],m[1]);ctx.lineTo(e[0],e[1]);ctx.closePath();ctx.fill();});ctx.globalAlpha=1;
           }
-          disc(x,y,15*M,c,0.2);disc(x,y,11*M,c,0.35);star(x,y,10*M,d.poss?c:"#ffffff");
+          disc(x,y,15*M,c,0.2);disc(x,y,11*M,c,0.35);star(x,y,10*M,d.poss?c:d.kind===2?"#ffc400":"#ffffff");
+          if(d.kind===1)ring(x,y,15,"#ffc400",2);
         });
         ctx.restore();
       });}};}}];}});
