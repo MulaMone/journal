@@ -5165,12 +5165,13 @@ impl eframe::App for App {
                 }
                 // M / T signals: arrow on the trigger bar (T indigo, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
                 // stop lines (dashed, same colour): bright = newest bright T and newest bright M, kept even after a hit until the next bright one;
-                // dim = every dim T / M, faded line out to the bar that hit its stop (to the newest bar while open)
+                // dim = newest dim T and newest dim M (a new dim one of the same type replaces it), faded line out to the bar that hit its stop (to the newest bar while open)
                 {
                     let sigs = nt_signals(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk);
                     let fnt = FontId::monospace(11.0);
-                    let bright = [true, false].into_iter().filter_map(|is_t| sigs.iter().rev().find(|g| g.is_t == is_t && g.br));
-                    for g in sigs.iter().filter(|g| !g.br).chain(bright) {
+                    let newest = [(true, false), (false, false), (true, true), (false, true)]; // (T?, bright?), dim first so bright draws on top
+                    let newest = newest.into_iter().filter_map(|(is_t, br)| sigs.iter().rev().find(|g| g.is_t == is_t && g.br == br));
+                    for g in newest {
                         if n - 1 > g.i {
                             let y = y_of(g.stop);
                             let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of((if g.br { n - 1 } else { g.end }) as f32).min(plot.right()));
