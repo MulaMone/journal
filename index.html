@@ -5354,11 +5354,6 @@ function settingsUI(host,onClose){
 
 
 
-  // Version
-  var ver=document.createElement("div");
-  ver.style.cssText="font-size:10px;color:var(--border2);text-align:right;padding-top:4px;";
-  ver.textContent="EDGE CONSOLE \u00b7 v1.0";
-  body.appendChild(ver);
 }}
   ];
   var hdr=document.createElement("div");
@@ -5388,13 +5383,17 @@ function settingsUI(host,onClose){
     var pane=document.createElement("div");pane.style.cssText="flex:1;min-width:0;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;";
     if(wide){
       if(!cur) cur="acct";
-      var nav=document.createElement("div");nav.style.cssText="width:190px;flex-shrink:0;border-right:1px solid var(--border);overflow-y:auto;padding:8px 0;";
+      var nav=document.createElement("div");nav.style.cssText="width:190px;flex-shrink:0;border-right:1px solid var(--border);overflow-y:auto;padding:8px 0 0;display:flex;flex-direction:column;";
       PAGES.forEach(function(p){
         var it=document.createElement("div"),on=p.id===cur;
         it.style.cssText="padding:11px 16px;font-size:12px;cursor:pointer;border-left:2px solid "+(on?"var(--accent)":"transparent")+";color:"+(on?"var(--accent)":"var(--text)")+";background:"+(on?"var(--panel2)":"none")+";";
         var ni=document.createElement("span");ni.style.cssText="display:inline-block;width:22px;";ni.textContent=p.ic;it.appendChild(ni);it.appendChild(document.createTextNode(p.name));it.onclick=function(){cur=p.id;draw();};
         nav.appendChild(it);
       });
+      var ver=document.createElement("div");ver.style.cssText="margin-top:auto;flex-shrink:0;border-top:1px solid var(--border);padding:12px 16px;font-size:11px;color:var(--text3);";
+      ver.textContent="EDGE CONSOLE";nav.appendChild(ver);
+      var TI=window.__TAURI_INTERNALS__; // desktop app: add its installed version; a browser has none
+      if(TI&&TI.invoke) Promise.resolve(TI.invoke("plugin:app|version")).then(function(v){if(v)ver.textContent="EDGE CONSOLE \u00b7 v"+v;}).catch(function(e){_dbg(e);});
       main.appendChild(nav);pane.appendChild(pageBody(page(cur)));
     } else if(!cur){
       var list=document.createElement("div");list.style.cssText="padding:12px 14px;display:flex;flex-direction:column;gap:8px;";
@@ -9640,7 +9639,7 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
 // True range bars: every closed bar is exactly 400 ticks (100 pts) high-low; the next bar opens one tick beyond the close.
 // SWINGS column of the 400R legend card: Pressure / Nebula / Nova / Supernova / stars / Horizon
 function tmbSwingsColumn(){
- const sv=x=>'<svg width="44" height="20" viewBox="0 0 44 20" style="flex:none">'+x+'</svg>';
+ const sv=x=>'<svg width="72" height="33" viewBox="0 0 44 20" style="flex:none">'+x+'</svg>';
  const ln=(y,col,w,d,x0,x1)=>`<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${col}" stroke-width="${w}" stroke-dasharray="${d}"/>`;
  const ci=(x,y,r,col)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${col}" stroke-width="1.2"/>`;
  const st=(x,y,R,col)=>{let p=[];for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,q=i%2?R*.45:R;p.push((x+q*Math.cos(a))+","+(y+q*Math.sin(a)));}return `<polygon points="${p.join(" ")}" fill="${col}"/>`;};
@@ -9664,7 +9663,7 @@ function tmbSwingsColumn(){
   ["Gold",sv(dot(11,R)+star(11,10,5,"#fff")+`<circle cx="11" cy="10" r="8.5" fill="none" stroke="#ffc400" stroke-width="1.4"/>`+dot(33,G)+star(33,10,7,"#ffc400")),"Gold ring: can still reach strength 5.<br>Gold star: it did."],
   ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"250 line still unbroken (EXTEND on).<br>Gold star = strength 5. NQ only."]);
  const N=document.createElement("div");N.style.cssText="border-left:1px solid #1a3260;padding-left:12px";
- N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:7px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:66px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+r[2]+'</span></div>').join("")
+ N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:7px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:108px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+r[2]+'</span></div>').join("")
  +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">Behind = candles in a row before it with lower<br>highs (higher lows for a low).<br>Formed = next candle closes past its other end.<br>Pink / red = high. Mint / green = low.</div>';
  return N;
 }
@@ -9672,14 +9671,14 @@ function tmbSwingsColumn(){
 function tmbLegendHover(btn){
   var card=null,chk=0;
   var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render while hovering
-  function arrow(c){return '<svg width="14" height="16" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
-  function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:14px">'+k+'</span><span style="color:#e8f0ff;width:84px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+d+'</span></div>';}
+  function arrow(c){return '<svg width="23" height="26" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
+  function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:23px">'+k+'</span><span style="color:#e8f0ff;width:124px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+d+'</span></div>';}
   function hide(){if(chk){clearInterval(chk);chk=0;}if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;}
   function show(){
     if(card||!btn.isConnected)return;
     card=document.createElement("div");
     card.id="tmb-legend-card";
-    var stop='<svg width="14" height="16" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="3" x2="14" y2="3" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="8" x2="14" y2="8" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="13" x2="14" y2="13" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
+    var stop='<svg width="23" height="26" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="3" x2="14" y2="3" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="8" x2="14" y2="8" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="13" x2="14" y2="13" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
     card.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">TMB</div>'
       +row(arrow("#5a4bff"),"T","Turn","swing holds, next bar closes back through")
       +row(arrow("#c878ff"),"M","Momentum","3 closes in a row the same way")
@@ -9688,10 +9687,14 @@ function tmbLegendHover(btn){
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright stays until the next bright.<br>Dim ends where hit, next dim replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
     card.appendChild(left);card.appendChild(tmbSwingsColumn());
-    var r=btn.getBoundingClientRect();
-    card.style.cssText="position:fixed;top:"+Math.round(r.bottom+6)+"px;right:"+Math.max(8,Math.round(window.innerWidth-r.right))+"px;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:11px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;flex-wrap:wrap;gap:12px;width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box;";
+    var r=btn.getBoundingClientRect(),tbh=document.documentElement.classList.contains("edge-tb")?32:0;
+    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:18px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
     document.body.appendChild(card);
-    if(card.getBoundingClientRect().left<8){card.style.right="auto";card.style.left="8px";} // button near the left edge: keep the wider card on screen
+    // window too small: shrink the whole card to fit, and slide it up if needed so nothing is cut off
+    var w=card.offsetWidth,ht=card.offsetHeight,k=Math.min(1,(window.innerWidth-16)/w,(window.innerHeight-tbh-16)/ht);
+    card.style.transform="scale("+k+")";
+    card.style.left=Math.round(Math.max(8,Math.min(r.right-w*k,window.innerWidth-8-w*k)))+"px";
+    card.style.top=Math.round(Math.max(tbh+8,Math.min(r.bottom+6,window.innerHeight-8-ht*k)))+"px";
     chk=setInterval(function(){if(!btn.isConnected||!btn.matches(":hover"))hide();},400); // button replaced by a re-render, or hover lost
   }
   btn.addEventListener("mouseenter",show);
