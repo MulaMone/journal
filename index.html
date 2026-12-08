@@ -592,7 +592,6 @@ function deleteTrades(ids,label){
 
 // ─── LOCK SCREEN ──────────────────────────────────────────────────
 (function(){
-  var DEFAULT_PIN="1591";
   var TRUST_MS=15*24*60*60*1000; // 15 days
   var LK_LAST="edge_lk_last";
   var LK_TRUST="edge_lk_trust";
@@ -600,7 +599,13 @@ function deleteTrades(ids,label){
   var LK_PIN="edge_lk_pin";
   var LK_TIMEOUT="edge_lk_timeout";
 
-  function getPin(){ try{ return localStorage.getItem(LK_PIN)||DEFAULT_PIN; }catch(e){ return DEFAULT_PIN; } }
+  function getPin(){ try{ return localStorage.getItem(LK_PIN); }catch(e){ return null; } }
+  var _first=""; // no PIN saved on this device yet: type it twice and it is saved here
+  function lkPrompt(){
+    var el=document.getElementById("lk-prompt");
+    if(el) el.textContent=getPin()?"SESSION EXPIRED \u2014 ENTER PIN":(_first?"ENTER IT AGAIN TO SAVE":"ENTER YOUR PIN");
+  }
+  window.lkPrompt=lkPrompt;
   function getTimeoutMs(){ try{ var h=parseInt(localStorage.getItem(LK_TIMEOUT)||"24",10); return h*60*60*1000; }catch(e){ return 24*60*60*1000; } }
 
   var _pin="";
@@ -632,6 +637,7 @@ function deleteTrades(ids,label){
   function lkShow(){
     var el=document.getElementById("edge-lock");
     if(el) el.style.display="flex";
+    _first="";lkPrompt();
     // Hide the sync loader so it doesn't cover the lock screen
     var ldr=document.getElementById("edge-loader");
     if(ldr) ldr.style.display="none";
@@ -654,6 +660,7 @@ function deleteTrades(ids,label){
   function lkUpdateDots(){
     var dots=document.querySelectorAll("#lk-dots .lk-dot");
     dots.forEach(function(d,i){ d.classList.toggle("on",i<_pin.length); });
+    lkPrompt();
   }
 
   var _locked=false;
@@ -675,10 +682,15 @@ function deleteTrades(ids,label){
     _pin+=k;
     lkUpdateDots();
     if(_pin.length===4){
-      if(_pin===getPin()){
+      var saved=getPin();
+      if(!saved&&!_first){
+        _first=_pin;_pin="";lkUpdateDots();
+      } else if(_pin===(saved||_first)){
+        if(!saved){try{localStorage.setItem(LK_PIN,_pin);}catch(e){_dbg(e);}}
         lkHide();
       } else {
-        lkErr("INVALID PIN");
+        _first="";
+        lkErr(saved?"INVALID PIN":"DID NOT MATCH");
         _locked=true;
         setTimeout(function(){ _pin=""; _locked=false; lkUpdateDots(); },700);
       }
@@ -1158,7 +1170,7 @@ function loadFromCloud(syncId,callback){
       if(s.activeAccount!==undefined&&!(State.activeAccount&&State.accounts&&State.accounts.some(function(x){return x.id===State.activeAccount;}))){
         State.activeAccount=s.activeAccount;try{localStorage.setItem("edge_activeAccount",JSON.stringify(s.activeAccount));}catch(e){_dbg(e);}
       }
-      if(s.lk_pin){try{localStorage.setItem("edge_lk_pin",s.lk_pin);}catch(e){_dbg(e);}}
+      if(s.lk_pin){try{localStorage.setItem("edge_lk_pin",s.lk_pin);}catch(e){_dbg(e);}if(window.lkPrompt)window.lkPrompt();}
     }
     // ── Post-cloud level migrations — runs every load so new builtins always appear ──
     var ORDERED_BUILTINS=[
@@ -5225,7 +5237,9 @@ function settingsUI(host,onClose){
     pcConfirm.textContent="CONFIRM";
     pcConfirm.style.cssText="flex:1;background:none;border:1px solid var(--red);color:var(--red);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:7px;border-radius:3px;cursor:pointer;";
     pcConfirm.onclick=function(){
-      if(pcInp.value===(localStorage.getItem("edge_lk_pin")||"1591")){
+      var pcPin=localStorage.getItem("edge_lk_pin");
+      if(!pcPin){pcErr.textContent="No PIN saved here. Set one in Security first.";return;}
+      if(pcInp.value===pcPin){
         document.body.removeChild(pc);
         State.trades=State.trades.filter(function(t){return t.accountId!==State.activeAccount;});
         ss("trades",State.trades);syncToCloud();closeSettings();render();
