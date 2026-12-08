@@ -10304,9 +10304,15 @@ function rangeChartTab(){
   function barOf(r){
     var tm=tmap[r.id];
     if(tm===undefined){tm=etSec(+r.t);if(tm<=lastTime)tm=lastTime+1;tmap[r.id]=tm;lastTime=tm;}
-    var bar={time:tm,open:parseFloat(r.o),high:parseFloat(r.h),low:parseFloat(r.l),close:parseFloat(r.c),done:!!r.done};
+    var bar={id:r.id,time:tm,open:parseFloat(r.o),high:parseFloat(r.h),low:parseFloat(r.l),close:parseFloat(r.c),done:!!r.done};
     var k=idIdx[r.id];if(k===undefined){idIdx[r.id]=RB.length;RB.push(bar);}else{var ob=RB[k];if(ob.close!==bar.close||ob.high!==bar.high||ob.low!==bar.low)chgAt=Date.now();RB[k]=bar;}lastRawT=+r.t;
     return bar;
+  }
+  // The collector sometimes leaves a half-made row behind (done=false, and the next row starts at the same price): not a candle, drop it.
+  function dropGhosts(){
+    var keep=RB.filter(function(b,i){return b.done||i+1>=RB.length||RB[i+1].open!==b.open;});
+    if(keep.length===RB.length)return false;
+    RB=keep;idIdx={};RB.forEach(function(b,i){idIdx[b.id]=i;});return true;
   }
   function status(r,n){
     if(r){info.style.display="none";if(typeof fitH==="function")fitH();return;}
@@ -10927,7 +10933,7 @@ function rangeChartTab(){
     clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){}clkPaint();if(Date.now()-liveAt>15000)liveCheck();},500);
   }
   function build(rows){
-    var bars=rows.map(barOf);
+    rows.forEach(barOf);dropGhosts();var bars=RB;
     chgAt=Date.now(); // the tick count / timer strip shows from the first paint (it was hidden until the forming bar next changed); it still hides after 10 min without a change
     chart=LightweightCharts.createChart(chartDiv,{
       width:chartDiv.clientWidth,height:chartDiv.clientHeight,
@@ -10985,6 +10991,7 @@ function rangeChartTab(){
     fetch(Q+"&id=gte."+Math.max(0,lastId)+"&order=id.asc&limit=200",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(rows){
       if(gone()||!rows.length) return;
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
+      if(dropGhosts())try{series.setData(RB);}catch(e){_dbg(e);}
       try{ovRefresh();}catch(e){_dbg(e);}
       status(rows[rows.length-1],Object.keys(tmap).length);failN=0;
     }).catch(function(e){_dbg(e);});

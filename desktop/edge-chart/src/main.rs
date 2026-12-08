@@ -585,6 +585,18 @@ fn rb_rows(query: &str) -> Result<Vec<(i64, Candle)>, String> {
     Ok(out)
 }
 
+/// The collector sometimes leaves a half-made row behind (done = false, and the next row starts at the same price): not a candle, drop it.
+fn rb_drop_ghosts(rows: &mut Vec<(i64, Candle)>) {
+    let mut i = 0;
+    while i + 1 < rows.len() {
+        if !rows[i].1.done && rows[i + 1].1.o == rows[i].1.o {
+            rows.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 /// Whole history (up to 6000 bars, oldest first). The newest 300 rows are requested on their own and handed to `on_first` as soon as they
 /// arrive, so the chart (and its tick count / timer strip) opens after one small request; the older pages are requested at the same time.
 fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>, String> {
@@ -597,6 +609,7 @@ fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>
     }
     let mut first = acc.clone();
     first.sort_by_key(|r| r.0);
+    rb_drop_ghosts(&mut first);
     on_first(&first);
     if acc.len() >= 300 {
         for h in hs {
@@ -617,6 +630,7 @@ fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>
     if acc.len() > 6000 {
         acc.drain(..acc.len() - 6000);
     }
+    rb_drop_ghosts(&mut acc);
     Ok(acc)
 }
 
@@ -638,6 +652,7 @@ fn rb_poll(rows: &mut Vec<(i64, Candle)>) -> Result<bool, String> {
             changed = true;
         }
     }
+    rb_drop_ghosts(rows);
     Ok(changed)
 }
 
