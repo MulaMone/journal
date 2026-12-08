@@ -10660,7 +10660,7 @@ function rangeChartTab(){
       runsOf(big.hp).forEach(function(r){hs.push({a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v});});
       runsOf(big.lp).forEach(function(r){ls.push({a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v});});
     }
-    ovLanes(hs,"#ff4444",OV.hi,swingExt?1:2);ovLanes(ls,"#00e676",OV.lo,swingExt?1:2);
+    ovLanes(hs,"#ff4444",OV.hi,2);ovLanes(ls,"#00e676",OV.lo,2);
     var q=nt250(RB,0.125),comet={};cometTop=[];line250=[];
     [[q.stars,false],[q.poss,true]].forEach(function(g){g[0].forEach(function(x){
       comet[x.i+(x.hi?"h":"l")]=1;
@@ -10682,7 +10682,7 @@ function rangeChartTab(){
         var ctx=sc.context,ts=chart.timeScale();ctx.save();
         line250.forEach(function(d){
           var x0=ts.timeToCoordinate(d.a),x1=ts.timeToCoordinate(d.b),y=series.priceToCoordinate(d.v);if(x0==null||x1==null||y==null)return;
-          ctx.strokeStyle=d.hi?"#ff4444":"#00e676";ctx.lineWidth=1;ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(d.run?x1+14:x1,y);ctx.stroke();
+          ctx.strokeStyle=d.hi?"#ff4444":"#00e676";ctx.lineWidth=2;ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(d.run?x1+14:x1,y);ctx.stroke();
         });
         ctx.restore();
       });}};}},{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){

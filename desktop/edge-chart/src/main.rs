@@ -5200,7 +5200,6 @@ impl eframe::App for App {
             if is_range {
                 let (hp, lp, ph, pl) = nt_swing(&cs, BIG_SWING, swing_tk);
                 let (red, grn) = (rgb(0xff4444), UP_FILL);
-                let thin = self.swing_ext && nq_250;
                 let mut segs: Vec<(usize, usize, f64, bool)> = vec![]; // (from bar, to bar, price, is high)
                 if self.swing_ext {
                     // every confirmed swing runs on until a later bar hits its price (or to the right edge)
@@ -5231,8 +5230,7 @@ impl eframe::App for App {
                         continue;
                     }
                     let col = if is_high { red } else { grn };
-                    let st = Stroke::new(if thin { 1.0 } else { 2.0 }, col);
-                    clip.hline(x0.max(plot.left())..=x1.min(plot.right()), snapc(y), st);
+                    clip.hline(x0.max(plot.left())..=x1.min(plot.right()), snapc(y), Stroke::new(2.0, col));
                 }
             }
             if self.swing_ext {
@@ -5250,7 +5248,7 @@ impl eframe::App for App {
                             continue;
                         }
                         let (a, b) = (x0.max(plot.left()), x1.min(plot.right()));
-                        clip.hline(a..=b, snapc(y), Stroke::new(1.0, col));
+                        clip.hline(a..=b, snapc(y), Stroke::new(2.0, col));
                         if !possible && hit.is_none() {
                             ends_250.push((snapc(y), col, kinds_250[idx] == 2));
                         }
