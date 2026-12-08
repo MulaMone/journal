@@ -2959,6 +2959,7 @@ struct App {
     rays_chk: std::time::Instant,                       // last time we looked at the file
     ray_geo: Vec<(String, f32, f32)>,                   // last frame's rays on screen: (id, start x, y), for hit tests
     ray_drag: Option<String>,                           // the ray being dragged
+    ray_sel: Option<String>,                            // the selected ray (only this one can be dragged)
     ray_bas: f64,                                       // futures->CFD gap in use for the rays on this chart (0 on futures charts)
     ray_grab: f32,                                      // pointer x minus the ray's start x when the drag began
     ray_menu: Option<RayMenu>,                          // the edit menu
@@ -3060,6 +3061,7 @@ impl App {
             rays_chk: std::time::Instant::now(),
             ray_geo: Vec::new(),
             ray_drag: None,
+            ray_sel: None,
             ray_bas: 0.0,
             ray_grab: 0.0,
             ray_menu: None,
@@ -3337,7 +3339,9 @@ impl App {
         if !plot.contains(p) {
             return None;
         }
-        self.ray_geo.iter().rev().find(|(_, x0, y)| (p.y - *y).abs() <= 6.0 && p.x >= *x0 - 6.0).map(|g| g.0.clone())
+        let near = |g: &&(String, f32, f32)| (p.y - g.2).abs() <= 6.0 && p.x >= g.1 - 6.0;
+        // the selected ray wins when rays sit close together
+        self.ray_geo.iter().filter(near).find(|g| self.ray_sel.as_deref() == Some(g.0.as_str())).or_else(|| self.ray_geo.iter().rev().find(near)).map(|g| g.0.clone())
     }
     fn ray_touch(&mut self, id: &str) {
         let now = now_ms();
@@ -3957,7 +3961,7 @@ impl eframe::App for App {
             if resp.drag_started() {
                 let o = ctx.input(|i| i.pointer.press_origin());
                 let shift = ctx.input(|i| i.modifiers.shift);
-                let on_ray = if o.map_or(false, |p| p.x > plot.right()) { None } else { o.and_then(|p| self.ray_hit_geo(p, plot)) };
+                let on_ray = o.and_then(|p| self.ray_hit_geo(p, plot)).filter(|id| self.ray_sel.as_ref() == Some(id)); // an unselected ray pans the chart
                 self.drag_mode = if o.map_or(false, |p| p.x > plot.right()) { 2 } else if on_ray.is_some() { 4 } else if shift { 3 } else { 1 };
                 self.ray_grab = match (&on_ray, o) {
                     (Some(id), Some(p)) => self.ray_geo.iter().find(|g| &g.0 == id).map_or(0.0, |g| p.x - g.1),
@@ -3984,7 +3988,19 @@ impl eframe::App for App {
                     if let Some((i0, p0, i1, p1)) = self.meas { if i0 == i1 && p0 == p1 { self.meas = None; } }
                 }
             }
+            // click a ray to select it; click empty space or press Esc to unselect
+            let mut ray_click = false;
             if resp.clicked() && self.meas.is_none() {
+                if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+                    let hit = self.ray_hit_geo(p, plot);
+                    ray_click = hit.is_some() || self.ray_sel.is_some();
+                    self.ray_sel = hit;
+                }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.ray_sel = None;
+            }
+            if resp.clicked() && self.meas.is_none() && !ray_click {
                 // a plain click on the chart hides / shows the crosshair lines (a double click flips twice = no change)
                 if ctx.input(|i| i.pointer.interact_pos()).map_or(false, |p| p.x <= plot.right()) {
                     self.xh_off = !self.xh_off;
@@ -5336,6 +5352,7 @@ impl eframe::App for App {
                 if let Some(pp) = resp.interact_pointer_pos().filter(|p| plot.contains(*p)) {
                     let can_enter_r = src_nt && TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up;
                     if let Some(id) = self.ray_hit_geo(pp, plot) {
+                        self.ray_sel = Some(id.clone());
                         let txt = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).map(|r| r.txt.clone()).unwrap_or_default();
                         self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, armed: false });
                         self.ray_add = None;
@@ -5378,7 +5395,7 @@ impl eframe::App for App {
                     resp.hover_pos().filter(|p| plot.contains(*p) && ctx.layer_id_at(*p).map_or(true, |l| l.order == egui::Order::Background)).and_then(|p| self.ray_hit_geo(p, plot))
                 };
                 if hov.is_some() {
-                    ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                    ctx.set_cursor_icon(if hov == self.ray_sel { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
                 }
                 let mut geo: Vec<(String, f32, f32)> = Vec::new();
                 for r in self.rays.map.get(&self.sym).map(|l| l.as_slice()).unwrap_or(&[]) {
@@ -5396,6 +5413,10 @@ impl eframe::App for App {
                     let col = ray_col(&r.col);
                     let st = Stroke::new(r.w as f32 + if hov.as_deref() == Some(r.id.as_str()) { 1.0 } else { 0.0 }, col);
                     let ys = snapc(y);
+                    let sel = self.ray_sel.as_deref() == Some(r.id.as_str());
+                    if sel {
+                        clip.hline(xs..=plot.right(), ys, Stroke::new(r.w as f32 + 8.0, col.gamma_multiply(0.3)));
+                    }
                     match r.dash.as_str() {
                         "7 5" => dash_h(&clip, xs, plot.right(), ys, 7.0, 5.0, st),
                         "2 4" => dash_h(&clip, xs, plot.right(), ys, 2.0, 4.0, st),
@@ -5407,11 +5428,27 @@ impl eframe::App for App {
                         clip.circle_filled(Pos2::new(x_start, ys), 4.0, BG);
                         clip.circle_stroke(Pos2::new(x_start, ys), 4.0, Stroke::new(2.0, col));
                     }
+                    if sel {
+                        for hx in [xs.max(plot.left() + 6.0), (xs + plot.right()) * 0.5] {
+                            let h = Rect::from_center_size(Pos2::new(hx, ys), Vec2::splat(12.0));
+                            clip.rect_filled(h, 0.0, BG);
+                            clip.hline(h.x_range(), h.top(), Stroke::new(2.0, Color32::WHITE));
+                            clip.hline(h.x_range(), h.bottom(), Stroke::new(2.0, Color32::WHITE));
+                            clip.vline(h.left(), h.y_range(), Stroke::new(2.0, Color32::WHITE));
+                            clip.vline(h.right(), h.y_range(), Stroke::new(2.0, Color32::WHITE));
+                        }
+                    }
                     if !r.txt.is_empty() {
                         clip.text(if r.ta == "c" { Pos2::new((xs + plot.right()) * 0.5, ys - 6.0) } else { Pos2::new(plot.right() - 10.0, ys - 6.0) }, if r.ta == "c" { Align2::CENTER_BOTTOM } else { Align2::RIGHT_BOTTOM }, &r.txt, FontId::proportional(13.0), col);
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                     painter.rect_filled(tag, 2.0, col);
+                    if sel {
+                        painter.hline(tag.x_range(), tag.top(), Stroke::new(1.5, Color32::WHITE));
+                        painter.hline(tag.x_range(), tag.bottom(), Stroke::new(1.5, Color32::WHITE));
+                        painter.vline(tag.left(), tag.y_range(), Stroke::new(1.5, Color32::WHITE));
+                        painter.vline(tag.right(), tag.y_range(), Stroke::new(1.5, Color32::WHITE));
+                    }
                     painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), BG);
                     geo.push((r.id.clone(), xs, ys));
                 }

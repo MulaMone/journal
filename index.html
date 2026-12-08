@@ -3272,7 +3272,7 @@ setInterval(function(){if(!document.hidden&&_rayAtt.length)rayCloudSync();},3000
 // o: {chart,series,chartDiv,sym,getBars,onOpen,isDead,simple}. simple=true: this chart has no other right-click menu, so right-click opens a one-row "Add horizontal ray" menu.
 function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
-  var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rPend=null,rayFlag=false,raySwallow=0;
+  var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rSel=null,rTap=null,rayFlag=false,raySwallow=0;
   rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
   function save(){raySetList(sym,rays);}
   function touch(r){r.u=Date.now();save();}
@@ -3311,20 +3311,25 @@ function edgeRaysAttach(o){
       if(y==null||a==null||a>pw||y<0||y>ph) return;
       x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();
       x.strokeStyle=r.col;x.fillStyle=r.col;x.lineWidth=(r.w||2)+(r===rHover||(rDrag&&rDrag.r===r)?1:0);
+      var sel=r.id===rSel;
+      if(sel){x.save();x.globalAlpha=0.3;x.lineWidth=(r.w||2)+8;x.beginPath();x.moveTo(Math.max(a,0),y);x.lineTo(pw,y);x.stroke();x.restore();}
       x.setLineDash(r.dash?r.dash.split(" ").map(Number):[]);
       x.beginPath();x.moveTo(Math.max(a,0),y);x.lineTo(pw,y);x.stroke();x.setLineDash([]);
       if(!r.ext&&a>=0){x.fillStyle="#040d1a";x.beginPath();x.arc(a,y,4,0,6.2832);x.fill();x.lineWidth=2;x.stroke();}
+      if(sel){x.fillStyle="#040d1a";x.strokeStyle="#ffffff";x.lineWidth=2;[Math.max(a,6),(Math.max(a,0)+pw)/2].forEach(function(hx){x.fillRect(hx-6,y-6,12,12);x.strokeRect(hx-6,y-6,12,12);});}
       if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-6);}
       x.restore();
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
+      if(sel){x.strokeStyle="#ffffff";x.lineWidth=1.5;x.strokeRect(pw+0.75,y-8.25,aw-1.5,16.5);}
       x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
     });
   }
   function hit(cx,cy,tol){
     if(tol==null) tol=6;
     var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH(),bs=basis();
-    for(var i=rays.length-1;i>=0;i--){
-      var r=rays[i],y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
+    var list=rays.filter(function(k){return k.id!==rSel;}).concat(rays.filter(function(k){return k.id===rSel;})); // selected one is checked first
+    for(var i=list.length-1;i>=0;i--){
+      var r=list[i],y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
       var a=rayX(r);if(y==null||a==null) continue;
       if(Math.abs(cy-y)<=tol&&cy<=ph&&cx>=Math.max(a,0)-tol&&cx<=pw) return r;
     }
@@ -3381,33 +3386,33 @@ function edgeRaysAttach(o){
     var tg=m.querySelector(".tgl");if(r.ext) tg.classList.add("on");
     m.querySelector(".ex").addEventListener("click",function(){r.ext=!r.ext;tg.classList.toggle("on",r.ext);touch(r);});
     var armed=false,dl=m.querySelector(".del");
-    dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);save();hideMenu();});
+    dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;save();hideMenu();});
     openEl(m,x,y);
   }
   function context(e){
     if(dead||inUi(e.target)) return false;
     var q=rel(e),r=hit(q[0],q[1]);
-    if(r){editMenu(r,q[0],q[1]);return true;}
+    if(r){rSel=r.id;editMenu(r,q[0],q[1]);return true;}
     if(o.simple){addMenu(q[0],q[1]);return true;}
     return false;
   }
+  // A ray has to be selected (click / tap) before it can be moved. Until then a drag on it pans the chart like anywhere else.
   chartDiv.addEventListener("pointerdown",function(e){
     rayFlag=false;
+    if(e.isPrimary===false){rTap=null;return;} // second finger: a pinch, not a tap
+    rTap=null;chartDiv._rayTouch=chartDiv._rayClick=false;
     if(dead||inUi(e.target)||(e.pointerType==="mouse"&&e.button!==0)) return;
-    var isT=e.pointerType&&e.pointerType!=="mouse",q=rel(e),r=hit(q[0],q[1],isT?22:6);if(!r) return;
-    if(isT){ // touch: don't grab at once (a swipe along the ray must still pan the chart); hold ~200ms to grab, tap opens the menu
-      if(rPend&&rPend.timer) clearTimeout(rPend.timer);
-      var pd={r:r,x:q[0],y:q[1],armed:false,timer:0};rPend=pd;
-      pd.timer=setTimeout(function(){
-        if(rPend!==pd||dead) return;
-        pd.armed=true;rayFlag=true;raySwallow=Date.now();chartDiv.style.touchAction="none";
-        rDrag={r:pd.r,x:pd.x,y:pd.y,moved:false,touch:true,held:true,sx:pd.r.ext?null:rayX(pd.r)};
-        try{if(navigator.vibrate) navigator.vibrate(15);}catch(er){}
-      },200);
+    var isT=e.pointerType&&e.pointerType!=="mouse",q=rel(e),tol=isT?22:6;
+    var r=hit(q[0],q[1],tol);
+    // tell the chart's tap handlers this press belongs to a ray (no crosshair flip / double-tap recenter)
+    if(isT) chartDiv._rayTouch=!!r;else chartDiv._rayClick=!!(r||rSel);
+    if(r&&r.id===rSel){
+      rayFlag=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
+      if(isT) chartDiv.style.touchAction="none";
+      rDrag={r:r,x:q[0],y:q[1],moved:false,touch:isT,sx:r.ext?null:rayX(r)};
       return;
     }
-    rayFlag=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
-    rDrag={r:r,x:q[0],y:q[1],moved:false,touch:false,sx:r.ext?null:rayX(r)};
+    rTap={r:r,x:q[0],y:q[1],at:Date.now()}; // decided on release: a tap selects / unselects, a drag is a chart pan
   },true);
   ["mousedown","touchstart"].forEach(function(ev){chartDiv.addEventListener(ev,function(e){if(rayFlag&&!inUi(e.target)) e.stopPropagation();},true);});
   chartDiv.addEventListener("touchmove",function(e){if(rDrag&&rDrag.touch){e.preventDefault();e.stopPropagation();}},{capture:true,passive:false}); // no chart pan/scroll mid ray drag
@@ -3416,7 +3421,7 @@ function edgeRaysAttach(o){
   function onMove(e){
     if(dead) return;
     var q=rel(e);
-    if(rPend&&!rPend.armed){if(Math.abs(q[0]-rPend.x)+Math.abs(q[1]-rPend.y)>8){clearTimeout(rPend.timer);rPend=null;}return;} // moved before the hold: it's a chart pan
+    if(rTap&&Math.abs(q[0]-rTap.x)+Math.abs(q[1]-rTap.y)>8) rTap=null;
     if(rDrag){
       if(!rDrag.moved&&Math.abs(q[0]-rDrag.x)+Math.abs(q[1]-rDrag.y)<4) return;
       rDrag.moved=true;var p=null;try{p=series.coordinateToPrice(q[1]);}catch(er){}
@@ -3429,18 +3434,23 @@ function edgeRaysAttach(o){
     }
     if(e.pointerType&&e.pointerType!=="mouse") return;
     var hv=inUi(e.target)?null:hit(q[0],q[1]);
-    if(hv!==rHover){rHover=hv;chartDiv.style.cursor=hv?"ns-resize":"";}
+    var cur=hv?(hv.id===rSel?"ns-resize":"pointer"):"";
+    if(hv!==rHover||(hv&&chartDiv.style.cursor!==cur)){rHover=hv;chartDiv.style.cursor=cur;}
   }
   function onUp(e){
     rayFlag=false;chartDiv.style.touchAction="";
-    if(rPend){var pd=rPend;rPend=null;clearTimeout(pd.timer);
-      if(!pd.armed){if(e.type==="pointerup"&&!dead){raySwallow=Date.now();var q0=rel(e);editMenu(pd.r,q0[0],q0[1]);}return;} // quick tap on a ray: open its menu
+    if(rTap){
+      var tp=rTap;rTap=null;
+      if(e.type==="pointerup"&&!dead&&Date.now()-tp.at<500){if(tp.r){rSel=tp.r.id;raySwallow=Date.now();}else rSel=null;}
+      return;
     }
     if(!rDrag) return;
     var d=rDrag;rDrag=null;
     if(d.moved) touch(d.r);
-    else if(d.touch&&!dead){var q=rel(e);editMenu(d.r,q[0],q[1]);} // a tap on a ray opens its menu (touch has no right-click)
+    else if(d.touch&&!dead&&e.type==="pointerup"){var q=rel(e);editMenu(d.r,q[0],q[1]);} // tapping the selected ray again opens its menu (touch has no right-click)
   }
+  function onKey(e){if(e.key==="Escape") rSel=null;}
+  window.addEventListener("keydown",onKey);
   function onStore(e){if(e.key==="edge_chart_rays") api.reload();}
   window.addEventListener("pointermove",onMove);window.addEventListener("pointerup",onUp);window.addEventListener("pointercancel",onUp);window.addEventListener("storage",onStore);
   var api={
@@ -3448,7 +3458,7 @@ function edgeRaysAttach(o){
     reload:function(){if(dead||rDrag||menu) return;rays=rayList(sym);}, // not while one is being dragged or edited
     stop:function(){
       dead=true;hideMenu();
-      window.removeEventListener("pointermove",onMove);window.removeEventListener("pointerup",onUp);window.removeEventListener("pointercancel",onUp);window.removeEventListener("storage",onStore);
+      window.removeEventListener("pointermove",onMove);window.removeEventListener("pointerup",onUp);window.removeEventListener("pointercancel",onUp);window.removeEventListener("storage",onStore);window.removeEventListener("keydown",onKey);
       try{if(rcv.parentNode)rcv.parentNode.removeChild(rcv);chartDiv.style.cursor="";}catch(e){_dbg(e);}
       var i=_rayAtt.indexOf(api);if(i>-1)_rayAtt.splice(i,1);
     }
@@ -10644,10 +10654,10 @@ function rangeChartTab(){
     try{oandaFeedOpen();edgeAlertsAttach(chart,series,chartDiv,"NQ","NAS100_USD",function(){return NaN;},function(){return null;},{ray:RAYS,dead:gone,gap:function(){var b=rayBasAll().NQ;return b&&typeof b.v==="number"?b.v:null;}});}catch(e){_dbg(e);}
     (function tagLoop(){if(gone()){try{RAYS.stop();}catch(e){}return;}try{ovTags();}catch(e){}try{RAYS.draw();}catch(e){}requestAnimationFrame(tagLoop);})(); // keep the EMA tag glued to its line while the price scale rescales / the view moves
     var dtL=0;
-    chartDiv.addEventListener("dblclick",function(e){if(e.target&&e.target.closest&&e.target.closest(".zoom-bar"))return;var t=performance.now();if(t-dtL<600)return;dtL=t;recenter();});
+    chartDiv.addEventListener("dblclick",function(e){if(chartDiv._rayTouch||(e.target&&e.target.closest&&e.target.closest(".zoom-bar")))return;var t=performance.now();if(t-dtL<600)return;dtL=t;recenter();});
     var tapT=0,tapX=0,tapY=0,dnOk=false,dnX=0,dnY=0,dnT=0;
     chartDiv.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"||!e.isPrimary){dnOk=false;return;}dnOk=true;dnX=e.clientX;dnY=e.clientY;dnT=performance.now();},{capture:true,passive:true});
-    chartDiv.addEventListener("pointerup",function(e){if(!dnOk||e.pointerType==="mouse")return;dnOk=false;var t=performance.now();if(Math.hypot(e.clientX-dnX,e.clientY-dnY)>10||t-dnT>350){tapT=0;return;}
+    chartDiv.addEventListener("pointerup",function(e){if(!dnOk||e.pointerType==="mouse")return;dnOk=false;if(chartDiv._rayTouch){tapT=0;return;}var t=performance.now();if(Math.hypot(e.clientX-dnX,e.clientY-dnY)>10||t-dnT>350){tapT=0;return;}
       if(t-tapT<400&&Math.hypot(e.clientX-tapX,e.clientY-tapY)<30){tapT=0;if(!(e.target&&e.target.closest&&e.target.closest(".zoom-bar"))){var t2=performance.now();if(t2-dtL>=600){dtL=t2;recenter();}}}else{tapT=t;tapX=e.clientX;tapY=e.clientY;}},{capture:true,passive:true});
     // crosshair like the other timeframes: mouse click hides / shows the lines (double-click undoes), touch press-and-hold pins the crosshair (it follows the finger, stays where you lift, hold again without moving hides it); the price tag is a DOM label that draws over the live price
     (function(){
@@ -10708,7 +10718,7 @@ function rangeChartTab(){
       chartDiv.addEventListener("pointerup",function(e){
         down=Math.max(0,down-1);var wasMulti=multi;if(down===0)multi=false;
         if(e.pointerType!=="mouse")touching=false;
-        if(!dn||wasMulti||dn.touch)return;
+        if(!dn||wasMulti||dn.touch||chartDiv._rayClick)return;
         var d=dn,n=performance.now();dn=null;
         if(n-d.t>350||Math.abs(e.clientX-d.x)>10||Math.abs(e.clientY-d.y)>10)return;
         if(lastTap&&n-lastTap<400){lastTap=0;flipLines();return;} // double-click: undo
@@ -11186,7 +11196,7 @@ function chartTab(){
     if(typeof edgeLinkRecenter==="function") edgeLinkRecenter();
     if(_chartLive&&_chartLive.recenter) _chartLive.recenter();
   }
-  chartDiv.addEventListener("dblclick",_dtFire);
+  chartDiv.addEventListener("dblclick",function(e){if(!chartDiv._rayTouch) _dtFire(e);});
   var _tapT=0,_tapX=0,_tapY=0,_dnX=0,_dnY=0,_dnT=0,_dnOk=false;
   chartDiv.addEventListener("pointerdown",function(e){
     if(e.pointerType==="mouse"||!e.isPrimary||_onZoomBar(e)){_dnOk=false;_tapT=0;return;}
@@ -11195,6 +11205,7 @@ function chartTab(){
   chartDiv.addEventListener("pointerup",function(e){
     if(!_dnOk||e.pointerType==="mouse") return;
     _dnOk=false;
+    if(chartDiv._rayTouch){_tapT=0;return;}
     var n=performance.now();
     // must be a real tap: short press, finger barely moved (not a pan/pinch)
     if(n-_dnT>350||Math.abs(e.clientX-_dnX)>12||Math.abs(e.clientY-_dnY)>12){_tapT=0;return;}
@@ -14469,7 +14480,7 @@ function expiryEvents(sym){
           var wasMulti=multi;
           if(down===0) multi=false;
           if(e.pointerType!=="mouse") touching=false;
-          if(!dn||wasMulti||dn.touch) return;
+          if(!dn||wasMulti||dn.touch||chartDiv._rayClick) return;
           // mouse click = hide / show the lines
           var d=dn;dn=null;
           var n=performance.now();
