@@ -418,6 +418,17 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
     }
     let series = |f: &dyn Fn(EntryPt) -> Option<f64>| -> Vec<Pos2> { (i0..=i1).filter_map(|i| f(at(i)).map(|v| Pos2::new(x_of(i), y(v)))).collect() };
     let (teal, red) = (Color32::from_rgb(0x00, 0xf5, 0xd4), Color32::from_rgb(0xff, 0x3b, 0x4d));
+    { // faint shading between the two bands
+        let (u, d) = (series(&|p| p.band.map(|b| b.1)), series(&|p| p.band.map(|b| b.2)));
+        let col = Color32::from_rgba_unmultiplied(80, 130, 255, 23);
+        let mut m = egui::Mesh::default();
+        for (k, (a, b)) in u.iter().zip(d.iter()).enumerate() {
+            m.colored_vertex(*a, col);
+            m.colored_vertex(*b, col);
+            if k > 0 { let n = (k * 2) as u32; m.add_triangle(n - 2, n - 1, n); m.add_triangle(n - 1, n + 1, n); }
+        }
+        clip.add(egui::Shape::mesh(m));
+    }
     clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.1)), Stroke::new(1.3, Color32::from_rgb(0xff, 0x4d, 0x78)), 7.0, 6.0));
     clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.2)), Stroke::new(1.3, Color32::from_rgb(0x2f, 0xe0, 0x7a)), 7.0, 6.0));
     // zero line: one pixel-snapped bar per colour run, so there are no seams
@@ -431,6 +442,9 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         let x0 = snap(x_of(i - 1));
         while i <= i1 && up_at(i) == Some(up) { i += 1; }
         clip.rect_filled(Rect::from_min_max(Pos2::new(x0, zy), Pos2::new(snap(x_of(i - 1)), zy + zh)), 0.0, if up { teal } else { red });
+    }
+    for (w, a) in [(13.0, 11u8), (9.5, 15), (6.5, 22), (4.0, 34)] { // soft glow around the main line
+        clip.add(egui::Shape::line(series(&|p| p.ln), Stroke::new(w, Color32::from_rgba_unmultiplied(0xd4, 0xff, 0x00, a))));
     }
     clip.add(egui::Shape::line(series(&|p| p.ln), Stroke::new(2.0, Color32::from_rgb(0xd4, 0xff, 0x00))));
     // two-colour average: one continuous line per colour run, each segment coloured by the bar it ends on
