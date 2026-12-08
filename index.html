@@ -9257,11 +9257,11 @@ function btcCandles(u){
     var out=[],cur=null;
     rows.forEach(function(r){
       var t=bucket(r[0]*1000);
-      if(!cur||cur.t!==t){cur={t:t,o:r[3],h:r[2],l:r[1],c:r[4]};out.push(cur);}
-      else{if(r[2]>cur.h)cur.h=r[2];if(r[1]<cur.l)cur.l=r[1];cur.c=r[4];}
+      if(!cur||cur.t!==t){cur={t:t,o:r[3],h:r[2],l:r[1],c:r[4],v:+r[5]||0};out.push(cur);}
+      else{if(r[2]>cur.h)cur.h=r[2];if(r[1]<cur.l)cur.l=r[1];cur.c=r[4];cur.v+=+r[5]||0;}
     });
     if(latest&&out.length>n) out=out.slice(-n);
-    return {candles:out.map(function(x){return {time:new Date(x.t).toISOString(),complete:x.t+per<=now,mid:{o:String(x.o),h:String(x.h),l:String(x.l),c:String(x.c)}};})};
+    return {candles:out.map(function(x){return {time:new Date(x.t).toISOString(),complete:x.t+per<=now,volume:x.v,mid:{o:String(x.o),h:String(x.h),l:String(x.l),c:String(x.c)}};})};
   });
 }
 
@@ -10843,6 +10843,77 @@ function rangeChartTab(){
   return el;
 }
 
+// ── ENTRY pane (2m + INTRADAY only): the "ENTRY" ADMF Pine script with its saved settings, drawn under the price chart ──
+// ADMF length 14, price factored in, A/D weight 0.7, SMA 20, Bollinger 2. cs = chart candles, vol = {utcSec: volume}.
+function edgeEntryCalc(cs,vol){
+  var LEN=14,W=0.7,ML=20,K=2,n=cs.length,ln=new Array(n),ma=new Array(n),up=new Array(n),dn=new Array(n),r=null,sum=0;
+  for(var i=0;i<n;i++){
+    var c=cs[i],pc=i?cs[i-1].close:null,tr=i?Math.max(c.high-c.low,Math.abs(c.high-pc),Math.abs(c.low-pc)):c.high-c.low;
+    var q=(i&&tr>0)?(c.close-pc)/tr:0;
+    q=(1-W)*q+(q>0?W:q<0?-W:0);
+    var x=(vol[c.u]||0)*(c.high+c.low+c.close)/3*q;
+    if(i<LEN){sum+=x;if(i===LEN-1) r=sum/LEN;} else r=(r*(LEN-1)+x)/LEN; // Pine ta.rma: seeded with the SMA
+    ln[i]=r;ma[i]=up[i]=dn[i]=null;
+    if(i<LEN-1+ML-1) continue;
+    var m=0,j,d=0;
+    for(j=i-ML+1;j<=i;j++) m+=ln[j];
+    m/=ML;
+    for(j=i-ML+1;j<=i;j++) d+=(ln[j]-m)*(ln[j]-m);
+    d=K*Math.sqrt(d/ML); // Pine ta.stdev (population)
+    ma[i]=m;up[i]=m+d;dn[i]=m-d;
+  }
+  return {ln:ln,ma:ma,up:up,dn:dn};
+}
+function edgeEntryPaint(cv,chart,cs,vol){
+  var W=cv.clientWidth,H=cv.clientHeight,ts=chart.timeScale(),pw=ts.width(),dpr=window.devicePixelRatio||1;
+  if(!W||!H) return;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);}
+  var g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  g.fillStyle="#1a3260";g.fillRect(pw,0,1,H); // price-scale border carried down (no numbers here)
+  var vr=ts.getVisibleLogicalRange();
+  if(!vr||!pw||!cs.length) return;
+  var d=edgeEntryCalc(cs,vol),X=new Array(cs.length),i,i0=-1,i1=-1;
+  for(i=0;i<cs.length;i++){
+    var x=ts.timeToCoordinate(cs[i].time);X[i]=x;
+    if(x!=null&&x>=0&&x<=pw){if(i0<0) i0=i;i1=i;}
+  }
+  if(i0<0) return;
+  i0=Math.max(0,i0-1);i1=Math.min(cs.length-1,i1+1);
+  var lo=0,hi=0,any=false;
+  for(i=i0;i<=i1;i++){
+    [d.ln[i],d.ma[i],d.up[i],d.dn[i]].forEach(function(v){if(v!=null){if(v<lo)lo=v;if(v>hi)hi=v;if(v!==0)any=true;}});
+  }
+  if(!any) return; // no volume from this feed
+  var pad=(hi-lo)*0.07;lo-=pad;hi+=pad;
+  var Y=function(v){return H-(v-lo)/(hi-lo)*H;};
+  g.save();g.beginPath();g.rect(0,0,pw,H);g.clip();
+  // grid
+  g.fillStyle="rgba(26,50,96,0.6)";
+  var raw=(hi-lo)/4,mag=Math.pow(10,Math.floor(Math.log(raw)/Math.LN10)),f=raw/mag,step=(f<1.5?1:f<3?2:f<7?5:10)*mag;
+  for(var v=Math.ceil(lo/step)*step;v<hi;v+=step) g.fillRect(0,Math.round(Y(v)),pw,1);
+  var bs=(i1>i0)?(X[i1]-X[i0])/(i1-i0):10,every=[600,1800,3600,7200,14400].filter(function(s){return s/120*bs>=90;})[0]||28800; // same steps as the time labels above
+  for(i=i0;i<=i1;i++) if(X[i]!=null&&cs[i].time%every===0) g.fillRect(Math.round(X[i]),0,1,H);
+  function path(a,col,w,dash){
+    g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.beginPath();
+    var on=false;
+    for(var i=i0;i<=i1;i++){
+      if(a[i]==null||X[i]==null){on=false;continue;}
+      if(on) g.lineTo(X[i],Y(a[i])); else g.moveTo(X[i],Y(a[i]));
+      on=true;
+    }
+    g.stroke();
+  }
+  // two-colour lines: each segment takes the colour of the bar it ends on
+  function seg(i,a,col,w){g.strokeStyle=col;g.lineWidth=w;g.setLineDash([]);g.beginPath();g.moveTo(X[i-1],Y(a[i-1]));g.lineTo(X[i],Y(a[i]));g.stroke();}
+  path(d.up,"#8e2f45",1.3,[7,6]);path(d.dn,"#2f7a46",1.3,[7,6]);
+  var zero=d.ln.map(function(){return 0;});
+  for(i=i0+1;i<=i1;i++) if(d.ln[i]!=null&&X[i]!=null&&X[i-1]!=null) seg(i,zero,d.ln[i]>=0?"#26a69a":"#ef5350",1.2);
+  path(d.ln,"#c6ff00",1.5);
+  g.lineCap="round";
+  for(i=i0+1;i<=i1;i++) if(d.ma[i]!=null&&d.ma[i-1]!=null&&X[i]!=null&&X[i-1]!=null) seg(i,d.ma,d.ln[i]>=d.ma[i]?"#26a69a":"#ef5350",2.4);
+  g.restore();
+}
+
 function chartTab(){
   var el=div();
   el.style.padding="16px";
@@ -11145,6 +11216,24 @@ function chartTab(){
   // chart is stretched to the bottom of the actual window, so it fills the
   // desktop app and a taller/shorter browser window alike. The chart's
   // ResizeObserver handles the redraw.
+  // ENTRY pane: only on 2m with INTRADAY on (DXY is built from FX legs and has no volume)
+  var entryPane=null,entryVol={},entryPaint=null;
+  if(intraday&&tf==="2m"&&!eodOnly&&sym!=="DXY"){
+    entryPane=document.createElement("canvas");
+    entryPane.className="entry-pane";
+    entryPane.style.cssText="display:block;width:100%;height:0;box-sizing:border-box;background:#040d1a;border:1px solid var(--border2);border-top-color:#2b4a86;border-radius:0 0 4px 4px;";
+    el.appendChild(entryPane);
+  }
+  function entryNote(list){if(entryPane) (list||[]).forEach(function(c){var v=parseFloat(c.volume);if(isFinite(v)) entryVol[Math.floor(Date.parse(c.time)/1000)]=v;});}
+  // after layoutTrades has sized the chart: hand the bottom 29% of that height to the ENTRY pane
+  function entrySplit(){
+    if(!entryPane) return;
+    var total=chartDiv.offsetHeight;
+    if(!total){if(!chartDiv.isConnected) requestAnimationFrame(function(){if(chartDiv.isConnected) layoutTrades();});return;}
+    var eh=Math.round(total*0.29);
+    chartDiv.style.minHeight="0px";chartDiv.style.height=(total-eh)+"px";entryPane.style.height=eh+"px";
+    if(entryPaint) requestAnimationFrame(entryPaint);
+  }
   var tradeListEls=[];
   var _ohlcEl=null; // OHLC readout element (created once candles load); desktop chart height reserves room for it
   var layoutTrades=function(tries){
@@ -11159,9 +11248,10 @@ function chartTab(){
       var _ct=chartDiv.getBoundingClientRect().top+window.scrollY;
       chartDiv.style.minHeight="260px";
       chartDiv.style.height=Math.max(260,Math.floor(window.innerHeight-_tbH-_ct-(19*3+4+2)-6))+"px";
+      entrySplit();
       return;
     }
-    if(showTrades){chartDiv.style.minHeight=(window.innerHeight<800?260:500)+"px";chartDiv.style.height="calc(100vh - 260px)";return;}
+    if(showTrades){chartDiv.style.minHeight=(window.innerHeight<800?260:500)+"px";chartDiv.style.height="calc(100vh - 260px)";entrySplit();return;}
     // render() builds the page detached, so the chart has no position yet —
     // wait until it's in the document before measuring.
     if(!chartDiv.isConnected){
@@ -11169,7 +11259,7 @@ function chartTab(){
       return;
     }
     var top=chartDiv.getBoundingClientRect().top+window.scrollY;
-    var _minH=window.innerHeight<800?260:500;chartDiv.style.minHeight=_minH+"px";var _res=(_ohlcEl&&_ohlcEl.offsetHeight?_ohlcEl.offsetHeight:14)+6+6;chartDiv.style.height=Math.max(_minH,window.innerHeight-top-_res)+"px";
+    var _minH=window.innerHeight<800?260:500;chartDiv.style.minHeight=_minH+"px";var _res=(_ohlcEl&&_ohlcEl.offsetHeight?_ohlcEl.offsetHeight:14)+6+6;chartDiv.style.height=Math.max(_minH,window.innerHeight-top-_res)+"px";entrySplit();
   };
   layoutTrades();
   var _lt=function(){if(!chartDiv.isConnected){window.removeEventListener("resize",_lt);return;}layoutTrades();};
@@ -11824,6 +11914,7 @@ function chartTab(){
         return (_etCache[hk]=off);
       }
       var raw=(data&&data.candles)||[];
+      entryNote(raw);
       // scalar offset at the newest candle (used for the countdown)
       var etOffsetSec=etOff(raw.length?Math.floor(new Date(raw[raw.length-1].time).getTime()/1000):Math.floor(Date.now()/1000));
       // Only completed candles were kept, so the still-forming current bar
@@ -11907,6 +11998,12 @@ function chartTab(){
         wickUpColor:"#00e676",wickDownColor:"#ff4444",
       });
       series.setData(candles);
+      if(entryPane){ // the library redraws this (empty) primitive on every pan / zoom / price update, which is when ENTRY must redraw too
+        entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{edgeEntryPaint(entryPane,chart,candles,entryVol);}catch(e){_dbg(e);}};
+        var _entryQ=0,_entryKick=function(){if(!_entryQ) _entryQ=requestAnimationFrame(function(){_entryQ=0;entryPaint();});};
+        series.attachPrimitive({paneViews:function(){return [{renderer:function(){return {draw:_entryKick};}}];},updateAllViews:function(){}});
+        _entryKick();
+      }
       try{edgeAlertsAttach(chart,series,chartDiv,sym,oandaInst,function(){var c=candles[candles.length-1];return c?c.close:NaN;},function(){return candles;});}catch(e){_dbg(e);}
 
       try{edgeMeasureAttach(chart,series,chartDiv,sym,function(a,b){return (b-a)*periodSec;});}catch(_me){}
@@ -14551,6 +14648,7 @@ function expiryEvents(sym){
             busy=false;
             if(stale()) return;
             var rows=(d&&d.candles)||[],older=[],lastT=-1;
+            entryNote(rows);
             rows.forEach(function(c){
               if(!c.mid) return;
               var u=Math.floor(new Date(c.time).getTime()/1000),t=u-etOff(u);
@@ -14610,7 +14708,7 @@ function expiryEvents(sym){
           currentPrice=liveBar.close;currentIsUp=liveBar.close>=liveBar.open;
           renderCountdown();
         };
-        var onTick=function(px,t){
+        var onTick=function(px,t,dv){
           if(t>=barEndTrue){
             if(!floorOk) return; // other timeframes: the poll starts the new bar
             var ns=Math.floor(t/periodSec)*periodSec;
@@ -14624,6 +14722,7 @@ function expiryEvents(sym){
             if(px<liveBar.low) liveBar.low=px;
             liveBar.close=px;
           }
+          if(entryPane){var _ek=barEndTrue-periodSec;entryVol[_ek]=(entryVol[_ek]||0)+(dv==null?1:dv);}
           if(!flushT) flushT=setTimeout(flushTick,100); // cap chart redraws at ~10/s
         };
         var connectStream=function(){
@@ -14636,7 +14735,7 @@ function expiryEvents(sym){
                 if(m.type==="heartbeat"){lastMsgAt=Date.now();strFail=0;return;} // 1/s: keeps the silent-stream watchdog quiet
                 if(m.type!=="ticker"||!m.price) return;
                 lastMsgAt=Date.now();strFail=0;
-                onTick(parseFloat(m.price),Math.floor((m.time?Date.parse(m.time):Date.now())/1000));
+                onTick(parseFloat(m.price),Math.floor((m.time?Date.parse(m.time):Date.now())/1000),parseFloat(m.last_size)||0);
               };
               _btcFeed.subs.push(btcSub);
               _chartStreamAbort={abort:function(){var i=_btcFeed.subs.indexOf(btcSub);if(i>-1)_btcFeed.subs.splice(i,1);}};
@@ -14665,6 +14764,7 @@ function expiryEvents(sym){
           if(myLoadToken!==_chartLoadToken) return;
           var fc=(dd&&dd.candles)||[];
           if(!fc.length) return;
+          entryNote(fc);
           var dfix=false;
           fc.forEach(function(c){
             var cu=Math.floor(new Date(c.time).getTime()/1000),cs=cu-etOff(cu);
@@ -14732,6 +14832,8 @@ function expiryEvents(sym){
         .then(function(freshData){
           var freshCandles=(freshData&&freshData.candles)||[];
           if(!freshCandles.length) return;
+          entryNote(freshCandles);
+          if(entryPaint) requestAnimationFrame(entryPaint); // volume can change while the price does not
           // series.update() only allows updating the LAST bar already plotted
           // or appending one strictly newer — feeding it an older timestamp
           // throws. Only touch the single newest candle, never anything

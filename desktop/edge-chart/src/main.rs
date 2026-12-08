@@ -45,6 +45,7 @@ struct Candle {
     h: f64,
     l: f64,
     c: f64,
+    v: f64, // volume (0 = the feed sent none)
     done: bool,
 }
 
@@ -218,7 +219,7 @@ fn fetch_ex(base: &str, tok: &str, inst: &str, gran: &str, count: u32, align: i6
         if let (Some(t), Some(o), Some(h), Some(l), Some(cl)) = (t, p("o"), p("h"), p("l"), p("c")) {
             let t = t.timestamp();
             if out.last().map_or(true, |x| t > x.t) {
-                out.push(Candle { t, e: t + off(t), o, h, l, c: cl, done: c["complete"].as_bool() != Some(false) });
+                out.push(Candle { t, e: t + off(t), o, h, l, c: cl, v: c["volume"].as_f64().unwrap_or(0.0), done: c["complete"].as_bool() != Some(false) });
             }
         }
     }
@@ -268,21 +269,22 @@ fn cb_max_bars(g: &str) -> u32 {
     (12000 / per) as u32
 }
 /// Rows (time, open, high, low, close), any order -> chart candles of granularity `g`, oldest first. The oldest bucket may be partial: dropped.
-fn cb_roll(mut rows: Vec<(i64, f64, f64, f64, f64)>, g: &str, now: i64, count: usize) -> Vec<Candle> {
+fn cb_roll(mut rows: Vec<(i64, f64, f64, f64, f64, f64)>, g: &str, now: i64, count: usize) -> Vec<Candle> {
     rows.sort_by_key(|r| r.0);
     rows.dedup_by_key(|r| r.0);
     let span = gran_secs(g);
     let mut out: Vec<Candle> = vec![];
     let mut last_b = i64::MIN;
-    for (t, o, h, l, c) in rows {
+    for (t, o, h, l, c, v) in rows {
         let b = cb_bucket(g, t);
         if b == last_b {
             let k = out.last_mut().unwrap();
             k.h = k.h.max(h);
             k.l = k.l.min(l);
             k.c = c;
+            k.v += v;
         } else {
-            out.push(Candle { t: b, e: b + off(b), o, h, l, c, done: b + span <= now });
+            out.push(Candle { t: b, e: b + off(b), o, h, l, c, v, done: b + span <= now });
             last_b = b;
         }
     }
@@ -301,7 +303,7 @@ fn fetch_cb(gran: &str, count: u32, to: Option<i64>) -> Result<Vec<Candle>, Stri
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let want = ((count as i64 + 1) * per).min(12000);
     let fmt = |t: i64| DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
-    let mut rows: Vec<(i64, f64, f64, f64, f64)> = vec![];
+    let mut rows: Vec<(i64, f64, f64, f64, f64, f64)> = vec![];
     let mut end = to.unwrap_or(now);
     let mut pages = 0;
     while (rows.len() as i64) < want && pages < 40 {
@@ -326,7 +328,7 @@ fn fetch_cb(gran: &str, count: u32, to: Option<i64>) -> Result<Vec<Candle>, Stri
             // [time, low, high, open, close, volume]
             let f = |i: usize| r.get(i).and_then(|x| x.as_f64());
             if let (Some(t), Some(l), Some(h), Some(o), Some(c)) = (f(0), f(1), f(2), f(3), f(4)) {
-                rows.push((t as i64, o, h, l, c));
+                rows.push((t as i64, o, h, l, c, f(5).unwrap_or(0.0)));
             }
         }
         end = start;
@@ -335,6 +337,98 @@ fn fetch_cb(gran: &str, count: u32, to: Option<i64>) -> Result<Vec<Candle>, Stri
         return Err("no BTC candles from Coinbase".into());
     }
     Ok(cb_roll(rows, gran, now, count as usize))
+}
+
+// ───────────────────────── ENTRY pane (2m + INTRADAY only) ─────────────────────────
+// The "ENTRY" ADMF Pine script with its saved settings: length 14, price factored in, A/D weight 0.7, SMA 20, Bollinger 2.
+#[derive(Clone, Copy, Default)]
+struct EntryPt {
+    ln: Option<f64>,
+    band: Option<(f64, f64, f64)>, // (MA, upper, lower)
+}
+
+fn entry_calc(cs: &[Candle]) -> Vec<EntryPt> {
+    const LEN: usize = 14;
+    const W: f64 = 0.7;
+    const ML: usize = 20;
+    let mut out = vec![EntryPt::default(); cs.len()];
+    let (mut r, mut sum) = (0.0, 0.0);
+    for i in 0..cs.len() {
+        let c = cs[i];
+        let mut q = 0.0;
+        if i > 0 {
+            let pc = cs[i - 1].c;
+            let tr = (c.h - c.l).max((c.h - pc).abs()).max((c.l - pc).abs());
+            if tr > 0.0 {
+                q = (c.c - pc) / tr;
+            }
+        }
+        let sign = if q > 0.0 { 1.0 } else if q < 0.0 { -1.0 } else { 0.0 };
+        let x = c.v * (c.h + c.l + c.c) / 3.0 * ((1.0 - W) * q + sign * W);
+        if i < LEN {
+            sum += x;
+            if i + 1 < LEN {
+                continue;
+            }
+            r = sum / LEN as f64; // Pine ta.rma: seeded with the SMA
+        } else {
+            r = (r * (LEN - 1) as f64 + x) / LEN as f64;
+        }
+        out[i].ln = Some(r);
+        if i + 1 < LEN + ML - 1 {
+            continue;
+        }
+        let win = &out[i + 1 - ML..=i];
+        let m = win.iter().filter_map(|p| p.ln).sum::<f64>() / ML as f64;
+        let var = win.iter().filter_map(|p| p.ln).map(|v| (v - m) * (v - m)).sum::<f64>() / ML as f64;
+        let d = 2.0 * var.sqrt(); // Pine ta.stdev (population)
+        out[i].band = Some((m, m + d, m - d));
+    }
+    out
+}
+
+/// Draws bars `i0..=i1` into `r`. `x_of` is the price chart's own bar -> x mapping, so the two stay aligned.
+fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usize, x_of: &dyn Fn(usize) -> f32, hair: f32) {
+    let start = i0.saturating_sub(600); // the 14-bar RMA has fully settled long before this
+    let pts = entry_calc(&cs[start..=i1]);
+    let at = |i: usize| pts[i - start];
+    let (mut lo, mut hi) = (0.0f64, 0.0f64);
+    for i in i0..=i1 {
+        let p = at(i);
+        for v in [p.ln, p.band.map(|b| b.0), p.band.map(|b| b.1), p.band.map(|b| b.2)].into_iter().flatten() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if hi - lo <= 0.0 {
+        return;
+    }
+    let pad = (hi - lo) * 0.07;
+    let (lo, hi) = (lo - pad, hi + pad);
+    let y = |v: f64| r.bottom() - ((v - lo) / (hi - lo)) as f32 * r.height();
+    let clip = painter.with_clip_rect(r);
+    let step = nice_step((hi - lo) / 4.0);
+    let mut g = (lo / step).ceil() * step;
+    while g < hi {
+        clip.line_segment([Pos2::new(r.left(), y(g)), Pos2::new(r.right(), y(g))], Stroke::new(hair, GRID));
+        g += step;
+    }
+    let series = |f: &dyn Fn(EntryPt) -> Option<f64>| -> Vec<Pos2> { (i0..=i1).filter_map(|i| f(at(i)).map(|v| Pos2::new(x_of(i), y(v)))).collect() };
+    let (teal, red) = (Color32::from_rgb(0x26, 0xa6, 0x9a), Color32::from_rgb(0xef, 0x53, 0x50));
+    clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.1)), Stroke::new(1.3, Color32::from_rgb(0x8e, 0x2f, 0x45)), 7.0, 6.0));
+    clip.extend(egui::Shape::dashed_line(&series(&|p| p.band.map(|b| b.2)), Stroke::new(1.3, Color32::from_rgb(0x2f, 0x7a, 0x46)), 7.0, 6.0));
+    // two-colour lines: each segment takes the colour of the bar it ends on
+    for i in (i0 + 1)..=i1 {
+        if let Some(v) = at(i).ln {
+            clip.line_segment([Pos2::new(x_of(i - 1), y(0.0)), Pos2::new(x_of(i), y(0.0))], Stroke::new(1.2, if v >= 0.0 { teal } else { red }));
+        }
+    }
+    clip.add(egui::Shape::line(series(&|p| p.ln), Stroke::new(1.5, Color32::from_rgb(0xc6, 0xff, 0x00))));
+    for i in (i0 + 1)..=i1 {
+        if let (Some(a), Some(b), Some(v)) = (at(i - 1).band, at(i).band, at(i).ln) {
+            clip.line_segment([Pos2::new(x_of(i - 1), y(a.0)), Pos2::new(x_of(i), y(b.0))], Stroke::new(2.4, if v >= b.0 { teal } else { red }));
+        }
+    }
 }
 
 fn merge(dst: &mut Vec<Candle>, new: Vec<Candle>) {
@@ -359,7 +453,7 @@ fn range_bars(m1: &[Candle], r: f64) -> Vec<Candle> {
     let mut out: Vec<Candle> = vec![];
     let Some(f) = m1.first() else { return out };
     let mut price = f.o;
-    let mut cur = Candle { t: f.t, e: f.e, o: price, h: price, l: price, c: price, done: false };
+    let mut cur = Candle { t: f.t, e: f.e, o: price, h: price, l: price, c: price, v: 0.0, done: false };
     let mut guard = 0u32;
     for k in m1 {
         let path = if k.c >= k.o { [k.o, k.l, k.h, k.c] } else { [k.o, k.h, k.l, k.c] };
@@ -377,7 +471,7 @@ fn range_bars(m1: &[Candle], r: f64) -> Vec<Candle> {
                         cur.done = true;
                         out.push(cur);
                         price = cap;
-                        cur = Candle { t: k.t, e: k.e, o: cap, h: cap, l: cap, c: cap, done: false };
+                        cur = Candle { t: k.t, e: k.e, o: cap, h: cap, l: cap, c: cap, v: 0.0, done: false };
                         continue;
                     }
                     price = target;
@@ -391,7 +485,7 @@ fn range_bars(m1: &[Candle], r: f64) -> Vec<Candle> {
                         cur.done = true;
                         out.push(cur);
                         price = cap;
-                        cur = Candle { t: k.t, e: k.e, o: cap, h: cap, l: cap, c: cap, done: false };
+                        cur = Candle { t: k.t, e: k.e, o: cap, h: cap, l: cap, c: cap, v: 0.0, done: false };
                         continue;
                     }
                     price = target;
@@ -451,7 +545,7 @@ fn rb_rows(query: &str) -> Result<Vec<(i64, Candle)>, String> {
     for r in arr {
         if let (Some(id), Some(t), Some(o), Some(h), Some(l), Some(c)) = (r["id"].as_i64(), jnum(&r["t"]), jnum(&r["o"]), jnum(&r["h"]), jnum(&r["l"]), jnum(&r["c"])) {
             let t = t as i64;
-            out.push((id, Candle { t, e: t + off(t), o, h, l, c, done: r["done"].as_bool().unwrap_or(false) }));
+            out.push((id, Candle { t, e: t + off(t), o, h, l, c, v: 0.0, done: r["done"].as_bool().unwrap_or(false) }));
         }
     }
     Ok(out)
@@ -528,9 +622,10 @@ fn agg_m1(m1: &[Candle], secs: i64, align: i64, weekly: bool) -> Vec<Candle> {
                 c.h = c.h.max(k.h);
                 c.l = c.l.min(k.l);
                 c.c = k.c;
+                c.v += k.v;
             } else {
                 let t0 = key * secs + woff;
-                out.push(Candle { t: t0, e: t0 + off(t0), o: k.o, h: k.h, l: k.l, c: k.c, done: true });
+                out.push(Candle { t: t0, e: t0 + off(t0), o: k.o, h: k.h, l: k.l, c: k.c, v: k.v, done: true });
                 last_key = key;
             }
         }
@@ -549,9 +644,10 @@ fn agg_m1(m1: &[Candle], secs: i64, align: i64, weekly: bool) -> Vec<Candle> {
             c.h = c.h.max(k.h);
             c.l = c.l.min(k.l);
             c.c = k.c;
+            c.v += k.v;
         } else {
             let e0 = key * secs + align * 3600 + woff;
-            out.push(Candle { t: k.t - (k.e - e0), e: e0, o: k.o, h: k.h, l: k.l, c: k.c, done: true });
+            out.push(Candle { t: k.t - (k.e - e0), e: e0, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v, done: true });
             last_key = key;
         }
     }
@@ -628,7 +724,7 @@ fn nt_apply(shared: &Arc<Mutex<Shared>>, sym: &str, tf: &str, htf_gran: Option<&
 
 /// NinjaTrader feed. The first chart window owns the NinjaTrader port and relays everything it accepts (127.0.0.1:7880) to the other
 /// chart windows, so every window can show futures. If the owner closes, another window takes the port over by itself.
-/// Wire format, one JSON object per line: {"sym":"NQ","reset":true,"bars":[[unix_utc_open,o,h,l,c],...]} (history, then one-bar updates);
+/// Wire format, one JSON object per line: {"sym":"NQ","reset":true,"bars":[[unix_utc_open,o,h,l,c,volume(optional)],...]} (history, then one-bar updates);
 /// the relay adds {"sym":"NQ","gone":true} when NinjaTrader drops a symbol.
 static RELAY: Mutex<Vec<mpsc::Sender<Arc<String>>>> = Mutex::new(Vec::new()); // one writer queue per joined window
 
@@ -656,7 +752,7 @@ fn relay_attach(shared: &Arc<Mutex<Shared>>, mut st: std::net::TcpStream) {
             for (is_d, src) in [(false, s.nt.get(sym)), (true, s.nt_d.get(sym))] {
                 let Some(v) = src else { continue };
                 for (k, chunk) in v.chunks(20000).enumerate() {
-                    let bars: Vec<serde_json::Value> = chunk.iter().map(|c| serde_json::json!([c.t, c.o, c.h, c.l, c.c])).collect();
+                    let bars: Vec<serde_json::Value> = chunk.iter().map(|c| serde_json::json!([c.t, c.o, c.h, c.l, c.c, c.v])).collect();
                     let mut o = serde_json::json!({ "sym": raw, "bars": bars });
                     if k == 0 {
                         o["reset"] = serde_json::json!(true);
@@ -678,7 +774,7 @@ fn relay_attach(shared: &Arc<Mutex<Shared>>, mut st: std::net::TcpStream) {
             let raw = s.nt_owner.get(sym).cloned().unwrap_or_else(|| sym.clone());
             if let Some(v) = s.nt_r.get(sym) {
                 for (k, chunk) in v.chunks(20000).enumerate() {
-                    let bars: Vec<serde_json::Value> = chunk.iter().map(|c| serde_json::json!([c.t, c.o, c.h, c.l, c.c])).collect();
+                    let bars: Vec<serde_json::Value> = chunk.iter().map(|c| serde_json::json!([c.t, c.o, c.h, c.l, c.c, c.v])).collect();
                     let o = serde_json::json!({ "sym": raw, "tf": "R", "from": k * 20000, "bars": bars });
                     let _ = qtx.send(Arc::new(format!("{o}\n")));
                 }
@@ -718,7 +814,7 @@ fn nt_line(sh: &Arc<Mutex<Shared>>, tx: &mpsc::Sender<Req>, ctx: &egui::Context,
                 .filter_map(|b| {
                     let f = |i: usize| b.get(i).and_then(|x| x.as_f64());
                     let t = f(0)? as i64;
-                    Some(Candle { t, e: t + off(t), o: f(1)?, h: f(2)?, l: f(3)?, c: f(4)?, done: true })
+                    Some(Candle { t, e: t + off(t), o: f(1)?, h: f(2)?, l: f(3)?, c: f(4)?, v: f(5).unwrap_or(0.0), done: true })
                 })
                 .collect()
         })
@@ -1558,10 +1654,10 @@ fn cache_dir() -> PathBuf {
 fn cache_file(sym: &str, g: &str) -> PathBuf {
     cache_dir().join(format!("{sym}_{g}.bin"))
 }
-const REC: usize = 41; // t i64, o h l c f64, done u8
+const REC: usize = 49; // t i64, o h l c f64, done u8, v f64
 fn cache_load(sym: &str, g: &str) -> Vec<Candle> {
     let Ok(b) = std::fs::read(cache_file(sym, g)) else { return vec![] };
-    if b.len() < 8 || &b[..4] != b"EDC1" {
+    if b.len() < 8 || &b[..4] != b"EDC2" {
         return vec![];
     }
     let n = u32::from_le_bytes([b[4], b[5], b[6], b[7]]) as usize;
@@ -1573,14 +1669,14 @@ fn cache_load(sym: &str, g: &str) -> Vec<Candle> {
         .chunks_exact(REC)
         .map(|c| {
             let t = i64::from_le_bytes(c[0..8].try_into().unwrap());
-            Candle { t, e: t + off(t), o: f(c, 8), h: f(c, 16), l: f(c, 24), c: f(c, 32), done: c[40] != 0 }
+            Candle { t, e: t + off(t), o: f(c, 8), h: f(c, 16), l: f(c, 24), c: f(c, 32), v: f(c, 41), done: c[40] != 0 }
         })
         .collect()
 }
 fn cache_save(sym: &str, g: &str, cs: &[Candle]) {
     let _ = std::fs::create_dir_all(cache_dir());
     let mut b: Vec<u8> = Vec::with_capacity(8 + cs.len() * REC);
-    b.extend_from_slice(b"EDC1");
+    b.extend_from_slice(b"EDC2");
     b.extend_from_slice(&(cs.len() as u32).to_le_bytes());
     for c in cs {
         b.extend_from_slice(&c.t.to_le_bytes());
@@ -1588,6 +1684,7 @@ fn cache_save(sym: &str, g: &str, cs: &[Candle]) {
             b.extend_from_slice(&v.to_le_bytes());
         }
         b.push(c.done as u8);
+        b.extend_from_slice(&c.v.to_le_bytes());
     }
     let p = cache_file(sym, g);
     static SEQ: AtomicU64 = AtomicU64::new(0); // two threads can save the same series at once: never share a temp file
@@ -3737,12 +3834,15 @@ impl eframe::App for App {
             let ppp = ctx.pixels_per_point();
             let snapc = |v: f32| ((v * ppp).floor() + 0.5) / ppp; // centre of a physical pixel: 1px lines stay crisp
             let hair = 1.0 / ppp;
-            let plot = Rect::from_min_max(full.min, Pos2::new(full.max.x - AXIS_W, full.max.y - AXIS_H));
 
             let (cs, ds, m5, hb, ver) = {
                 let s = self.shared.lock().unwrap();
                 (s.main.clone(), s.daily.clone(), s.m5.clone(), s.htf.clone(), s.version)
             };
+            // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
+            let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
+            let entry_h = if entry_on { ((full.height() - AXIS_H) * 0.29).round() } else { 0.0 };
+            let plot = Rect::from_min_max(full.min, Pos2::new(full.max.x - AXIS_W, full.max.y - AXIS_H - entry_h));
             let mut cs = cs;
             // The view is kept as a bar INDEX. When a different series is swapped in without a view reset (saved candles replaced by NinjaTrader's longer
             // history, the oldest bars trimmed...), that index points at another time: the chart jumped weeks back. Keep the right edge on the same TIME instead
@@ -3795,7 +3895,7 @@ impl eframe::App for App {
                                 let t = l.t + secs0;
                                 let k = cs.len() - 1;
                                 cs[k].done = true;
-                                cs.push(Candle { t, e: t + off(t), o: l.c, h: l.c, l: l.c, c: l.c, done: false });
+                                cs.push(Candle { t, e: t + off(t), o: l.c, h: l.c, l: l.c, c: l.c, v: 0.0, done: false });
                             }
                             let k = cs.len() - 1;
                             cs[k].c = px;
@@ -4174,12 +4274,20 @@ impl eframe::App for App {
                         } else {
                             d.format("%H:%M").to_string()
                         };
-                        painter.text(Pos2::new(x, plot.bottom() + 6.0), Align2::CENTER_TOP, label, axis_font.clone(), AXIS_TXT);
+                        if entry_on {
+                            painter.line_segment([Pos2::new(x, plot.bottom()), Pos2::new(x, plot.bottom() + entry_h)], Stroke::new(hair, GRID));
+                        }
+                        painter.text(Pos2::new(x, plot.bottom() + entry_h + 6.0), Align2::CENTER_TOP, label, axis_font.clone(), AXIS_TXT);
                     }
                 }
                 i += every;
             }
             painter.rect_stroke(plot, 0.0, Stroke::new(hair, grid_col), egui::StrokeKind::Inside);
+            if entry_on && first_vis <= last_vis && last_vis < cs.len() {
+                let r = Rect::from_min_max(Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.bottom() + entry_h));
+                entry_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair);
+                painter.rect_stroke(r, 0.0, Stroke::new(hair, Color32::from_rgb(0x2b, 0x4a, 0x86)), egui::StrokeKind::Inside);
+            }
             let clip = painter.with_clip_rect(plot);
             let small = FontId::monospace(10.0);
             let tiny = FontId::monospace(9.0);
@@ -6006,7 +6114,7 @@ impl eframe::App for App {
                     let y = snapc(y_of(pr));
                     let col = Stroke::new(hair, Color32::from_rgb(120, 140, 175));
                     if x >= plot.left() && x <= plot.right() {
-                        painter.add(egui::Shape::dashed_line(&[Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())], col, 4.0, 4.0));
+                        painter.add(egui::Shape::dashed_line(&[Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom() + entry_h)], col, 4.0, 4.0));
                     }
                     if y >= plot.top() && y <= plot.bottom() {
                         painter.add(egui::Shape::dashed_line(&[Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], col, 4.0, 4.0));
@@ -6032,14 +6140,14 @@ impl eframe::App for App {
                         painter.add(egui::Shape::dashed_line(&[a, b], Stroke::new(hair, Color32::from_rgb(120, 140, 175).gamma_multiply(fa)), 4.0, 4.0));
                     };
                     dash(Pos2::new(plot.left(), snapc(pos.y)), Pos2::new(plot.right(), snapc(pos.y)));
-                    dash(Pos2::new(snapc(pos.x), plot.top()), Pos2::new(snapc(pos.x), plot.bottom()));
+                    dash(Pos2::new(snapc(pos.x), plot.top()), Pos2::new(snapc(pos.x), plot.bottom() + entry_h));
                     let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, pos.y - 10.0), Vec2::new(AXIS_W - 4.0, 20.0));
                     tag_box(&painter, r, tagc);
                     painter.text(r.center(), Align2::CENTER_CENTER, fmt_price(p_of(pos.y), step), FontId::monospace(13.0), wh);
                     let d = et(c.t);
                     let tl = if secs >= 86400 { d.format("%a %d %b %Y").to_string() } else { d.format("%a %d %b %Y  %H:%M").to_string() };
                     let tw = 150.0;
-                    let r = Rect::from_min_size(Pos2::new((pos.x - tw / 2.0).clamp(plot.left(), plot.right() - tw), plot.bottom() + 3.0), Vec2::new(tw, 20.0));
+                    let r = Rect::from_min_size(Pos2::new((pos.x - tw / 2.0).clamp(plot.left(), plot.right() - tw), plot.bottom() + entry_h + 3.0), Vec2::new(tw, 20.0));
                     tag_box(&painter, r, tagc);
                     painter.text(r.center(), Align2::CENTER_CENTER, tl, FontId::monospace(12.0), wh);
                 }
