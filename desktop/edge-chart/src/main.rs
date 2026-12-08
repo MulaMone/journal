@@ -2686,6 +2686,7 @@ struct NtSig {
     is_t: bool,
     stop: f64,
     end: usize,
+    hit: bool,
     wt: bool,
     cl: bool,
     br: bool, // bright arrow = with the 14/50 trend (M and T); against the trend it is dim
@@ -2730,11 +2731,13 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
                 continue;
             }
             let mut end = cs.len() - 1;
+            let mut was_hit = false;
             for j in t + 1..cs.len() {
                 let x = &cs[j];
                 let hit = if d > 0 { x.l <= stop } else { x.h >= stop };
                 if hit {
                     end = j;
+                    was_hit = true;
                     break;
                 }
             }
@@ -2746,7 +2749,7 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
                 _ => false,
             };
             let cl = false;
-            out.push(NtSig { i: t, d, is_t, stop, end, wt, cl, br: wt });
+            out.push(NtSig { i: t, d, is_t, stop, end, hit: was_hit, wt, cl, br: wt });
         }
     }
     out
@@ -5164,17 +5167,19 @@ impl eframe::App for App {
                     }
                 }
                 // M / T signals: arrow on the trigger bar (T indigo, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
-                // stop line (dashed, same colour) for the newest T and the newest M only, kept drawn to the newest bar even after the stop is hit, until the next one replaces it
+                // stop lines (dashed, same colour): bright = newest bright T and newest bright M, kept even after a hit until the next bright one;
+                // dim = every dim T / M, faded line until its stop is hit
                 {
                     let sigs = nt_signals(&cs, &ema_of(&closes, EMA_FAST), &ema_of(&closes, EMA_SLOW), swing_tk);
                     let fnt = FontId::monospace(11.0);
-                    for is_t in [true, false] {
-                        let Some(g) = sigs.iter().rev().find(|g| g.is_t == is_t && (!is_t || g.br)) else { continue };
+                    let bright = [true, false].into_iter().filter_map(|is_t| sigs.iter().rev().find(|g| g.is_t == is_t && g.br));
+                    for g in sigs.iter().filter(|g| !g.br && !g.hit).chain(bright) {
                         if n - 1 > g.i {
                             let y = y_of(g.stop);
                             let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of((n - 1) as f32).min(plot.right()));
                             if y >= plot.top() && y <= plot.bottom() && xb > xa {
-                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, rgb(if is_t { 0x5a4bff } else { 0xc878ff })));
+                                let base = if g.is_t { 0x5a4bffu32 } else { 0xc878ffu32 };
+                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, if g.br { rgb(base) } else { hexc(base, 0.3) }));
                             }
                         }
                     }
