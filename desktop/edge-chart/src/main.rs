@@ -3339,7 +3339,7 @@ impl App {
         if !plot.contains(p) {
             return None;
         }
-        let near = |g: &&(String, f32, f32)| (p.y - g.2).abs() <= 6.0 && p.x >= g.1 - 6.0;
+        let near = |g: &&(String, f32, f32)| (p.y - g.2).abs() <= if self.ray_sel.as_deref() == Some(g.0.as_str()) { 9.0 } else { 6.0 } && p.x >= g.1 - 6.0; // the selected ray's grip is 16px tall
         // the selected ray wins when rays sit close together
         self.ray_geo.iter().filter(near).find(|g| self.ray_sel.as_deref() == Some(g.0.as_str())).or_else(|| self.ray_geo.iter().rev().find(near)).map(|g| g.0.clone())
     }
@@ -5414,9 +5414,6 @@ impl eframe::App for App {
                     let st = Stroke::new(r.w as f32 + if hov.as_deref() == Some(r.id.as_str()) { 1.0 } else { 0.0 }, col);
                     let ys = snapc(y);
                     let sel = self.ray_sel.as_deref() == Some(r.id.as_str());
-                    if sel {
-                        clip.hline(xs..=plot.right(), ys, Stroke::new(r.w as f32 + 8.0, col.gamma_multiply(0.3)));
-                    }
                     match r.dash.as_str() {
                         "7 5" => dash_h(&clip, xs, plot.right(), ys, 7.0, 5.0, st),
                         "2 4" => dash_h(&clip, xs, plot.right(), ys, 2.0, 4.0, st),
@@ -5429,26 +5426,25 @@ impl eframe::App for App {
                         clip.circle_stroke(Pos2::new(x_start, ys), 4.0, Stroke::new(2.0, col));
                     }
                     if sel {
-                        for hx in [xs.max(plot.left() + 6.0), (xs + plot.right()) * 0.5] {
-                            let h = Rect::from_center_size(Pos2::new(hx, ys), Vec2::splat(12.0));
-                            clip.rect_filled(h, 0.0, BG);
-                            clip.hline(h.x_range(), h.top(), Stroke::new(2.0, Color32::WHITE));
-                            clip.hline(h.x_range(), h.bottom(), Stroke::new(2.0, Color32::WHITE));
-                            clip.vline(h.left(), h.y_range(), Stroke::new(2.0, Color32::WHITE));
-                            clip.vline(h.right(), h.y_range(), Stroke::new(2.0, Color32::WHITE));
+                        // handles in the ray's own colour: start dot and a grip in the middle
+                        if !r.ext && x_start >= plot.left() {
+                            clip.circle_filled(Pos2::new(x_start, ys), 6.0, BG);
+                            clip.circle_stroke(Pos2::new(x_start, ys), 6.0, Stroke::new(2.0, col));
+                        }
+                        if plot.right() - xs >= 56.0 {
+                            let gx = (xs + plot.right()) * 0.5;
+                            clip.rect_filled(Rect::from_center_size(Pos2::new(gx, ys), Vec2::new(38.0, 16.0)), 8.0, col);
+                            clip.rect_filled(Rect::from_center_size(Pos2::new(gx, ys), Vec2::new(34.0, 12.0)), 6.0, BG);
+                            for d in [-6.0f32, 0.0, 6.0] {
+                                clip.vline(gx + d, (ys - 4.0)..=(ys + 4.0), Stroke::new(1.5, col));
+                            }
                         }
                     }
                     if !r.txt.is_empty() {
-                        clip.text(if r.ta == "c" { Pos2::new((xs + plot.right()) * 0.5, ys - 6.0) } else { Pos2::new(plot.right() - 10.0, ys - 6.0) }, if r.ta == "c" { Align2::CENTER_BOTTOM } else { Align2::RIGHT_BOTTOM }, &r.txt, FontId::proportional(13.0), col);
+                        clip.text(if r.ta == "c" { Pos2::new((xs + plot.right()) * 0.5, ys - if sel { 12.0 } else { 6.0 }) } else { Pos2::new(plot.right() - 10.0, ys - if sel { 12.0 } else { 6.0 }) }, if r.ta == "c" { Align2::CENTER_BOTTOM } else { Align2::RIGHT_BOTTOM }, &r.txt, FontId::proportional(13.0), col);
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                     painter.rect_filled(tag, 2.0, col);
-                    if sel {
-                        painter.hline(tag.x_range(), tag.top(), Stroke::new(1.5, Color32::WHITE));
-                        painter.hline(tag.x_range(), tag.bottom(), Stroke::new(1.5, Color32::WHITE));
-                        painter.vline(tag.left(), tag.y_range(), Stroke::new(1.5, Color32::WHITE));
-                        painter.vline(tag.right(), tag.y_range(), Stroke::new(1.5, Color32::WHITE));
-                    }
                     painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), BG);
                     geo.push((r.id.clone(), xs, ys));
                 }

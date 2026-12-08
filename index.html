@@ -3312,15 +3312,21 @@ function edgeRaysAttach(o){
       x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();
       x.strokeStyle=r.col;x.fillStyle=r.col;x.lineWidth=(r.w||2)+(r===rHover||(rDrag&&rDrag.r===r)?1:0);
       var sel=r.id===rSel;
-      if(sel){x.save();x.globalAlpha=0.3;x.lineWidth=(r.w||2)+8;x.beginPath();x.moveTo(Math.max(a,0),y);x.lineTo(pw,y);x.stroke();x.restore();}
       x.setLineDash(r.dash?r.dash.split(" ").map(Number):[]);
       x.beginPath();x.moveTo(Math.max(a,0),y);x.lineTo(pw,y);x.stroke();x.setLineDash([]);
       if(!r.ext&&a>=0){x.fillStyle="#040d1a";x.beginPath();x.arc(a,y,4,0,6.2832);x.fill();x.lineWidth=2;x.stroke();}
-      if(sel){x.fillStyle="#040d1a";x.strokeStyle="#ffffff";x.lineWidth=2;[Math.max(a,6),(Math.max(a,0)+pw)/2].forEach(function(hx){x.fillRect(hx-6,y-6,12,12);x.strokeRect(hx-6,y-6,12,12);});}
-      if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-6);}
+      if(sel){ // handles in the ray's own colour: start dot and a grip in the middle
+        x.fillStyle="#040d1a";x.strokeStyle=r.col;x.lineWidth=2;
+        if(!r.ext&&a>=0){x.beginPath();x.arc(a,y,6,0,6.2832);x.fill();x.stroke();}
+        if(pw-Math.max(a,0)>=56){ // too short for a grip beside the dot: dot only
+          var gx=(Math.max(a,0)+pw)/2;
+          x.beginPath();x.moveTo(gx-11,y-8);x.arc(gx+11,y,8,-1.5708,1.5708);x.arc(gx-11,y,8,1.5708,4.7124);x.closePath();x.fill();x.stroke();
+          x.lineWidth=1.5;x.beginPath();[-6,0,6].forEach(function(d){x.moveTo(gx+d,y-4);x.lineTo(gx+d,y+4);});x.stroke();
+        }
+      }
+      if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-(sel?12:6));}
       x.restore();
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
-      if(sel){x.strokeStyle="#ffffff";x.lineWidth=1.5;x.strokeRect(pw+0.75,y-8.25,aw-1.5,16.5);}
       x.fillStyle="#040d1a";x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
     });
   }
@@ -3331,7 +3337,7 @@ function edgeRaysAttach(o){
     for(var i=list.length-1;i>=0;i--){
       var r=list[i],y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
       var a=rayX(r);if(y==null||a==null) continue;
-      if(Math.abs(cy-y)<=tol&&cy<=ph&&cx>=Math.max(a,0)-tol&&cx<=pw) return r;
+      if(Math.abs(cy-y)<=(r.id===rSel?Math.max(tol,9):tol)&&cy<=ph&&cx>=Math.max(a,0)-tol&&cx<=pw) return r;
     }
     return null;
   }
