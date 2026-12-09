@@ -3346,7 +3346,7 @@ struct App {
     link_peers: HashMap<String, std::time::Instant>,
     link_last: Option<(i64, i64)>,  // last shared visible time range (unix secs)
     link_xh_rng: bool,              // the linked crosshair comes from a 400R chart
-    link_src: bool,                 // it came from a 400R chart (400R and timeframe charts never move each other)
+    link_src: String,               // timeframe link_last came from: only the SAME timeframe scrolls / zooms together
     link_sent: std::time::Instant,
     link_xh_sent: bool,
     link_xh: Option<(i64, f64, std::time::Instant)>, // other window's crosshair: time, price
@@ -3449,7 +3449,7 @@ impl App {
             link_g: None,
             link_peers: HashMap::new(),
             link_last: None,
-            link_src: false,
+            link_src: String::new(),
             link_xh_rng: false,
             link_sent: std::time::Instant::now(),
             link_xh: None,
@@ -4153,7 +4153,7 @@ impl eframe::App for App {
                         ui.separator();
                         let col = self.link_g.map(|g| LINK_COLORS[g]).map(|(r, g, b)| Color32::from_rgb(r, g, b));
                         let txt = egui::RichText::new("LINK").color(col.unwrap_or(Color32::from_rgb(140, 150, 170)));
-                        if ui.selectable_label(col.is_some(), txt).on_hover_text("Link charts: windows with the same colour share zoom, scroll and crosshair").clicked() {
+                        if ui.selectable_label(col.is_some(), txt).on_hover_text("Link charts: same colour shares the crosshair; the same timeframe also zooms and scrolls together").clicked() {
                             self.link_g = match self.link_g { None => Some(0), Some(g) if g + 1 < LINK_COLORS.len() => Some(g + 1), _ => None };
                             self.link_last = None;
                             self.link_xh = None;
@@ -4348,8 +4348,8 @@ impl eframe::App for App {
             };
             let mut apply_range = |app: &mut App, from: i64, to: i64| {
                 let (lf, lt) = (t_to_l(from as f64), t_to_l(to as f64));
-                if app.link_src != (app.tf == "400R") {
-                    return; // their bars span very different times: like the web chart, 400R scrolls and zooms on its own
+                if app.link_src != app.tf {
+                    return; // another timeframe's time span would turn this chart into giant or crushed candles (crosshair stays shared)
                 }
                 if lt > lf + 0.5 {
                     app.zoom_t = None;
@@ -4383,11 +4383,11 @@ impl eframe::App for App {
                         if self.link_g.is_none() || v["g"].as_u64().map(|g| g as usize) != self.link_g { continue; }
                         match t {
                             "range" => {
-                                let rng = v["rng"].as_bool() == Some(true);
-                                if rng != (self.tf == "400R") { continue; }
+                                let tf = v["tf"].as_str().unwrap_or("");
+                                if tf != self.tf { continue; }
                                 if let (Some(f), Some(to)) = (v["from"].as_i64(), v["to"].as_i64()) {
                                     got_range = Some((f, to));
-                                    self.link_src = rng;
+                                    self.link_src = tf.to_string();
                                 }
                             }
                             "xh" => {
@@ -4559,9 +4559,9 @@ impl eframe::App for App {
                     if got_range.is_none() {
                         let (a, b) = (l_to_t((self.right_idx - plot.width() / self.spacing) as f64) as i64, l_to_t(self.right_idx as f64) as i64);
                         self.link_last = Some((a, b));
-                        self.link_src = self.tf == "400R";
+                        self.link_src = self.tf.to_string();
                         self.link_sent = std::time::Instant::now();
-                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"range\",\"from\":{},\"to\":{},\"rng\":{}}}", self.link_id, g, a, b, self.link_src));
+                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"range\",\"from\":{},\"to\":{},\"tf\":\"{}\"}}", self.link_id, g, a, b, self.link_src));
                     }
                 }
             }

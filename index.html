@@ -9518,9 +9518,17 @@ var _edgePeers={},_edgeAlive=0;
 function edgePeerCount(){var n=0,now=Date.now();for(var k in _edgePeers){if(now-_edgePeers[k]<6000)n++;else delete _edgePeers[k];}return n;}
 function edgeLinkVis(){var b=window._edgeLkBtn;if(!b)return;b.style.display=(window._edgeDetached||edgePeerCount()>0)?"":"none";}
 var _edgeLinkBC=null,_edgeLinkId=Math.random().toString(36).slice(2),_edgeLinkCur=null;
-// Linked charts (desktop app): zoom/scroll in one chart window is mirrored to the others by visible TIME range.
-function edgeLinkRecenter(){window._edgeLinkLast=null;try{if(_edgeLinkCur&&_edgeLinkBC&&State.chart_link){_edgeLinkCur.mute(900);_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"recenter"});}}catch(e){_dbg(e);}}
-function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
+// Linked charts (desktop app): the crosshair is shared by every linked window; zoom/scroll only between windows on the SAME
+// timeframe (another timeframe's time span would turn this chart into a few giant candles or a crushed smear).
+function edgeLinkRecenter(){window._edgeLinkLast=null;try{if(_edgeLinkCur&&_edgeLinkBC&&State.chart_link){_edgeLinkCur.mute(900);_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"recenter",k:_edgeLinkCur.key});}}catch(e){_dbg(e);}}
+function edgeLinkButton(){
+  var lkBtn=h("button",{className:"btn",title:"Link with the other chart windows","aria-label":"Link charts"});
+  var paintLk=function(){var g=State.chart_link||null;lkBtn.textContent="\u26D3";lkBtn.style.cssText="padding:6px 7px;"+(g?"border-color:"+g+";color:"+g+";":"border-color:var(--border);color:var(--text3);");lkBtn.title=g?"Linked: charts with this same colour share the crosshair; the same timeframe also scrolls and zooms together. Click to change colour or unlink.":"Not linked. Click to link with the other charts.";edgeLinkVis();};
+  window._edgeLkBtn=lkBtn;paintLk();
+  lkBtn.addEventListener("click",function(){var g=State.chart_link||null;var i=g?EDGE_LINK_COLORS.indexOf(g):-1;State.chart_link=(i<0)?EDGE_LINK_COLORS[0]:(i+1<EDGE_LINK_COLORS.length?EDGE_LINK_COLORS[i+1]:false);paintLk();});
+  return lkBtn;
+}
+function edgeChartLink(chart,chartDiv,per,getC,sym,getS,key){
   if(!(window._edgeDesktop||window._edgeDetached)||typeof BroadcastChannel==="undefined") return;
   try{
     if(!_edgeLinkBC){
@@ -9549,7 +9557,7 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
     function lt(l){var c=getC(),n=c.length;if(!n)return null;if(l<=0)return c[0].time+l*per;if(l>=n-1)return c[n-1].time+(l-(n-1))*per;var i=Math.floor(l);return c[i].time+(l-i)*(c[i+1].time-c[i].time);}
     function cur(){try{var lr=ts.getVisibleLogicalRange();if(!lr)return null;return {from:lt(lr.from),to:lt(lr.to)};}catch(e){return null;}}
     function ok(r){return !!r&&typeof r.from==="number"&&typeof r.to==="number"&&r.to>r.from;}
-    function send(r){window._edgeLinkLast={g:grp(),from:r.from,to:r.to};try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:grp(),t:"range",from:r.from,to:r.to});}catch(e){_dbg(e);}}
+    function send(r){window._edgeLinkLast={g:grp(),k:key,from:r.from,to:r.to};try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:grp(),t:"range",k:key,from:r.from,to:r.to});}catch(e){_dbg(e);}}
     function onChange(){
       if(!alive()||!linkOn()||Date.now()<muteUntil||Date.now()>userUntil) return;
       var r=cur();if(!ok(r)) return;
@@ -9563,13 +9571,13 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
     
     chartDiv.addEventListener("mouseleave",function(){hover=false;xhPend=null;lastLocal=0;if(xhOn){xhOn=false;try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:grp(),t:"xhc"});}catch(e){}}},{passive:true});
     var xhLast=0,xhTrail=0;
-    function xhSend(){xhTrail=0;if(!xhPend||!alive()||!linkOn()) return;xhLast=Date.now();xhOn=true;window._edgeXhLast={time:xhPend.time,price:xhPend.price,sym:sym,at:xhLast};try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:grp(),t:"xh",time:xhPend.time,price:xhPend.price,sym:sym});}catch(e){}xhPend=null;}
+    function xhSend(){xhTrail=0;if(!xhPend||!alive()||!linkOn()) return;xhLast=Date.now();xhOn=true;window._edgeXhLast={k:key,time:xhPend.time,price:xhPend.price,sym:sym,at:xhLast};try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:grp(),t:"xh",k:key,time:xhPend.time,price:xhPend.price,sym:sym});}catch(e){}xhPend=null;}
     chart.subscribeCrosshairMove(function(p){
       // only a real pointer move on THIS chart counts (sourceEvent): our own setCrosshairPosition() calls carry none, so they can never echo back or block the next incoming position
       if(!p||!p.sourceEvent||!p.point||!alive()||!linkOn()||window._xhairOff) return;
       hover=true;lastLocal=Date.now();
       if(_chartLive&&_chartLive.xhHide&&_chartLive.chart===chart) _chartLive.xhHide(); // this chart is being hovered itself: drop the linked overlay
-      var pt=p.time;if(pt==null&&typeof p.logical==="number") pt=lt(p.logical); // empty space right of the last candle has no bar time: use the extrapolated one, like the native crosshair
+      var pt=p.time;if(pt==null&&typeof p.logical==="number") pt=(key==="400R"&&p.logical>0)?Math.floor(Date.now()/1000)-etOffsetHoursAt(Date.now())*3600:lt(p.logical); // empty space right of the last candle has no bar time: extrapolate, except on range bars where it just means "now"
       if(pt==null) return;
       var S=getS&&getS(),pr=null,ep=chartDiv.querySelector("canvas.entry-pane");try{if(S&&!(ep&&p.point.y>ep.offsetTop))pr=S.coordinateToPrice(p.point.y);}catch(e){}
       xhPend={time:pt,price:pr};
@@ -9585,8 +9593,10 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
       if(m.t==="xh"){
         if(Date.now()-lastLocal<120||!getS||typeof m.time!=="number") return;
         var c2=getC();if(!c2.length||!_chartLive||!_chartLive.xhLink) return;
-        var lg2=tl(m.time);if(lg2==null) return;
-        _chartLive.xhLink(m.time,lg2,(typeof m.price==="number")?m.price:null);
+        var tm2=m.time;
+        if((m.k==="400R")!==(key==="400R")&&tm2>=c2[0].time){var a2=0,b2=c2.length;while(b2-a2>1){var m2=(a2+b2)>>1;if(c2[m2].time<=tm2)a2=m2;else b2=m2;}tm2=c2[a2].time;} // 400R <-> timeframe: sit on the candle that was trading then
+        var lg2=tl(tm2);if(lg2==null) return;
+        _chartLive.xhLink(tm2,lg2,(typeof m.price==="number")?m.price:null);
         return;
       }
       if(m.t==="xhoff"){
@@ -9594,19 +9604,19 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
         return;
       }
       if(m.t==="xhc"){if(Date.now()-lastLocal<120) return;xhMute=Date.now()+60;try{chart.clearCrosshairPosition();if(_chartLive.xhHide) _chartLive.xhHide();}catch(e){}return;}
-      if(m.t==="recenter"){muteUntil=Date.now()+900;if(_chartLive&&_chartLive.recenter)_chartLive.recenter();return;}
-      if(m.t!=="range"||typeof m.from!=="number"||typeof m.to!=="number") return;
-      window._edgeLinkLast={g:grp(),from:m.from,to:m.to};var r0=cur();
+      if(m.t==="recenter"){if(m.k!==key) return;window._edgeLinkLast=null;muteUntil=Date.now()+900;if(_chartLive&&_chartLive.recenter)_chartLive.recenter();return;}
+      if(m.t!=="range"||m.k!==key||typeof m.from!=="number"||typeof m.to!=="number") return;
+      window._edgeLinkLast={g:grp(),k:key,from:m.from,to:m.to};var r0=cur();
       if(ok(r0)){var tol=Math.max((r0.to-r0.from)*0.005,per||0);if(Math.abs(r0.from-m.from)<=tol&&Math.abs(r0.to-m.to)<=tol) return;}
       muteUntil=Date.now()+400;
       _chartLive.moved=true;_chartKeepView=null;
       try{var lf=tl(m.from),lto=tl(m.to);if(lf!=null&&lto!=null&&lto>lf){ts.setVisibleLogicalRange({from:lf,to:lto});var tok=++applyTok;setTimeout(function(){try{if(tok!==applyTok||!alive())return;var q=ts.getVisibleLogicalRange();if(q&&(Math.abs(q.from-lf)>0.6||Math.abs(q.to-lto)>0.6)){muteUntil=Date.now()+400;ts.setVisibleLogicalRange({from:lf,to:lto});}}catch(e){_dbg(e);}},120);}}catch(e){_dbg(e);}
-    },mute:function(ms){muteUntil=Date.now()+ms;},cur:cur};
+    },mute:function(ms){muteUntil=Date.now()+ms;},cur:cur,key:key};
     // Every rebuild of the chart (live refresh, retry, history load) resets the view to its default: put the shared range back
-    if(linkOn()&&window._edgeLinkLast&&window._edgeLinkLast.g===grp()){
+    if(linkOn()&&window._edgeLinkLast&&window._edgeLinkLast.g===grp()&&window._edgeLinkLast.k===key){
       [0,350,1000,2200].forEach(function(d){setTimeout(function(){
         var L=window._edgeLinkLast;
-        if(!L||!alive()||!linkOn()||L.g!==grp()||Date.now()<userUntil) return;
+        if(!L||!alive()||!linkOn()||L.g!==grp()||L.k!==key||Date.now()<userUntil) return;
         var lf=tl(L.from),lto=tl(L.to);if(lf==null||lto==null||!(lto>lf)) return;
         var q=ts.getVisibleLogicalRange();if(q&&Math.abs(q.from-lf)<0.6&&Math.abs(q.to-lto)<0.6) return;
         muteUntil=Date.now()+400;_chartLive.moved=true;_chartKeepView=null;
@@ -9618,7 +9628,7 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS){
     var wd=setInterval(function(){
       if(!alive()){clearInterval(wd);return;}
       var L=window._edgeLinkLast;
-      if(!linkOn()||!L||L.g!==grp()||Date.now()<userUntil+150||Date.now()<muteUntil) return;
+      if(!linkOn()||!L||L.g!==grp()||L.k!==key||Date.now()<userUntil+150||Date.now()<muteUntil) return;
       var lf=tl(L.from),lto=tl(L.to);if(lf==null||lto==null||!(lto>lf)) return;
       var q=ts.getVisibleLogicalRange();if(!q||(Math.abs(q.from-lf)<0.6&&Math.abs(q.to-lto)<0.6)) return;
       muteUntil=Date.now()+400;_chartLive.moved=true;_chartKeepView=null;
@@ -10133,6 +10143,7 @@ function rangeChartTab(){
     idb.addEventListener("click",function(){_chartKeepView=null;setIntraday(true);State.chart_interval="30m";render();});
     ctrl.appendChild(idb);
   }
+  if((window._edgeDesktop||window._edgeDetached)&&!useWheels){var lkR=edgeLinkButton();ctrl.appendChild(lkR);setTimeout(edgeLinkVis,0);}
   if(!useWheels)hrow.appendChild(ctrl);el.appendChild(hrow);
   var info=div("xs m");info.style.cssText="margin-bottom:8px;color:var(--text3);font-family:'Courier New',monospace;";info.style.display="none";el.appendChild(info);
   var chartDiv=div();chartDiv.id="chart-canvas-anchor";
@@ -10894,7 +10905,7 @@ function rangeChartTab(){
     try{oandaFeedOpen();edgeAlertsAttach(chart,series,chartDiv,"NQ","NAS100_USD",function(){return NaN;},function(){return null;},{ray:RAYS,dead:gone,gap:function(){var b=rayBasAll().NQ;return b&&typeof b.v==="number"?b.v:null;}});}catch(e){_dbg(e);}
     (function tagLoop(){if(gone()){try{RAYS.stop();}catch(e){}return;}try{ovTags();}catch(e){}try{RAYS.draw();}catch(e){}requestAnimationFrame(tagLoop);})(); // keep the EMA tag glued to its line while the price scale rescales / the view moves
     var dtL=0;
-    chartDiv.addEventListener("dblclick",function(e){if(chartDiv._rayTouch||(e.target&&e.target.closest&&e.target.closest(".zoom-bar")))return;var t=performance.now();if(t-dtL<600)return;dtL=t;recenter();});
+    chartDiv.addEventListener("dblclick",function(e){if(chartDiv._rayTouch||(e.target&&e.target.closest&&e.target.closest(".zoom-bar")))return;var t=performance.now();if(t-dtL<600)return;dtL=t;edgeLinkRecenter();recenter();});
     var tapT=0,tapX=0,tapY=0,dnOk=false,dnX=0,dnY=0,dnT=0;
     chartDiv.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"||!e.isPrimary){dnOk=false;return;}dnOk=true;dnX=e.clientX;dnY=e.clientY;dnT=performance.now();},{capture:true,passive:true});
     chartDiv.addEventListener("pointerup",function(e){if(!dnOk||e.pointerType==="mouse")return;dnOk=false;if(chartDiv._rayTouch){tapT=0;return;}var t=performance.now();if(Math.hypot(e.clientX-dnX,e.clientY-dnY)>10||t-dnT>350){tapT=0;return;}
@@ -10907,6 +10918,31 @@ function rangeChartTab(){
       var lbl=div();lbl.className="xh-price-lbl";
       lbl.style.cssText="position:absolute;right:0;top:0;display:none;text-align:center;border-radius:2px;padding:2px 4px;font-size:12px;font-weight:700;color:#fff;background:#4c525e;font-family:'Courier New',monospace;z-index:8;transform:translateY(-50%);white-space:nowrap;line-height:1.3;pointer-events:none;box-sizing:border-box;";
       chartDiv.appendChild(lbl);
+      // must run BEFORE this chart's own price-tag handler below: the link's handler hides the shared tag, ours then shows it
+      if(window._edgeDesktop||window._edgeDetached){ // linked windows: this chart shows the other window's pointer and sends its own
+        var lkV=div(),lkH=div(),lkT=div();
+        lkV.style.cssText="position:absolute;top:0;left:0;width:0;border-left:1px dashed rgba(165,176,200,.65);display:none;pointer-events:none;z-index:8;";
+        lkH.style.cssText="position:absolute;left:0;top:0;height:0;border-top:1px dashed rgba(165,176,200,.65);display:none;pointer-events:none;z-index:7;";
+        lkT.style.cssText="position:absolute;top:0;left:0;display:none;transform:translateX(-50%);border-radius:2px;padding:2px 6px;font-size:12px;font-weight:700;color:#fff;background:#4c525e;font-family:'Courier New',monospace;white-space:nowrap;pointer-events:none;z-index:8;line-height:1.3;";
+        chartDiv.appendChild(lkV);chartDiv.appendChild(lkH);chartDiv.appendChild(lkT);
+        _chartLive={chart:chart,moved:false,setXhair:setXhair,recenter:function(){recenter();},
+          xhHide:function(){lbl.style.display="none";lkV.style.display="none";lkH.style.display="none";lkT.style.display="none";},
+          xhLink:function(time,lg,pr){
+            try{
+              var ts=chart.timeScale(),pw=ts.width(),ph=chartDiv.clientHeight-ts.height(),x=ts.timeToCoordinate(time);
+              if(x==null) x=ts.logicalToCoordinate(Math.round(lg));
+              if(x==null||x<0||x>pw){lkV.style.display="none";lkT.style.display="none";}
+              else{lkV.style.left=Math.round(x)+"px";lkV.style.height=ph+"px";lkV.style.display="";
+                lkT.textContent=chart.options().localization.timeFormatter(time);lkT.style.display="";lkT.style.top=ph+"px";
+                var tw=lkT.offsetWidth/2;lkT.style.left=Math.max(tw,Math.min(pw-tw,Math.round(x)))+"px";}
+              var y=(typeof pr==="number")?series.priceToCoordinate(pr):null;
+              if(y==null||y<0||y>ph){lkH.style.display="none";lbl.style.display="none";}
+              else{lkH.style.top=Math.round(y)+"px";lkH.style.width=pw+"px";lkH.style.display="";
+                lbl.textContent=fmtP(pr);var w=chart.priceScale("right").width();if(w)lbl.style.width=w+"px";lbl.style.top=y+"px";lbl.style.display="";}
+            }catch(e){_dbg(e);}
+          }};
+        edgeChartLink(chart,chartDiv,300,function(){return RB;},"NQ",function(){return series;},"400R");
+      }
       chart.subscribeCrosshairMove(function(pm){
         if(window._xhairOff||!pm||!pm.point||pm.point.y==null){lbl.style.display="none";return;}
         var pr=series.coordinateToPrice(pm.point.y);if(pr==null){lbl.style.display="none";return;}
@@ -11451,11 +11487,7 @@ function chartTab(){
     ncBtn.addEventListener("click",function(){window.open(location.href.split("?")[0].split("#")[0]+"?detached=1&tab=chart&sym="+encodeURIComponent(sym)+"&tf="+encodeURIComponent(tf),"_blank");});
     ctrlRow.appendChild(ncBtn);
     }
-    var lkBtn=h("button",{className:"btn",title:"Link zoom and scroll with the other chart windows","aria-label":"Link charts"});
-    var paintLk=function(){var g=State.chart_link||null;lkBtn.textContent="\u26D3";lkBtn.style.cssText="padding:6px 7px;"+(g?"border-color:"+g+";color:"+g+";":"border-color:var(--border);color:var(--text3);");lkBtn.title=g?"Linked: charts with this same colour move together. Click to change colour or unlink.":"Not linked. Click to link with the other charts.";edgeLinkVis();};
-    window._edgeLkBtn=lkBtn;paintLk();
-    lkBtn.addEventListener("click",function(){var g=State.chart_link||null;var i=g?EDGE_LINK_COLORS.indexOf(g):-1;State.chart_link=(i<0)?EDGE_LINK_COLORS[0]:(i+1<EDGE_LINK_COLORS.length?EDGE_LINK_COLORS[i+1]:false);paintLk();});
-    ctrlRow.appendChild(lkBtn);
+    ctrlRow.appendChild(edgeLinkButton());
   }
   hrow.appendChild(ctrlRow);
   el.appendChild(hrow);
@@ -12259,7 +12291,7 @@ function chartTab(){
       ["wheel","mousedown","touchstart"].forEach(function(ev){
         chartDiv.addEventListener(ev,function(){if(_chartLive&&_chartLive.chart===chart){_chartLive.moved=true;_chartKeepView=null;}},{passive:true,capture:true});
       });
-      edgeChartLink(chart,chartDiv,periodSec,function(){return candles;},sym,function(){return series;});
+      edgeChartLink(chart,chartDiv,periodSec,function(){return candles;},sym,function(){return series;},tf);
 
       var series=chart.addCandlestickSeries({
         upColor:"#00e676",downColor:"#ff4444",
@@ -14851,7 +14883,7 @@ function expiryEvents(sym){
           try{if(State.chart_link&&_edgeLinkBC) _edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xhoff",off:!!window._xhairOff});}catch(e){} // linked windows turn the crosshair lines on/off together
           requestAnimationFrame(function(){
             setXhair(!window._xhairOff);
-            if(!window._xhairOff&&State.chart_link&&window._edgeXhLast&&Date.now()-window._edgeXhLast.at<5000){var X=window._edgeXhLast;try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xh",time:X.time,price:X.price,sym:X.sym});}catch(e){}} // lines back on: show the other chart's crosshair at the pointer now, no mouse move needed
+            if(!window._xhairOff&&State.chart_link&&window._edgeXhLast&&Date.now()-window._edgeXhLast.at<5000){var X=window._edgeXhLast;try{_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xh",k:X.k,time:X.time,price:X.price,sym:X.sym});}catch(e){}} // lines back on: show the other chart's crosshair at the pointer now, no mouse move needed
             if(window._xhairOff){try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}}
             placeChip();
           });
