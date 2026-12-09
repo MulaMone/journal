@@ -10373,11 +10373,11 @@ function rangeChartTab(){
   var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
-  var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,cloudRows=[];
+  var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,ntGoneAt=0,cloudRows=[];
   function ntRow(a,done){return {id:"n"+a[0],t:a[0],o:a[1],h:a[2],l:a[3],c:a[4],done:done};}
   function ntMerge(rows){if(!ntOn)return rows;var f=ntRows[0].t;return rows.filter(function(r){return +r.t<f;}).concat(ntRows);}
   function ntOff(){
-    if(!ntOn)return;ntOn=false;ntRows=[];if(liveCheckFn)liveCheckFn();
+    if(!ntOn)return;ntOn=false;ntGoneAt=Date.now();ntRows=[];if(liveCheckFn)liveCheckFn();
     clearInterval(timer);loadFresh(); // back to the cloud bars
   }
   function ntTake(j){
@@ -10388,6 +10388,7 @@ function rangeChartTab(){
       if(!j.all)return;
       ntRows=b.map(function(a,k){return ntRow(a,k<n-1);});
       var was=ntOn;ntOn=true;apply(cloudRows);
+      if(!was&&Date.now()-ntGoneAt>60000){try{chart.priceScale("right").applyOptions({autoScale:true});chart.timeScale().setVisibleLogicalRange({from:Math.max(0,RB.length-60),to:RB.length+8});}catch(e){_dbg(e);}}
       if(!was&&livePaintFn)livePaintFn("nt");
       return;
     }
@@ -10900,7 +10901,9 @@ function rangeChartTab(){
     }
     var gD=priorGroups(function(d){return d;}),gW=priorGroups(function(d){return Math.floor((d+3)/7);});
     function segData(gs,gi,fld){var g=gs[gi],d=g.idx.map(function(i){return {time:RB[i].time,value:g[fld]};});if(gi+1<gs.length)d.push({time:RB[gs[gi+1].idx[0]].time,value:g[fld]});return d;}
-    var sig=gD.length+"|"+gW.length;
+    // redraw them all when any period's bars or values change (e.g. NinjaTrader's bars replacing the cloud ones), not only when a period is added
+    function lvKey(gs){return gs.map(function(g,i){return g.c+","+g.h+","+g.l+","+RB[g.idx[0]].time+(i<gs.length-1?","+g.idx.length+","+RB[g.idx[g.idx.length-1]].time:"");}).join(";");}
+    var sig=lvKey(gD)+"|"+lvKey(gW);
     if(sig!==lvS.sig){
       lvS.d.concat(lvS.w).forEach(function(x){try{chart.removeSeries(x.s);}catch(e){}});lvS.d=[];lvS.w=[];lvS.sig=sig;
       [["w",gW,"PW",2],["d",gD,"PD",1]].forEach(function(t){
@@ -10915,7 +10918,7 @@ function rangeChartTab(){
         });
       });
     }else{ // same periods: only the newest one grows with new bars
-      lvS.d.concat(lvS.w).forEach(function(x){if(x.gi===x.g.length-1){try{x.s.setData(segData(x.g,x.gi,x.f));}catch(e){}}});
+      [["d",gD],["w",gW]].forEach(function(t){lvS[t[0]].forEach(function(x){if(x.gi===t[1].length-1){x.g=t[1];try{x.s.setData(segData(t[1],x.gi,x.f));}catch(e){}}});}); // with today's bar list, not the one from when the line was made
     }
     // session lines: WEEK / MONTH / ETH verticals + weekday names for the current week (same marks as the regular chart)
     sessMarks=[];dayLbl=[];
@@ -11177,12 +11180,12 @@ function rangeChartTab(){
     var same=RB.length===n0&&RB.every(function(b,i){var o=old[i];return b.id===o.id&&b.time===o.time&&b.open===o.open&&b.high===o.high&&b.low===o.low&&b.close===o.close&&b.done===o.done;});
     if(!same){
       series.setData(RB);
+      ovRefresh(); // first: lines and averages still holding the old bar times would throw the view position off
       if(vr){
         var shift=RB.length-n0; // on the newest bar: stay on it
         if(vr.to<n0-1){var i=Math.max(0,Math.floor(vr.to)),k=0;while(k<RB.length-1&&RB[k].raw<old[i].raw)k++;shift=k-i;} // scrolled back: the same moment stays in view
         ts.setVisibleLogicalRange({from:vr.from+shift,to:vr.to+shift});
       }
-      ovRefresh();
     }
     lastId=rows[rows.length-1].id;status(rows[rows.length-1],RB.length);
   }
