@@ -10375,7 +10375,7 @@ function rangeChartTab(){
   function barOf(r){
     var tm=tmap[r.id];
     if(tm===undefined){tm=etSec(+r.t);if(tm<=lastTime)tm=lastTime+1;tmap[r.id]=tm;lastTime=tm;}
-    var bar={id:r.id,time:tm,open:parseFloat(r.o),high:parseFloat(r.h),low:parseFloat(r.l),close:parseFloat(r.c),done:!!r.done};
+    var bar={id:r.id,raw:+r.t,time:tm,open:parseFloat(r.o),high:parseFloat(r.h),low:parseFloat(r.l),close:parseFloat(r.c),done:!!r.done};
     var k=idIdx[r.id];if(k===undefined){idIdx[r.id]=RB.length;RB.push(bar);}else{var ob=RB[k];if(ob.close!==bar.close||ob.high!==bar.high||ob.low!==bar.low)chgAt=Date.now();RB[k]=bar;}lastRawT=+r.t;
     return bar;
   }
@@ -11085,12 +11085,14 @@ function rangeChartTab(){
     if(gone()){clearInterval(timer);return;}
     if(document.hidden||!series) return;
     fetch(Q+"&id=gte."+Math.max(0,lastId)+"&order=id.asc&limit=200",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(rows){
-      if(gone()||!rows.length) return;
+      if(gone()) return;
+      if(!rows.length){if(lastId){clearInterval(timer);loadFresh();}return;}
+      // the row we were following is gone or now holds another bar: the stored bars were rewritten (NinjaTrader's own bars came in, or a contract roll), so load them all again
+      var k=idIdx[lastId];
+      if(rows[0].id!==lastId||(k!==undefined&&RB[k].raw!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
       rangeCacheMerge(rows);
-      var k=idIdx[lastId],cut=rows[0].id!==lastId&&k!==undefined&&!RB[k].done; // the forming row we held was deleted (contract roll): take it off the chart too
-      if(cut){RB.splice(k,1);idIdx={};RB.forEach(function(b,i){idIdx[b.id]=i;});}
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
-      if(dropGhosts()||cut)try{series.setData(RB);}catch(e){_dbg(e);}
+      if(dropGhosts())try{series.setData(RB);}catch(e){_dbg(e);}
       try{ovRefresh();}catch(e){_dbg(e);}
       status(rows[rows.length-1],Object.keys(tmap).length);failN=0;
     }).catch(function(e){_dbg(e);});
@@ -11106,7 +11108,7 @@ function rangeChartTab(){
       series.setData(RB);
       if(vr){
         var shift=RB.length-n0; // on the newest bar: stay on it
-        if(vr.to<n0-1){var i=Math.max(0,Math.floor(vr.to)),k=idIdx[old[i].id];if(k!==undefined)shift=k-i;} // scrolled back: same candles stay in view
+        if(vr.to<n0-1){var i=Math.max(0,Math.floor(vr.to)),k=0;while(k<RB.length-1&&RB[k].raw<old[i].raw)k++;shift=k-i;} // scrolled back: the same moment stays in view
         ts.setVisibleLogicalRange({from:vr.from+shift,to:vr.to+shift});
       }
       ovRefresh();

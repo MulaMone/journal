@@ -654,10 +654,13 @@ fn rb_poll(rows: &mut Vec<(i64, Candle)>) -> Result<bool, String> {
     let last_id = rows.last().map(|r| r.0);
     let new = rb_rows(&format!("id=gte.{}&order=id.asc&limit=200", last_id.unwrap_or(0)))?;
     let mut changed = false;
-    // the forming row we held was deleted (contract roll): take it off the chart too
-    if new.first().map_or(false, |n| Some(n.0) != last_id) && rows.last().map_or(false, |r| !r.1.done) {
-        rows.pop();
-        changed = true;
+    // the row we were following is gone or now holds another bar: the stored bars were rewritten (NinjaTrader's own bars came in,
+    // or a contract roll). Emptying the list makes the next tick load them all again; what is on screen stays until then.
+    if let Some(held) = rows.last() {
+        if new.first().map_or(true, |n| n.0 != held.0 || n.1.t != held.1.t) {
+            rows.clear();
+            return Ok(false);
+        }
     }
     for (id, c) in new {
         let last_id = rows.last().map(|r| r.0);
@@ -1691,7 +1694,7 @@ fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
                 continue;
             }
             let old = ray_read().bas.get(*sym).cloned();
-            if old.map_or(true, |o| (o.0 - gap).abs() > 0.5 && now_ms() - o.1 > 60_000) {
+            if old.map_or(true, |o| (o.0 - gap).abs() > 2.0 && now_ms() - o.1 > 60_000) {
                 let mut d = RayDb::default();
                 d.bas.insert(sym.to_string(), (gap, now_ms(), "nt".to_string()));
                 ray_commit(&d);
@@ -1858,8 +1861,14 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     const NT_GAP: Duration = Duration::from_millis(100);
     let mut nt_last = std::time::Instant::now() - Duration::from_secs(10);
     let mut nt_dirty = false;
+    // The CFD / Supabase refresh runs on the clock. It used to run only after 2 s with no message at all, and NinjaTrader's feed never
+    // goes quiet that long, so a CFD window froze for as long as NinjaTrader was streaming.
+    const POLL: Duration = Duration::from_secs(2);
+    let mut last_poll = std::time::Instant::now();
     loop {
-        match rx.recv_timeout(if nt_dirty { NT_GAP } else { Duration::from_secs(2) }) {
+        let due = !nt_active && last_poll.elapsed() >= POLL;
+        let wait = if nt_dirty { NT_GAP } else if nt_active { POLL } else { POLL.saturating_sub(last_poll.elapsed()) };
+        match if due { Err(mpsc::RecvTimeoutError::Timeout) } else { rx.recv_timeout(wait) } {
             Ok(Req::Load { sym, tf, htf, seq }) => {
                 if seq < shared.lock().unwrap().want {
                     continue; // a newer button press is waiting (or this is a late retry of an old view): never load it over the current one
@@ -2140,6 +2149,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 if nt_active {
                     continue; // NinjaTrader is the live source; no OANDA polling
                 }
+                last_poll = std::time::Instant::now();
                 tick += 1;
                 if let Some((sym, gran)) = &cur {
                     let al = align_for(sym);
@@ -5878,24 +5888,22 @@ impl eframe::App for App {
             let rtk = if self.sym == "BTC" { 0.01 } else { tick_size(&self.sym) };
             let rsnap = |p: f64| (p / rtk).round() * rtk;
             let mut ray_eat = false;
-            // rays live on futures prices. On a CFD chart add the futures->CFD gap: measured live when NinjaTrader is also feeding this symbol, else the last one measured.
+            // rays live on futures prices. On a CFD chart add the futures->CFD gap measured on the same closed minute (gap_poll), so a ray stays where it was
+            // put. Until one has been measured, take it once from the latest prices.
             let ray_bas: f64 = if src_nt || is_range { // the 400R chart is always on futures bars (NinjaTrader's or Supabase's), whatever feed the other charts use
                 0.0
+            } else if let Some(o) = self.rays.bas.get(&self.sym) {
+                o.0
             } else {
                 let live = {
                     let s = self.shared.lock().unwrap();
                     if s.force_cfd && s.nt_conns.get(&self.sym).copied().unwrap_or(0) > 0 { s.nt.get(&self.sym).and_then(|v| v.last()).map(|b| last.c - b.c) } else { None }
                 };
                 if let Some(b) = live {
-                    let old = self.rays.bas.get(&self.sym).cloned();
-                    if old.map_or(true, |o| (o.0 - b).abs() > 0.25 && now_ms() - o.1 > 5000) {
-                        self.rays.bas.insert(self.sym.clone(), (b, now_ms(), "nt".to_string()));
-                        self.rays_save();
-                    }
-                    b
-                } else {
-                    self.rays.bas.get(&self.sym).map_or(0.0, |o| o.0)
+                    self.rays.bas.insert(self.sym.clone(), (b, now_ms(), "nt".to_string()));
+                    self.rays_save();
                 }
+                live.unwrap_or(0.0)
             };
             self.ray_bas = ray_bas;
             if cs.len() > 0 && resp.secondary_clicked() {
