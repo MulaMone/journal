@@ -3345,6 +3345,7 @@ struct App {
     link_g: Option<usize>,          // colour group (None = unlinked)
     link_peers: HashMap<String, std::time::Instant>,
     link_last: Option<(i64, i64)>,  // last shared visible time range (unix secs)
+    link_src: (bool, bool, bool),   // who set it: (a 400R chart, it was on its newest bar, it scrolled sideways)
     link_sent: std::time::Instant,
     link_xh_sent: bool,
     link_xh: Option<(i64, f64, std::time::Instant)>, // other window's crosshair: time, price
@@ -3447,6 +3448,7 @@ impl App {
             link_g: None,
             link_peers: HashMap::new(),
             link_last: None,
+            link_src: (false, false, false),
             link_sent: std::time::Instant::now(),
             link_xh: None,
             link_xh_sent: false,
@@ -3985,9 +3987,9 @@ impl eframe::App for App {
                     self.bar_x = (self.bar_x - 300.0).max(0.0);
                 }
                 if over && ui.rect_contains_pointer(ui.max_rect()) {
-                    let d = ui.input(|i| i.smooth_scroll_delta.y);
+                    let d = ui.input(|i| i.smooth_scroll_delta.x + i.smooth_scroll_delta.y);
                     if d != 0.0 {
-                        self.bar_x = (self.bar_x - d).max(0.0); // plain mouse wheel over the toolbar scrolls it sideways
+                        self.bar_x = (self.bar_x - d).max(0.0); // wheel or trackpad swipe over the toolbar scrolls it sideways
                     }
                 }
                 let out = egui::ScrollArea::horizontal()
@@ -4344,7 +4346,20 @@ impl eframe::App for App {
             };
             let mut apply_range = |app: &mut App, from: i64, to: i64| {
                 let (lf, lt) = (t_to_l(from as f64), t_to_l(to as f64));
-                if lt > lf + 0.5 {
+                let (from_range, live, panned) = app.link_src;
+                if from_range != (app.tf == "400R") {
+                    // 400R and a timeframe chart: their bars span very different times, so each keeps its own zoom and only follows sideways scrolling
+                    if !panned {
+                        return;
+                    }
+                    app.zoom_t = None;
+                    app.fling = 0.0;
+                    if !live {
+                        app.right_idx = lt as f32;
+                    } else if app.right_idx < (n - 1) as f32 {
+                        app.right_idx = (n - 1) as f32 + default_view(&app.tf, app.intraday, &app.sym).1;
+                    }
+                } else if lt > lf + 0.5 {
                     app.zoom_t = None;
                     app.fling = 0.0;
                     app.spacing = ((plot.width() as f64 / (lt - lf)) as f32).clamp(3.0, 140.0);
@@ -4360,6 +4375,7 @@ impl eframe::App for App {
                 self.spacing = sp0;
                 self.right_idx = (n - 1) as f32 + gap0;
                 if let (Some(_), Some((f, t))) = (self.link_g, self.link_last) {
+                    self.link_src.2 = true; // keep the shared position even if the last change was a zoom
                     apply_range(self, f, t); // reload / timeframe switch keeps the shared view
                 }
             }
@@ -4376,7 +4392,11 @@ impl eframe::App for App {
                         if self.link_g.is_none() || v["g"].as_u64().map(|g| g as usize) != self.link_g { continue; }
                         match t {
                             "range" => {
-                                if let (Some(f), Some(to)) = (v["from"].as_i64(), v["to"].as_i64()) { got_range = Some((f, to)); }
+                                if let (Some(f), Some(to)) = (v["from"].as_i64(), v["to"].as_i64()) {
+                                    let panned = v["pan"].as_bool() == Some(true) || (got_range.is_some() && self.link_src.2); // several can land in one frame: a zoom after a scroll must not cancel it
+                                    got_range = Some((f, to));
+                                    self.link_src = (v["rng"].as_bool() == Some(true), v["live"].as_bool() == Some(true), panned);
+                                }
                             }
                             "xh" => {
                                 if let Some(tm) = v["time"].as_i64() { self.link_xh = Some((tm, v["price"].as_f64().unwrap_or(f64::NAN), std::time::Instant::now())); } // no price: vertical line only
@@ -4503,7 +4523,18 @@ impl eframe::App for App {
             }
             let mut axis_scroll = 0.0f32;
             if resp.hovered() {
-                let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+                // trackpad, like the web chart: swipe sideways pans, swipe up / down zooms, pinch zooms
+                let (swipe, scroll, pinch) = ctx.input(|i| (i.smooth_scroll_delta.x, i.smooth_scroll_delta.y, i.zoom_delta()));
+                if swipe != 0.0 {
+                    self.fling = 0.0;
+                    self.right_idx -= swipe * 2.0 / self.spacing; // x2: the web chart's pan speed
+                }
+                if pinch != 1.0 {
+                    let anchor = ctx.input(|i| i.pointer.hover_pos()).map(|p| p.x.min(plot.right())).unwrap_or(plot.right());
+                    self.fling = 0.0;
+                    let cur = self.zoom_t.map_or(self.spacing, |t| t.0);
+                    self.zoom_t = Some(((cur * pinch).clamp(3.0, 140.0), anchor));
+                }
                 let over_axis = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| p.x > plot.right());
                 if scroll != 0.0 && over_axis {
                     axis_scroll = scroll;
@@ -4514,6 +4545,7 @@ impl eframe::App for App {
                     self.zoom_t = Some(((cur * (scroll * 0.0025).exp()).clamp(3.0, 140.0), anchor));
                 }
             }
+            let panned = (self.right_idx - pre_ri).abs() > 1e-4; // drag, swipe, arrows, glide: read before the zoom step, which moves the right edge too
             if let Some((tgt, anchor)) = self.zoom_t {
                 let dt = ctx.input(|i| i.stable_dt).min(0.05);
                 let k = 1.0 - (-dt * 22.0).exp();
@@ -4535,8 +4567,9 @@ impl eframe::App for App {
                     if got_range.is_none() {
                         let (a, b) = (l_to_t((self.right_idx - plot.width() / self.spacing) as f64) as i64, l_to_t(self.right_idx as f64) as i64);
                         self.link_last = Some((a, b));
+                        self.link_src = (self.tf == "400R", self.right_idx >= (n - 1) as f32, panned);
                         self.link_sent = std::time::Instant::now();
-                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"range\",\"from\":{},\"to\":{}}}", self.link_id, g, a, b));
+                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"range\",\"from\":{},\"to\":{},\"rng\":{},\"live\":{},\"pan\":{}}}", self.link_id, g, a, b, self.link_src.0, self.link_src.1, self.link_src.2));
                     }
                 }
             }
@@ -5680,11 +5713,11 @@ impl eframe::App for App {
                     if line.len() >= 2 {
                         clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(col))));
                     }
-                    if let Some(Some(v)) = em.last() {
+                    if let Some(Some(v)) = em.last().filter(|_| len == EMA_SLOW) {
                         let (lx, ly) = (x_of((n - 1) as f32), y_of(*v));
                         if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
-                            let tag = if len == EMA_SLOW { "💸💲💰🛫".to_string() } else { format!("EMA {len}") };
-                            let tw = text_w(&painter, &tag, &small);
+                            let tag = "💸💲💰🛫";
+                            let tw = text_w(&painter, tag, &small);
                             let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                             clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                             clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(col));
@@ -5701,15 +5734,6 @@ impl eframe::App for App {
                         if let (Some(a), Some(b)) = (e8[i - 1], e8[i]) {
                             let col = if cs[i].c >= b { g8 } else { r8 };
                             clip.line_segment([Pos2::new(x_of((i - 1) as f32), y_of(a)), Pos2::new(x_of(i as f32), y_of(b))], Stroke::new(2.0, rgb(col)));
-                        }
-                    }
-                    if let Some(Some(v)) = e8.last() {
-                        let (lx, ly) = (x_of((n - 1) as f32), y_of(*v));
-                        if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
-                            let tw = text_w(&painter, "EMA 8", &small);
-                            let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
-                            clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
-                            clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, "EMA 8", small.clone(), rgb(if cs[n - 1].c >= *v { g8 } else { r8 }));
                         }
                     }
                 }
