@@ -2948,14 +2948,20 @@ fn nt_pressure(cs: &[Candle], eps: f64) -> (Option<usize>, Option<usize>) {
     while n > 0 && !cs[n - 1].done {
         n -= 1;
     }
+    let sw = nt_swing(cs, 2, eps);
     let side = |is_high: bool| {
         let mut cur: Option<usize> = None;
+        // a star made on this side (the bar its 2nd holding candle closes) also removes the pressure
+        let made: Vec<usize> = if is_high { sw.2.iter().map(|k| k + 2).collect() } else { sw.3.iter().map(|k| k + 2).collect() };
         for j in 1..cs.len() {
             if let Some(i) = cur {
                 let v = if is_high { cs[i].h } else { cs[i].l };
                 if nt_through(&cs[j], is_high, v, eps) {
                     cur = None;
                 }
+            }
+            if made.contains(&j) {
+                cur = None;
             }
             if j >= n {
                 continue;

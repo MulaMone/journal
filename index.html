@@ -9656,7 +9656,7 @@ function tmbSwingsColumn(){
  const dash=(f,sup,y,col)=>ln(y,col,f?1:2,f?"2 4":"6 4",8,44)+ci(8,y,sup?2.2:3,col)+(sup?ci(8,y,4.6,col):"");
  const R="#ff2a2a",G="#1fe05a";
  const rows=[
-  ["Pressure",sv(ln(5,"#ffaaaa",3.5,"",0,16)+ln(5,"#c27095",2,"8 3 2 3",16,44)+ln(15,"#96ffbe",3.5,"",0,16)+ln(15,"#12a594",2,"8 3 2 3",16,44)),"1 candle behind. Stays until broken, replaced,<br>or a Nova / Supernova forms that side."],
+  ["Pressure",sv(ln(5,"#ffaaaa",3.5,"",0,16)+ln(5,"#c27095",2,"8 3 2 3",16,44)+ln(15,"#96ffbe",3.5,"",0,16)+ln(15,"#12a594",2,"8 3 2 3",16,44)),"1 candle behind. Stays until broken, replaced, or a<br>Nova / Supernova / star forms that side."],
   ["Nebula",sv(dash(true,false,5,"#ffaaaa")+dash(true,true,15,"#a33232")),"Still forming. Thin dotted, in the<br>color of what it would become."],
   ["Nova",sv(dash(false,false,5,"#ffaaaa")+dash(false,false,15,"#96ffbe")),"2 to 4 candles behind. Light, one circle.<br>Lasts one candle."],
   ["Supernova",sv(dash(false,true,5,"#a33232")+dash(false,true,15,"#0f8a4d")),"5+ candles behind. Dark, two circles.<br>Lasts one candle."],
@@ -10486,13 +10486,15 @@ function rangeChartTab(){
   }
   function ntBehind(cs,i,hi,eps){var k=0,j;for(j=i-1;j>=0;j--){if(!(hi?cs[j].high<cs[i].high-eps:cs[j].low>cs[i].low+eps))break;k++;}return k;} // bars in a row before i that are lower (higher for a low)
   function ntThrough(c,hi,v,eps){return hi?c.high>v+eps:c.low<v-eps;}
-  function ntPressure(cs,eps){ // Pressure = confirmed dash with exactly 1 bar behind. It stays until price trades through it, a newer one replaces it, or a Nova / Supernova forms on that side
+  function ntPressure(cs,eps){ // Pressure = confirmed dash with exactly 1 bar behind. It stays until price trades through it, a newer one replaces it, a Nova / Supernova forms on that side, or a star gets made on that side (the bar its 2nd holding candle closes)
     var n=cs.length;while(n>0&&!cs[n-1].done)n--;
-    var out={h:null,l:null};
+    var out={h:null,l:null},sw=ntSwing(cs,2,eps);
     [["h",true],["l",false]].forEach(function(s){
-      var hi=s[1],cur=null,j;
+      var hi=s[1],cur=null,j,made={};
+      (hi?sw.ph:sw.pl).forEach(function(k){made[k+2]=1;});
       for(j=1;j<cs.length;j++){
         if(cur!=null&&ntThrough(cs[j],hi,hi?cs[cur].high:cs[cur].low,eps))cur=null;
+        if(made[j])cur=null;
         if(j>=n)continue;
         var i=j-1,b=cs[i],nx=cs[j];
         if(!(hi?(nx.high<=b.high+eps&&nx.close<b.low):(nx.low>=b.low-eps&&nx.close>b.high)))continue;
