@@ -22360,7 +22360,18 @@ setTimeout(function(){try{layout();lists();}catch(e){}},800);
   if(!l)return;
   l.style.cursor='pointer';
   l.title='Open NinjaTrader';
-  l.addEventListener('click',function(){window.location.href='edgelaunch://nt';});
+  function go(){
+    var lk=document.getElementById('edge-lock');
+    if((lk&&lk.style.display!=='none')||document.getElementById('edge-signin'))return;
+    window.location.href='edgelaunch://nt';
+  }
+  l.addEventListener('click',go);
+  document.addEventListener('keydown',function(e){
+    if(!(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.repeat&&e.key==='Enter'))return;
+    var t=e.target,n=t&&t.tagName;
+    if(n==='INPUT'||n==='TEXTAREA'||n==='SELECT'||(t&&t.isContentEditable))return;
+    e.preventDefault();go();
+  },true);
 })();
 </script>
 </body>
