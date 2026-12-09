@@ -10118,7 +10118,7 @@ function rangeChartTab(){
   if(ic){shT.innerHTML=ic;shT.appendChild(document.createTextNode(" — 400R"));}else shT.textContent="NQ — 400R";
   sh.appendChild(shT);
   var tag=span("xs");tag.style.cssText="color:#ffbf00;letter-spacing:1px;";tag.textContent="DELAYED ~10 MIN";sh.appendChild(tag);
-  if(_rangeLive.on&&Date.now()-_rangeLive.t<180000){tag.textContent="\u25cf LIVE";tag.style.color="#00e676";}
+  if(_rangeLive.on&&Date.now()-_rangeLive.t<180000){tag.textContent="\u25cf LIVE";tag.style.color=_rangeLive.col||"#00e676";}
   hrow.appendChild(sh);
   var ctrl=div("row gap8");ctrl.style.flexWrap="wrap";ctrl.style.rowGap="8px";ctrl.style.marginLeft="auto";ctrl.style.justifyContent="flex-end";
   var SY=[["ES","#C8202F"],["NQ","#0996C7"],["DXY","#22c55e"],["CL","#3b82f6"],["GC","#fbbf24"],["NG","#3b82f6"],["BTC","#f7931a"]];
@@ -10372,6 +10372,62 @@ function rangeChartTab(){
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
+  // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
+  var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,cloudRows=[];
+  function ntRow(a,done){return {id:"n"+a[0],t:a[0],o:a[1],h:a[2],l:a[3],c:a[4],done:done};}
+  function ntMerge(rows){if(!ntOn)return rows;var f=ntRows[0].t;return rows.filter(function(r){return +r.t<f;}).concat(ntRows);}
+  function ntOff(){
+    if(!ntOn)return;ntOn=false;ntRows=[];if(liveCheckFn)liveCheckFn();
+    clearInterval(timer);loadFresh(); // back to the cloud bars
+  }
+  function ntTake(j){
+    var b=j.bars,n=b.length,i;
+    if(ntOn&&!j.all&&(j.gen||0)!==ntGen){ntGen=null;return;} // NinjaTrader rebuilt its bars (e.g. filled in after a reconnect): ask for all of them next
+    ntGen=j.gen||0;
+    if(!ntOn||j.all){
+      if(!j.all)return;
+      ntRows=b.map(function(a,k){return ntRow(a,k<n-1);});
+      var was=ntOn;ntOn=true;apply(cloudRows);
+      if(!was&&livePaintFn)livePaintFn("nt");
+      return;
+    }
+    var last=ntRows[ntRows.length-1],changed=[],grew=false;
+    for(i=0;i<n;i++){
+      var r=ntRow(b[i],i<n-1);
+      if(r.t===last.t){if(r.h!==last.h||r.l!==last.l||r.c!==last.c||r.done!==last.done){ntRows[ntRows.length-1]=r;changed.push(r);}}
+      else if(r.t>last.t){ntRows.push(r);changed.push(r);grew=true;}
+    }
+    if(!changed.length)return;
+    changed.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}});
+    ntOvDue=true;if(grew)ntOv=0; // lines and averages: at once on a new bar, else once a second
+    status(ntRows[ntRows.length-1],RB.length);
+  }
+  function ntTick(){
+    if(gone()){clearInterval(ntT);return;}
+    if(ntOvDue&&Date.now()-ntOv>1000){ntOvDue=false;ntOv=Date.now();try{ovRefresh();}catch(e){_dbg(e);}}
+    if(ntBusy||!series||document.hidden||Date.now()<ntNext)return;
+    ntBusy=true;
+    var ac=new AbortController(),to=setTimeout(function(){ac.abort();},3000);
+    fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(ntOn&&ntGen!=null?ntRows[ntRows.length-1].t:0),{signal:ac.signal,cache:"no-store"})
+      .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
+      .then(function(j){
+        if(gone())return;
+        if(!j.bars||!j.bars.length)return Promise.reject("empty");
+        ntFail=0;
+        if(j.age<=180){ntTake(j);return;}
+        // NinjaTrader has had no trade for 3 minutes (market closed, or its data feed dropped): keep its bars unless the cloud has moved past them
+        ntNext=Date.now()+10000;
+        return fetch(Q+"&order=id.desc&limit=1",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():[];}).catch(function(){return [];}).then(function(c){
+          if(gone())return;
+          if(c.length&&+c[0].t>j.bars[j.bars.length-1][0]+1)ntOff();else ntTake(j);
+        });
+      })
+      .catch(function(){ // NinjaTrader closed, or not this PC. One slow answer does not drop the live bars: three in a row do.
+        if(ntOn&&++ntFail<3){ntNext=Date.now()+1000;return;}
+        ntFail=0;ntNext=Date.now()+10000;if(!gone())ntOff();})
+      .then(function(){clearTimeout(to);ntBusy=false;});
+  }
+  var livePaintFn=null,liveCheckFn=null;
   function barOf(r){
     var tm=tmap[r.id];
     if(tm===undefined){tm=etSec(+r.t);if(tm<=lastTime)tm=lastTime+1;tmap[r.id]=tm;lastTime=tm;}
@@ -10681,9 +10737,9 @@ function rangeChartTab(){
       if(!pool[k])pool[k]=chart.addLineSeries({color:color,lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
       var d=[{time:RB[sg.a].time,value:sg.v}];if(sg.b>sg.a)d.push({time:RB[sg.b].time,value:sg.v});
       var st=color+(w||2);if(pool[k]._st!==st){pool[k].applyOptions({color:color,lineWidth:w||2});pool[k]._st=st;}
-      pool[k].setData(d);
+      var dk=d[0].time+"|"+(d[1]?d[1].time:"")+"|"+sg.v;if(pool[k]._d!==dk){pool[k]._d=dk;pool[k].setData(d);} // unchanged lines are left alone: redrawing them all took most of every refresh
     });
-    for(var k=segs.length;k<pool.length;k++)pool[k].setData([]);
+    for(var k=segs.length;k<pool.length;k++)if(pool[k]._d!==""){pool[k]._d="";pool[k].setData([]);}
   }
   function ovTags(){ // EMA names sit on the line at the last bar (like the 5m 20 / 5m 50 tags), not on the price axis
     if(!OV||!RB.length)return;
@@ -11021,14 +11077,27 @@ function rangeChartTab(){
     function clkPaint(){var d=Math.max(0,Math.floor(Date.now()/1000)-lastRawT),L=RB[RB.length-1];clk.style.display=(!L||Date.now()-chgAt>600000)?"none":"flex";if(!L)return;
       var tk=Math.max(0,Math.min(400,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk/4);bT.textContent=tk+"/400";bF.style.width=(tk/4)+"%";bP.textContent=pc+"%";
       bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
-    // header label: LIVE while TradingView minutes are arriving (nq_tv_min), otherwise the delayed feed
+    // header label: green LIVE while bars come from NinjaTrader (directly, or through the cloud), blue LIVE from TradingView minutes, otherwise the delayed feed
     var liveAt=0;
-    function livePaint(on){on=on&&!failed;_rangeLive={on:on,t:Date.now()};tag.textContent=on?"\u25cf LIVE":"DELAYED ~10 MIN";tag.style.color=on?"#00e676":"#ffbf00";}
-    function liveCheck(){liveAt=Date.now();fetch(SUPA_URL+"/rest/v1/nq_tv_min?select=received&order=t.desc&limit=1",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():[];}).then(function(j){livePaint(!!(j&&j[0])&&Date.now()/1000-j[0].received<180);}).catch(function(){livePaint(false);});}
+    function livePaint(src){
+      src=ntOn?"nt":(failed?"":src);
+      var col=src==="nt"?"#00e676":src==="tv"?"#4da3ff":"#ffbf00";
+      _rangeLive={on:!!src,col:col,t:Date.now()};tag.textContent=src?"\u25cf LIVE":"DELAYED ~10 MIN";tag.style.color=col;
+    }
+    function liveCheck(){
+      liveAt=Date.now();
+      function get(q){return fetch(SUPA_URL+"/rest/v1/"+q,{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():[];}).catch(function(){return [];});}
+      Promise.all([get("nq_tv_min?select=received&order=t.desc&limit=1"),get("range_bar_state?sym=eq.NQ_NT&rng=eq.400&select=last_updated")]).then(function(a){
+        var tv=a[0]&&a[0][0],nj=a[1]&&a[1][0];
+        livePaint(!!nj&&Date.now()-Number(nj.last_updated)<180000?"nt":!!tv&&Date.now()/1000-tv.received<180?"tv":"");
+      });
+    }
+    livePaintFn=livePaint;liveCheckFn=liveCheck;
     liveCheck();clkPaint();
     clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){}clkPaint();if(Date.now()-liveAt>15000)liveCheck();},500);
   }
   function build(rows){
+    cloudRows=rows;
     rows.forEach(barOf);dropGhosts();var bars=RB;
     chgAt=Date.now(); // the tick count / timer strip shows from the first paint (it was hidden until the forming bar next changed); it still hides after 10 min without a change
     chart=LightweightCharts.createChart(chartDiv,{
@@ -11080,12 +11149,13 @@ function rangeChartTab(){
     })();
     lastId=rows.length?rows[rows.length-1].id:0;
     status(rows[rows.length-1],n);
+    if(!isMobile())ntT=setInterval(ntTick,250);
   }
   function poll(){
     if(gone()){clearInterval(timer);return;}
-    if(document.hidden||!series) return;
+    if(document.hidden||!series||ntOn) return;
     fetch(Q+"&id=gte."+Math.max(0,lastId)+"&order=id.asc&limit=200",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(rows){
-      if(gone()) return;
+      if(gone()||ntOn) return;
       if(!rows.length){if(lastId){clearInterval(timer);loadFresh();}return;}
       // the row we were following is gone or now holds another bar: the stored bars were rewritten (NinjaTrader's own bars came in, or a contract roll), so load them all again
       var k=idIdx[lastId];
@@ -11100,6 +11170,7 @@ function rangeChartTab(){
   // Saved bars paint at once. Fresh ones go under them silently: the chart is only redrawn if something differs, and the view stays put.
   var failed=false;
   function apply(rows){
+    cloudRows=rows;rows=ntMerge(rows);
     var old=RB,n0=old.length,ts=chart.timeScale(),vr=ts.getVisibleLogicalRange();
     tmap={};idIdx={};RB=[];lastTime=0;
     rows.forEach(barOf);dropGhosts();
@@ -11126,7 +11197,7 @@ function rangeChartTab(){
       if(!rows.length){failed=true;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
       failed=false;
       if(series)apply(rows);else build(rows);
-      timer=setInterval(poll,3000);
+      clearInterval(timer);timer=setInterval(poll,3000);
     }).catch(function(e){
       _dbg(e);failed=true;if(gone()) return;
       setTimeout(function(){if(!gone())loadFresh();},5000);
