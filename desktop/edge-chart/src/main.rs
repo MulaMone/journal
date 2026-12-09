@@ -3345,7 +3345,8 @@ struct App {
     link_g: Option<usize>,          // colour group (None = unlinked)
     link_peers: HashMap<String, std::time::Instant>,
     link_last: Option<(i64, i64)>,  // last shared visible time range (unix secs)
-    link_src: (bool, bool, bool),   // who set it: (a 400R chart, it was on its newest bar, it scrolled sideways)
+    link_xh_rng: bool,              // the linked crosshair comes from a 400R chart
+    link_src: bool,                 // it came from a 400R chart (400R and timeframe charts never move each other)
     link_sent: std::time::Instant,
     link_xh_sent: bool,
     link_xh: Option<(i64, f64, std::time::Instant)>, // other window's crosshair: time, price
@@ -3448,7 +3449,8 @@ impl App {
             link_g: None,
             link_peers: HashMap::new(),
             link_last: None,
-            link_src: (false, false, false),
+            link_src: false,
+            link_xh_rng: false,
             link_sent: std::time::Instant::now(),
             link_xh: None,
             link_xh_sent: false,
@@ -4346,20 +4348,10 @@ impl eframe::App for App {
             };
             let mut apply_range = |app: &mut App, from: i64, to: i64| {
                 let (lf, lt) = (t_to_l(from as f64), t_to_l(to as f64));
-                let (from_range, live, panned) = app.link_src;
-                if from_range != (app.tf == "400R") {
-                    // 400R and a timeframe chart: their bars span very different times, so each keeps its own zoom and only follows sideways scrolling
-                    if !panned {
-                        return;
-                    }
-                    app.zoom_t = None;
-                    app.fling = 0.0;
-                    if !live {
-                        app.right_idx = lt as f32;
-                    } else if app.right_idx < (n - 1) as f32 {
-                        app.right_idx = (n - 1) as f32 + default_view(&app.tf, app.intraday, &app.sym).1;
-                    }
-                } else if lt > lf + 0.5 {
+                if app.link_src != (app.tf == "400R") {
+                    return; // their bars span very different times: like the web chart, 400R scrolls and zooms on its own
+                }
+                if lt > lf + 0.5 {
                     app.zoom_t = None;
                     app.fling = 0.0;
                     app.spacing = ((plot.width() as f64 / (lt - lf)) as f32).clamp(3.0, 140.0);
@@ -4375,7 +4367,6 @@ impl eframe::App for App {
                 self.spacing = sp0;
                 self.right_idx = (n - 1) as f32 + gap0;
                 if let (Some(_), Some((f, t))) = (self.link_g, self.link_last) {
-                    self.link_src.2 = true; // keep the shared position even if the last change was a zoom
                     apply_range(self, f, t); // reload / timeframe switch keeps the shared view
                 }
             }
@@ -4392,14 +4383,16 @@ impl eframe::App for App {
                         if self.link_g.is_none() || v["g"].as_u64().map(|g| g as usize) != self.link_g { continue; }
                         match t {
                             "range" => {
+                                let rng = v["rng"].as_bool() == Some(true);
+                                if rng != (self.tf == "400R") { continue; }
                                 if let (Some(f), Some(to)) = (v["from"].as_i64(), v["to"].as_i64()) {
-                                    let panned = v["pan"].as_bool() == Some(true) || (got_range.is_some() && self.link_src.2); // several can land in one frame: a zoom after a scroll must not cancel it
                                     got_range = Some((f, to));
-                                    self.link_src = (v["rng"].as_bool() == Some(true), v["live"].as_bool() == Some(true), panned);
+                                    self.link_src = rng;
                                 }
                             }
                             "xh" => {
                                 if let Some(tm) = v["time"].as_i64() { self.link_xh = Some((tm, v["price"].as_f64().unwrap_or(f64::NAN), std::time::Instant::now())); } // no price: vertical line only
+                                self.link_xh_rng = v["rng"].as_bool() == Some(true);
                             }
                             "xhc" => self.link_xh = None,
                             "xhoff" => {
@@ -4545,7 +4538,6 @@ impl eframe::App for App {
                     self.zoom_t = Some(((cur * (scroll * 0.0025).exp()).clamp(3.0, 140.0), anchor));
                 }
             }
-            let panned = (self.right_idx - pre_ri).abs() > 1e-4; // drag, swipe, arrows, glide: read before the zoom step, which moves the right edge too
             if let Some((tgt, anchor)) = self.zoom_t {
                 let dt = ctx.input(|i| i.stable_dt).min(0.05);
                 let k = 1.0 - (-dt * 22.0).exp();
@@ -4567,9 +4559,9 @@ impl eframe::App for App {
                     if got_range.is_none() {
                         let (a, b) = (l_to_t((self.right_idx - plot.width() / self.spacing) as f64) as i64, l_to_t(self.right_idx as f64) as i64);
                         self.link_last = Some((a, b));
-                        self.link_src = (self.tf == "400R", self.right_idx >= (n - 1) as f32, panned);
+                        self.link_src = self.tf == "400R";
                         self.link_sent = std::time::Instant::now();
-                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"range\",\"from\":{},\"to\":{},\"rng\":{},\"live\":{},\"pan\":{}}}", self.link_id, g, a, b, self.link_src.0, self.link_src.1, self.link_src.2));
+                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"range\",\"from\":{},\"to\":{},\"rng\":{}}}", self.link_id, g, a, b, self.link_src));
                     }
                 }
             }
@@ -6543,9 +6535,16 @@ impl eframe::App for App {
             if let Some(g) = self.link_g {
                 if hovering && !self.xh_off {
                     if let Some(pos) = resp.hover_pos() {
-                        let tm = l_to_t((ri - (plot.right() - pos.x) / sp) as f64) as i64;
+                        let l = (ri - (plot.right() - pos.x) / sp) as f64;
+                        let tm = if self.tf != "400R" {
+                            l_to_t(l) as i64
+                        } else if l > (n - 1) as f64 + 0.5 {
+                            SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) // right of the newest range bar is "now", not 5 minutes a slot
+                        } else {
+                            cs[l.round().max(0.0) as usize].t // the candle under the pointer
+                        };
                         let price = if pos.y <= plot.bottom() { p_of(pos.y).to_string() } else { "null".into() }; // the ENTRY pane has no price
-                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"xh\",\"time\":{},\"price\":{}}}", self.link_id, g, tm, price));
+                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"xh\",\"time\":{},\"price\":{},\"rng\":{}}}", self.link_id, g, tm, price, self.tf == "400R"));
                         self.link_xh = None;
                         self.link_xh_sent = true;
                     }
@@ -6556,7 +6555,11 @@ impl eframe::App for App {
             }
             if !hovering && !self.xh_off {
                 if let Some((tm, pr, _)) = self.link_xh {
-                    let x = snapc(x_of(t_to_l(tm as f64) as f32));
+                    let mut l = t_to_l(tm as f64);
+                    if self.link_xh_rng != (self.tf == "400R") {
+                        l = l.floor().min((n - 1) as f64); // 400R <-> timeframe: sit on the candle that was trading then (the newest one covers everything up to now)
+                    }
+                    let x = snapc(x_of(l as f32));
                     let y = snapc(y_of(pr));
                     let col = Stroke::new(hair, Color32::from_rgb(120, 140, 175));
                     if x >= plot.left() && x <= plot.right() {
