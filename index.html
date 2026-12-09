@@ -22363,7 +22363,27 @@ setTimeout(function(){try{layout();lists();}catch(e){}},800);
   function go(){
     var lk=document.getElementById('edge-lock');
     if((lk&&lk.style.display!=='none')||document.getElementById('edge-signin'))return;
+    toast();
     window.location.href='edgelaunch://nt';
+  }
+  function toast(){
+    try{
+      var old=document.getElementById('nt-launch-toast');if(old)old.remove();
+      if(!document.getElementById('nt-launch-toast-css')){
+        var st=document.createElement('style');st.id='nt-launch-toast-css';
+        st.textContent='@keyframes ntspin{to{transform:rotate(360deg)}}';
+        document.head.appendChild(st);
+      }
+      var r=l.getBoundingClientRect();
+      var t=document.createElement('div');t.id='nt-launch-toast';
+      t.style.cssText='position:fixed;z-index:9000;left:'+Math.round(r.left)+'px;top:'+Math.round(r.bottom+6)+'px;background:#0d1e38;border:1px solid #2a5099;border-radius:6px;padding:6px 10px;font-size:11px;color:#e8f0ff;font-family:inherit;display:flex;align-items:center;gap:7px;white-space:nowrap;pointer-events:none;transition:opacity .4s';
+      var sp=document.createElement('span');
+      sp.style.cssText='width:10px;height:10px;border:2px solid #1e3d73;border-top-color:#00d4d4;border-radius:50%;animation:ntspin .9s linear infinite;flex-shrink:0';
+      var tx=document.createElement('span');tx.textContent='Launching NinjaTrader\u2026';
+      t.appendChild(sp);t.appendChild(tx);document.body.appendChild(t);
+      setTimeout(function(){t.style.opacity='0';},9600);
+      setTimeout(function(){if(t.parentNode)t.remove();},10000);
+    }catch(e){}
   }
   l.addEventListener('click',go);
   document.addEventListener('keydown',function(e){
