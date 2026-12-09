@@ -22353,5 +22353,15 @@ setTimeout(function(){try{layout();lists();}catch(e){}},800);
 }catch(e){try{console.warn("EDGE trade panel failed to start",e);}catch(e2){}}
 })();
 </script>
+<script>
+(function(){
+  if(!(window.__TAURI_INTERNALS__||window.__TAURI__))return;
+  var l=document.querySelector('#topbar-left .logo-term');
+  if(!l)return;
+  l.style.cursor='pointer';
+  l.title='Open NinjaTrader';
+  l.addEventListener('click',function(){window.location.href='edgelaunch://nt';});
+})();
+</script>
 </body>
 </html>
