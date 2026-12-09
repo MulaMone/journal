@@ -3126,8 +3126,8 @@ fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool, kind: u8
     }
 }
 /// M / T trade signals on the 400R chart (same rules as the web chart), on closed bars only.
-/// M = 3 closes in a row the same way. T = weak 2-bar dash WITH the 14/50 trend (pivot with 2 higher bars before, next closed bar closes through its extreme).
-/// Same type + direction repeats only after an 8-bar lockout. Stop = trigger bar's other end -/+ 0.25, `end` = bar that hit it (or the newest bar while open).
+/// M = the 3rd close in a row the same way (once per run: the candle before the run is not the same colour). T = weak 2-bar dash (bright WITH the 14/50 trend; pivot with 2 higher bars before, next closed bar closes through its extreme).
+/// No lockout. Stop = trigger bar's other end -/+ 0.25, `end` = bar that hit it (or the newest bar while open).
 /// `wt` = with the trend (EMA14 vs EMA50 and close vs EMA50); `cl` = against-trend M that closes within 60 pts of the 50 (or past it) after a >250 pt move against it in the 10 bars before.
 struct NtSig {
     i: usize,
@@ -3145,7 +3145,6 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
         n -= 1;
     }
     let mut out = Vec::new();
-    let mut open = [[-1i64; 2]; 3]; // [M / T with trend / T against trend][short/long]
     for t in 60..n {
         let b = &cs[t];
         let i = t - 1;
@@ -3162,18 +3161,14 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
         if t_short {
             cand.push((-1, if dn { 1 } else { 2 }));
         }
-        if b.c > b.o && cs[t - 1].c > cs[t - 1].o && cs[t - 2].c > cs[t - 2].o {
+        if b.c > b.o && cs[t - 1].c > cs[t - 1].o && cs[t - 2].c > cs[t - 2].o && !(cs[t - 3].c > cs[t - 3].o) {
             cand.push((1, 0));
         }
-        if b.c < b.o && cs[t - 1].c < cs[t - 1].o && cs[t - 2].c < cs[t - 2].o {
+        if b.c < b.o && cs[t - 1].c < cs[t - 1].o && cs[t - 2].c < cs[t - 2].o && !(cs[t - 3].c < cs[t - 3].o) {
             cand.push((-1, 0));
         }
         for (d, kind) in cand {
             let is_t = kind != 0;
-            let slot = &mut open[kind as usize][(d > 0) as usize];
-            if (t as i64) <= *slot {
-                continue;
-            }
             let stop = if d > 0 { b.l - 0.25 } else { b.h + 0.25 };
             if (b.c - stop).abs() < 1.0 {
                 continue;
@@ -3187,7 +3182,6 @@ fn nt_signals(cs: &[Candle], e14: &[Option<f64>], e50: &[Option<f64>], eps: f64)
                     break;
                 }
             }
-            *slot = t as i64 + 8;
             let wt = match (e14[t], e50[t]) {
                 (Some(f), Some(sl)) => {
                     if d > 0 { f > sl && b.c > sl } else { f < sl && b.c < sl }
@@ -5740,7 +5734,7 @@ impl eframe::App for App {
                     }
                 }
                 // M / T signals: arrow on the trigger bar (T indigo, M purple), bright when with the 50 EMA trend or an against-trend M with both clues (+ gold dot), dim otherwise;
-                // stop lines (dashed, same colour): bright = newest bright T and newest bright M, kept even after a hit until the next bright one;
+                // stop lines (dashed, same colour): bright = newest bright T and newest bright M, out to the bar that hit its stop (to the newest bar while open), until the next bright one;
                 // dim = newest dim T and newest dim M (a new dim one of the same type replaces it), faded line out to the bar that hit its stop (to the newest bar while open)
                 // Any B removes the T / M lines pointing the other way. B line: reversal B only (opposite to the B before), at the far end of its candle, out to the
                 // bar that hit it, until the next reversal B; while unhit an opposite bright T / M removes it
@@ -5753,7 +5747,7 @@ impl eframe::App for App {
                     for g in newest.filter(|g| !brks.iter().any(|b| b.d == -g.d && b.i > g.i)) {
                         if n - 1 > g.i {
                             let y = y_of(g.stop);
-                            let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of((if g.br { n - 1 } else { g.end }) as f32).min(plot.right()));
+                            let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of(g.end as f32).min(plot.right()));
                             if y >= plot.top() && y <= plot.bottom() && xb > xa {
                                 let base = if g.is_t { 0x5a4bffu32 } else { 0xc878ffu32 };
                                 dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, if g.br { rgb(base) } else { hexc(base, 0.3) }));
