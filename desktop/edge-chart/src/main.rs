@@ -3764,7 +3764,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(216.0);
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 7.0);
-                ui.label(egui::RichText::new(format!("TRADE   {sym}")).strong().color(rgb(0xc9d6f0)));
+                ui.label(egui::RichText::new(format!("TRADE   {cur_ct}")).strong().color(rgb(0xc9d6f0)));
                 ui.horizontal(|ui| {
                     ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Acct").small().color(grey)));
                     let shown = if cfg.acct.is_empty() { "pick account".to_string() } else { cfg.acct.clone() };
@@ -4225,6 +4225,7 @@ impl eframe::App for App {
                     if !self.tp.show {
                         let (acct, fill, fg) = if self.tp.acct.is_empty() { ("no account", rgb(0xff4d4d), Color32::WHITE) } else { (self.tp.acct.as_str(), rgb(0x00d4d4), rgb(0x040d1a)) };
                         ui.add(egui::Button::new(egui::RichText::new(acct).strong().color(fg)).fill(fill).corner_radius(9.0).sense(egui::Sense::hover()));
+                        ui.label(egui::RichText::new(contract_pick(&self.sym, &self.tp.ct)).strong().color(rgb(0x00d4d4))); // the contract an order would go to
                     }
                 }
                 if self.shared.lock().unwrap().src == "NT" {

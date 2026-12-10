@@ -22290,12 +22290,11 @@ function fill(sel,items,cur,ph){
 }
 function refreshUi(){
   var s=sym();
-  hdSym.textContent=s;
-  var cur=ctPick(s);cbS.textContent="";
+  var cur=ctPick(s);hdSym.textContent=cur;cbS.textContent="";
   (CTS[s]||[]).forEach(function(c){var o=el("option",null,c);o.value=c;cbS.appendChild(o);});
   cbS.value=cur;
   info.textContent=cfg.atm==="<none>"?"No ATM\nEntry only, no stop or target":atmText(find(cfg.atm));
-  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(document.createTextNode(s+" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
+  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(document.createTextNode(cur+" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
   if(document.activeElement!==qty) qty.value=cfg.qty;
 }
 function build(){
@@ -22317,7 +22316,7 @@ function build(){
   selM.addEventListener("change",function(){cfg.atm=selM.value;var a=find(cfg.atm);if(a&&a.q>=1) cfg.qty=Math.max(1,Math.min(100,Math.round(a.q)));touched();refreshUi();});
   qty.addEventListener("input",function(){var v=Math.round(Number(qty.value));if(v>=1&&v<=100){cfg.qty=v;touched();}});
   qty.addEventListener("blur",function(){qty.value=cfg.qty;});
-  cbS.addEventListener("change",function(){cfg.ct=cbS.value;touched();});
+  cbS.addEventListener("change",function(){cfg.ct=cbS.value;touched();refreshUi();});
   mn.addEventListener("click",function(){cfg.collapsed=true;save();layout();});
   // drag by the header or the pill; a click on the pill (no movement) expands the panel
   var d=null,moved=false;
