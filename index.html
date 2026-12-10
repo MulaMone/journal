@@ -2002,13 +2002,33 @@ function span(cls,text){return h("span",{className:cls||""},typeof text!=="undef
 function _cgNorm(c){c=(c&&typeof c==="object")?c:{};return {at:c.at||0,groups:Array.isArray(c.groups)?c.groups:[],ignored:Array.isArray(c.ignored)?c.ignored:[],unlinked:(c.unlinked==="active"||c.unlinked==="ignore")?c.unlinked:"ask"};}
 function cgSave(){State.cg.at=Date.now();ss("cg",State.cg);}
 function _ntk(s){return String(s==null?"":s).trim().toLowerCase();}
-// the Edge account linked to a NinjaTrader account name: its Account # first, then its name (same rule as the balance chip)
+// the Edge account linked to a NinjaTrader account name. a.ntLinks (set once you edit the links) is the exact list;
+// accounts never edited match by Account #, then name (same rule as the balance chip)
 function acctForNt(name){
   var k=_ntk(name);if(!k||!State.accounts) return null;
-  var a=State.accounts.find(function(x){return _ntk(x.accountNum)===k;});
+  var a=State.accounts.find(function(x){return Array.isArray(x.ntLinks)&&x.ntLinks.some(function(n){return _ntk(n)===k;});});
   if(a) return a;
-  return State.accounts.find(function(x){return _ntk(x.name)===k;})||null;
+  var auto=State.accounts.filter(function(x){return !Array.isArray(x.ntLinks);});
+  return auto.find(function(x){return _ntk(x.accountNum)===k;})||auto.find(function(x){return _ntk(x.name)===k;})||null;
 }
+// the NinjaTrader account names that route to an Edge account
+function ntAccts(a){
+  if(Array.isArray(a.ntLinks)) return a.ntLinks.slice();
+  var out=(State.ntDet&&State.ntDet.list||[]).map(function(x){return x.n;}).filter(function(n){return acctForNt(n)===a;});
+  var num=String(a.accountNum||"").trim();
+  if(num&&acctForNt(num)===a&&!out.some(function(n){return _ntk(n)===_ntk(num);})) out.push(num);
+  return out;
+}
+function _ntDrop(a,name){a.ntLinks=ntAccts(a).filter(function(n){return _ntk(n)!==_ntk(name);});}
+// link a NinjaTrader account to an Edge account (moving it off whichever had it)
+function ntLink(a,name){
+  var owner=acctForNt(name);if(owner&&owner!==a) _ntDrop(owner,name);
+  (State.accounts||[]).forEach(function(x){if(x!==a&&Array.isArray(x.ntLinks)) _ntDrop(x,name);});
+  var l=ntAccts(a);if(!l.some(function(n){return _ntk(n)===_ntk(name);})) l.push(name);
+  a.ntLinks=l;
+  if(ntIsIgnored(name)){State.cg.ignored=State.cg.ignored.filter(function(n){return _ntk(n)!==_ntk(name);});cgSave();}
+}
+function ntLinksSaved(){ss("accounts",State.accounts);syncToCloud();ntReleaseLinked();try{renderAcctChip();}catch(e){_dbg(e);}render();}
 function ntIsIgnored(name){var k=_ntk(name);return (State.cg.ignored||[]).some(function(x){return _ntk(x)===k;});}
 function activeGroupObj(){
   var id=State.activeGroup;if(!id) return null;
@@ -4867,8 +4887,8 @@ window.addEventListener("resize",positionImportBtn);
 // An Edge account is matched to its NinjaTrader account by its Account # field, or by its name.
 var _ntBal={},_ntName={};
 function _acctKey(a){ // the NinjaTrader account (lowercase key) that an Edge account maps to, by Account # or name
-  var ks=[a.accountNum,a.name];
-  for(var i=0;i<ks.length;i++){var k=String(ks[i]==null?"":ks[i]).trim().toLowerCase();if(k&&_ntBal.hasOwnProperty(k)) return k;}
+  var ks=Array.isArray(a.ntLinks)?a.ntLinks:[a.accountNum,a.name];
+  for(var i=0;i<ks.length;i++){var k=String(ks[i]==null?"":ks[i]).trim().toLowerCase();if(k&&_ntBal.hasOwnProperty(k)&&acctForNt(k)===a) return k;}
   return "";
 }
 function _ntBalPoll(){
@@ -10678,9 +10698,9 @@ function rangeChartTab(){
     var bigOutline=[];
     for(var p=Math.ceil(lo/250)*250;p<=hi;p+=250){ // NQ round numbers, same look as the intraday chart (20000 / 22500 / 25000...: price box AND tag inverted + outlined)
       var m=((p%1000)+1000)%1000,big=(m===0),half=(m===500),bigLvl=(p%2500===0),lc=big?"#ffd24a":half?"#ff9f1a":"#22e5ff";
-      if(bigLvl)bigOutline.push({price:p,color:lc,title:(m<100?"0":"")+m});
-      var pl=series.createPriceLine({price:p,color:lc,lineWidth:big?2:1,lineStyle:big?LightweightCharts.LineStyle.Solid:half?LightweightCharts.LineStyle.LargeDashed:LightweightCharts.LineStyle.Dotted,axisLabelVisible:!bigLvl&&!hideNums,lineVisible:!hideNums,title:bigLvl?"":(m<100?"0":"")+m});
-      pl._big=bigLvl;numLines.push(pl);
+      bigOutline.push({price:p,color:lc,inv:bigLvl,title:(m<100?"0":"")+m});
+      var pl=series.createPriceLine({price:p,color:lc,lineWidth:big?2:1,lineStyle:big?LightweightCharts.LineStyle.Solid:half?LightweightCharts.LineStyle.LargeDashed:LightweightCharts.LineStyle.Dotted,axisLabelVisible:false,lineVisible:!hideNums,title:""});
+      pl._big=true;numLines.push(pl);
     }
         // The library has no label border option, so the big levels' price box and tag are drawn here (inverted: dark fill, coloured text + outline).
         // Sizes/positions mirror the library's own label geometry; edge handling: pinned if < half a label off screen, hidden beyond.
@@ -10704,6 +10724,7 @@ function rangeChartTab(){
                 var txt;try{txt=series.priceFormatter().format(b.price);}catch(e){txt=b.price.toFixed(2);}
                 var xr=Math.min(W,Math.round((Math.ceil(ctx.measureText(txt).width/hr)+16)*hr)); // price box is left-aligned: text + 1 border + 5 + 5 padding + 5 tick
                 var xs=0,t=Math.max(1,Math.round(hr)),y0=Math.round(L.y0),hh=Math.round(L.hh); // outline starts right at the seam, same box as the regular labels
+                if(!b.inv){var r2=Math.round(2*hr);ctx.fillStyle=b.color;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(xs,y0,xr-xs,hh,[0,r2,r2,0]);else ctx.rect(xs,y0,xr-xs,hh);ctx.fill();ctx.fillStyle="#000";ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(txt,Math.round(11*hr),y0+hh/2+Math.round(0.5*hr));return;}
                 ctx.fillStyle="#040d1a";ctx.fillRect(xs,y0,xr-xs,hh); // inverted: dark fill, coloured text
                 ctx.fillStyle=b.color;ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(txt,Math.round(11*hr),y0+hh/2+Math.round(0.5*hr)); // text x = 1 border + 5 tick + 5 padding, same as the library
                 ctx.fillStyle=b.color; // four whole-pixel edges (no half-pixel strokes) so every side is equally crisp
@@ -10726,8 +10747,8 @@ function rangeChartTab(){
                 ctx.fillStyle="#040d1a";ctx.fillRect(xr,L.y0,W-xr,L.hh); // blank the seam so the level line doesn't run through the gap between tag and price box
                 // inverted + outlined: coloured outer shape, dark inner shape one border-width in on every side
                 ctx.fillStyle=b.color;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x0,L.y0,xr-x0,L.hh,[rr,0,0,rr]);else ctx.rect(x0,L.y0,xr-x0,L.hh);ctx.fill();
-                ctx.fillStyle="#040d1a";ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t,[Math.max(0,rr-t),0,0,Math.max(0,rr-t)]);else ctx.rect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t);ctx.fill();
-                ctx.fillStyle=b.color;ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(b.title,W-Math.round(7*hr),L.y0+L.hh/2+Math.round(0.5*hr));
+                if(b.inv){ctx.fillStyle="#040d1a";ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t,[Math.max(0,rr-t),0,0,Math.max(0,rr-t)]);else ctx.rect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t);ctx.fill();}
+                ctx.fillStyle=b.inv?b.color:"#000";ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(b.title,W-Math.round(7*hr),L.y0+L.hh/2+Math.round(0.5*hr));
               });
             });
           }};}}]);},
@@ -13836,9 +13857,9 @@ function expiryEvents(sym){
         for(var p=Math.ceil(lo/STEP)*STEP;p<=hi;p+=STEP){
           var m=((p%1000)+1000)%1000,big=(m===0),half=(m===500);
           var bigLvl=(p%2500===0),lc=big?"#ffd24a":half?"#ff9f1a":"#22e5ff"; // 20000 / 22500 / 25000...: price box AND tag inverted + outlined, painted by the primitive below; the other levels keep the library's filled label
-          if(bigLvl) bigOutline.push({price:p,color:lc,title:(m<100?"0":"")+m});
-          var pl=series.createPriceLine({price:p,color:lc,lineWidth:big?2:1,lineStyle:big?LightweightCharts.LineStyle.Solid:half?LightweightCharts.LineStyle.LargeDashed:LightweightCharts.LineStyle.Dotted,axisLabelVisible:!bigLvl,title:bigLvl?"":(m<100?"0":"")+m}); // big levels: library label/tag off, the primitive paints both (no ghost when the library nudges a label away from the live-price box)
-          pl._big=bigLvl;numLines.push(pl);
+          bigOutline.push({price:p,color:lc,inv:bigLvl,title:(m<100?"0":"")+m});
+          var pl=series.createPriceLine({price:p,color:lc,lineWidth:big?2:1,lineStyle:big?LightweightCharts.LineStyle.Solid:half?LightweightCharts.LineStyle.LargeDashed:LightweightCharts.LineStyle.Dotted,axisLabelVisible:false,title:""}); // library label/tag off, the primitive paints both so they stay put when the live-price box comes near
+          pl._big=true;numLines.push(pl);
         }
         // The library has no label border option, so the big levels' price box and tag are drawn here (inverted: dark fill, coloured text + outline).
         // Sizes/positions mirror the library's own label geometry; edge handling: pinned if < half a label off screen, hidden beyond.
@@ -13862,6 +13883,7 @@ function expiryEvents(sym){
                 var txt;try{txt=series.priceFormatter().format(b.price);}catch(e){txt=b.price.toFixed(2);}
                 var xr=Math.min(W,Math.round((Math.ceil(ctx.measureText(txt).width/hr)+16)*hr)); // price box is left-aligned: text + 1 border + 5 + 5 padding + 5 tick
                 var xs=0,t=Math.max(1,Math.round(hr)),y0=Math.round(L.y0),hh=Math.round(L.hh); // outline starts right at the seam, same box as the regular labels
+                if(!b.inv){var r2=Math.round(2*hr);ctx.fillStyle=b.color;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(xs,y0,xr-xs,hh,[0,r2,r2,0]);else ctx.rect(xs,y0,xr-xs,hh);ctx.fill();ctx.fillStyle="#000";ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(txt,Math.round(11*hr),y0+hh/2+Math.round(0.5*hr));return;}
                 ctx.fillStyle="#040d1a";ctx.fillRect(xs,y0,xr-xs,hh); // inverted: dark fill, coloured text
                 ctx.fillStyle=b.color;ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(txt,Math.round(11*hr),y0+hh/2+Math.round(0.5*hr)); // text x = 1 border + 5 tick + 5 padding, same as the library
                 ctx.fillStyle=b.color; // four whole-pixel edges (no half-pixel strokes) so every side is equally crisp
@@ -13884,8 +13906,8 @@ function expiryEvents(sym){
                 ctx.fillStyle="#040d1a";ctx.fillRect(xr,L.y0,W-xr,L.hh); // blank the seam so the level line doesn't run through the gap between tag and price box
                 // inverted + outlined: coloured outer shape, dark inner shape one border-width in on every side
                 ctx.fillStyle=b.color;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x0,L.y0,xr-x0,L.hh,[rr,0,0,rr]);else ctx.rect(x0,L.y0,xr-x0,L.hh);ctx.fill();
-                ctx.fillStyle="#040d1a";ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t,[Math.max(0,rr-t),0,0,Math.max(0,rr-t)]);else ctx.rect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t);ctx.fill();
-                ctx.fillStyle=b.color;ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(b.title,W-Math.round(7*hr),L.y0+L.hh/2+Math.round(0.5*hr));
+                if(b.inv){ctx.fillStyle="#040d1a";ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t,[Math.max(0,rr-t),0,0,Math.max(0,rr-t)]);else ctx.rect(x0+t,L.y0+t,xr-x0-2*t,L.hh-2*t);ctx.fill();}
+                ctx.fillStyle=b.inv?b.color:"#000";ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(b.title,W-Math.round(7*hr),L.y0+L.hh/2+Math.round(0.5*hr));
               });
             });
           }};}}]);},
@@ -20244,9 +20266,14 @@ function ntDetectedPane(){
         acts.appendChild(_cgBtn("IGNORE","var(--text3)",false,function(){State.cg.ignored=(State.cg.ignored||[]).concat([x.n]);cgSave();render();}));
       }
       row.appendChild(acts);
+    }else{
+      var ed=document.createElement("span");ed.style.cssText="display:flex;gap:8px;flex-wrap:wrap;";
+      ed.appendChild(_cgBtn("CHANGE","var(--accent)",false,function(){State.ntLinkOpen={name:x.n,mode:"link"};render();}));
+      ed.appendChild(_cgBtn("UNLINK","var(--text3)",false,function(){State.ntLinkOpen=null;_ntDrop(a,x.n);ntLinksSaved();}));
+      row.appendChild(ed);
     }
     card.appendChild(row);
-    if(open&&!a&&!ign){
+    if(open&&(a?open.mode==="link":!ign)){
       var pn=document.createElement("div");pn.style.cssText="padding:12px 14px 16px;border-top:1px solid var(--border);background:var(--bg3);display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;";
       if(open.mode==="new"){
         var w1=document.createElement("div");w1.style.cssText="flex:1;min-width:160px;";w1.appendChild(_cgLbl("Name"));var ni=_cgInput(x.n);w1.appendChild(ni);
@@ -20269,14 +20296,13 @@ function ntDetectedPane(){
         note.textContent="Account # is set to "+x.n+" so its trades route here. Commissions come from your NinjaTrader specs; edit the account later to set your own.";pn.appendChild(note);
       }else{
         var w4=document.createElement("div");w4.style.cssText="flex:1;min-width:200px;";w4.appendChild(_cgLbl("Edge account"));
-        var sel=_cgSelect((State.accounts||[]).map(function(a2){return [a2.id,a2.name+(a2.accountNum?"  (Account # "+a2.accountNum+")":"")];}),State.activeAccount);w4.appendChild(sel);pn.appendChild(w4);
-        pn.appendChild(_cgBtn("LINK","var(--accent)",true,function(){
+        var sel=_cgSelect((State.accounts||[]).map(function(a2){var l=ntAccts(a2);return [a2.id,a2.name+(l.length?"  ("+l.join(", ")+")":"")];}),a?a.id:State.activeAccount);w4.appendChild(sel);pn.appendChild(w4);
+        pn.appendChild(_cgBtn(a?"SAVE":"LINK","var(--accent)",true,function(){
           var a3=(State.accounts||[]).find(function(q){return q.id===sel.value;});if(!a3) return;
-          a3.accountNum=x.n;ss("accounts",State.accounts);syncToCloud();
-          State.ntLinkOpen=null;ntReleaseLinked();render();
+          State.ntLinkOpen=null;ntLink(a3,x.n);ntLinksSaved();
         }));
         var note2=document.createElement("div");note2.style.cssText="flex-basis:100%;font-size:10px;line-height:1.5;color:var(--text3);";
-        note2.textContent="Sets that account's Account # to "+x.n+" (replacing any Account # it has). Its trades, balance and group membership stay as they are.";pn.appendChild(note2);
+        note2.textContent="New trades from "+x.n+" go to that account. An account can have several. Trades already logged stay where they are.";pn.appendChild(note2);
       }
       pn.appendChild(_cgBtn("CANCEL","var(--text3)",false,function(){State.ntLinkOpen=null;render();}));
       card.appendChild(pn);
@@ -20343,8 +20369,8 @@ function groupsPane(){
       cb.onchange=function(){ed.followers=cb.checked?ed.followers.concat([a.id]):ed.followers.filter(function(f){return f!==a.id;});};
       var nm=document.createElement("b");nm.style.flex="1";nm.textContent=a.name;
       var link=document.createElement("span");link.style.cssText="font-size:10px;";
-      var nt=(State.ntDet&&State.ntDet.list||[]).find(function(x){return _ntk(x.n)===_ntk(a.accountNum)||_ntk(x.n)===_ntk(a.name);});
-      if(nt){link.style.color="var(--green)";link.textContent="✓ "+nt.n;}
+      var nt=(State.ntDet&&State.ntDet.list||[]).filter(function(x){return acctForNt(x.n)===a;}).map(function(x){return x.n;});
+      if(nt.length){link.style.color="var(--green)";link.textContent="✓ "+nt.join(", ");}
       else{link.style.color="var(--text3)";link.textContent=(State.ntDet&&State.ntDet.list&&State.ntDet.list.length)?"no NinjaTrader match":"";}
       r.appendChild(cb);r.appendChild(nm);r.appendChild(link);box.appendChild(r);
     });
@@ -20512,6 +20538,40 @@ function accountsTab(){
         })(acct);
         card.appendChild(assignBtn);
       }
+      // NinjaTrader accounts feeding this Edge account
+      (function(a){
+        var linked=ntAccts(a),det=(State.ntDet&&State.ntDet.list||[]).map(function(x){return x.n;});
+        if(!linked.length&&!det.length) return;
+        var box=div();box.style.cssText="border:1px dashed var(--border2);border-radius:4px;padding:8px 10px;margin-bottom:10px;";
+        var lbl=div();lbl.style.cssText="font-size:9px;letter-spacing:2px;color:var(--text3);margin-bottom:6px;";lbl.textContent="NINJATRADER ACCOUNTS";box.appendChild(lbl);
+        var tags=div();tags.style.cssText="display:flex;flex-wrap:wrap;gap:6px;align-items:center;";
+        var tagCss="font-family:'Courier New',monospace;font-size:11px;border-radius:10px;padding:2px 9px;background:none;";
+        if(!linked.length){var none=document.createElement("span");none.style.cssText="font-size:11px;color:var(--amber);";none.textContent="● not linked";tags.appendChild(none);}
+        linked.forEach(function(n){
+          var t=document.createElement("span");t.style.cssText=tagCss+"border:1px solid var(--green);color:var(--green);display:inline-flex;gap:8px;align-items:center;";
+          t.appendChild(document.createTextNode(n));
+          var x=document.createElement("button");x.textContent="✕";x.title="Unlink "+n;x.style.cssText="background:none;border:0;padding:0;color:inherit;cursor:pointer;font-size:10px;";
+          x.onclick=function(){_ntDrop(a,n);ntLinksSaved();};
+          t.appendChild(x);tags.appendChild(t);
+        });
+        var add=document.createElement("button");add.textContent="+ ADD";add.style.cssText=tagCss+"border:1px solid var(--accent);color:var(--accent);cursor:pointer;";
+        add.onclick=function(){State.ntAddFor=State.ntAddFor===a.id?null:a.id;render();};
+        tags.appendChild(add);box.appendChild(tags);
+        if(State.ntAddFor===a.id){
+          var pick=div();pick.style.cssText="display:flex;flex-direction:column;gap:4px;margin-top:8px;";
+          var free=det.filter(function(n){return !linked.some(function(l){return _ntk(l)===_ntk(n);});});
+          free.forEach(function(n){
+            var o=acctForNt(n),b=document.createElement("button");
+            b.textContent=n+(o?"  (now on "+o.name+")":"");
+            b.style.cssText="text-align:left;font-family:'Courier New',monospace;font-size:11px;padding:6px 10px;border:1px solid var(--border2);border-radius:3px;background:var(--bg3);color:var(--text);cursor:pointer;";
+            b.onclick=function(){State.ntAddFor=null;ntLink(a,n);ntLinksSaved();};
+            pick.appendChild(b);
+          });
+          if(!free.length){var nf=div();nf.style.cssText="font-size:10px;color:var(--text3);";nf.textContent="No other NinjaTrader accounts detected.";pick.appendChild(nf);}
+          box.appendChild(pick);
+        }
+        card.appendChild(box);
+      })(acct);
       // Set active button
       var setBtn=document.createElement("button");
       setBtn.style.cssText="width:100%;padding:8px;border-radius:3px;font-family:'Courier New',monospace;font-size:10px;letter-spacing:1.5px;cursor:pointer;transition:all .2s;";
@@ -20665,7 +20725,9 @@ function accountsTab(){
       if(idx>-1){
         State.accounts[idx].name=name;State.accounts[idx].broker=_selBroker;
         State.accounts[idx].type=_selType;State.accounts[idx].balance=(balInp.value||"").trim();
-        State.accounts[idx].accountNum=(numInp.value||"").trim();
+        var _old=String(State.accounts[idx].accountNum||"").trim(),_new=(numInp.value||"").trim();
+        State.accounts[idx].accountNum=_new;
+        if(_old!==_new&&Array.isArray(State.accounts[idx].ntLinks)){if(_old) _ntDrop(State.accounts[idx],_old);if(_new) ntLink(State.accounts[idx],_new);}
         var _cm={};COMM_INSTS.forEach(function(inst){var v=commInputs[inst].value;if(v!=="")_cm[inst]=parseFloat(v);});
         State.accounts[idx].commissions=_cm;
         State.accounts[idx].notes=(notesInp.value||"").trim();
@@ -22085,9 +22147,30 @@ window.addEventListener("keydown",function(e){
 (function(){
 try{
 var FAM=["NQ","ES","CL","GC","NG"],CTS={NQ:["NQ","MNQ","NNQ"],ES:["ES","MES","NES"],CL:["CL","MCL","QM"],GC:["GC","MGC","1OZ","QO"],NG:["NG","MNG","QG"]},BASE="http://127.0.0.1:7881",LS="edgeTradePanel",enc=encodeURIComponent;
-var cfg={acct:"",atm:"",qty:1,ct:"",collapsed:false,x:24,y:130};
+var cfg={acct:"",atm:"",qty:1,ct:"",collapsed:false,x:24,y:130,ts:0};
 try{var sv=JSON.parse(localStorage.getItem(LS)||"null");if(sv){for(var k in cfg){if(sv[k]!==undefined) cfg[k]=sv[k];}}}catch(e){}
 function save(){try{localStorage.setItem(LS,JSON.stringify(cfg));}catch(e){}}
+// Desktop: account, ATM, quantity and contract are shared with the GPU chart (127.0.0.1:7882). The newest pick wins.
+var linking=false,linkAgain=false,linkDown=0;
+function touched(){cfg.ts=Date.now();save();link();}
+function link(){
+  if(!window._edgeDesktop) return;
+  if(linking){linkAgain=true;return;}
+  linking=true;
+  if(!cfg.ts&&cfg.acct){cfg.ts=2;save();}
+  var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);
+  fetch("http://127.0.0.1:7882/trade",{method:"POST",body:JSON.stringify({ts:cfg.ts,acct:cfg.acct,atm:cfg.atm,qty:cfg.qty,ct:cfg.ct}),cache:"no-store",signal:ac.signal}).then(function(r){
+    if(!r.ok) throw new Error("trade link "+r.status);
+    return r.json();
+  }).then(function(g){
+    linkDown=0;
+    if(!g||!(g.ts>cfg.ts)) return;
+    cfg.ts=g.ts;cfg.acct=g.acct;cfg.atm=g.atm;cfg.qty=g.qty;cfg.ct=g.ct;save();
+    listSig="";if(box){selA.value=cfg.acct;selM.value=cfg.atm;refreshUi();}
+  }).catch(function(){linkDown=Date.now()+3000;}).then(function(){clearTimeout(tm);linking=false;if(linkAgain){linkAgain=false;link();}});
+}
+setInterval(function(){if(!document.hidden&&Date.now()>=linkDown) link();},1000);
+window.addEventListener("focus",link);
 var atms=[],accts=[],listSig="",box=null,pill=null,body=null,toastEl=null,toastTm=0,lastSym="";
 function sym(){try{return (typeof State!=="undefined"&&State.chart_symbol)||"";}catch(e){return "";}}
 function chartBase(){var a=document.getElementById("chart-canvas-anchor");return !!(a&&a.isConnected&&a.offsetParent!==null&&FAM.indexOf(sym())>=0&&window.innerWidth>=700);}
@@ -22147,7 +22230,8 @@ css.textContent=".etp{position:fixed;z-index:9000;font:13px 'Courier New',monosp
 +".etp .cbw{display:flex;gap:4px;flex:1}.etp .cbw .cb{flex:1}.etp .cb{height:24px;font-size:11px}.etp .cb.on{background:#00d4d4;border-color:#00d4d4;color:#040d1a}"
 +".etp .atm{background:#071428;border:1px solid #1a3260;border-radius:4px;padding:6px 8px;font-size:11px;color:#c9a84c;line-height:1.6;white-space:pre-line}"
 +".etp .pill{display:none;cursor:move;background:#112444;border:1px solid #2a5099;border-radius:16px;padding:6px 13px;font-size:12px;color:#e0c97a;align-items:center;gap:8px}"
-+".etp .pill i{width:8px;height:8px;border-radius:50%;background:#00e676;display:inline-block}";
++".etp .pill i{width:8px;height:8px;border-radius:50%;background:#00e676;display:inline-block}"
++".etp .pill{white-space:nowrap}.etp .pill .ac{background:#00d4d4;color:#040d1a;border-radius:9px;padding:1px 8px;margin:-2px 8px -2px 0;display:inline-block}.etp .pill .ac.no{background:#ff4d4d;color:#fff}";
 document.head.appendChild(css);
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;}
 function row(label){var r=el("div","r");if(label)r.appendChild(el("label",null,label));return r;}
@@ -22175,7 +22259,7 @@ function refreshUi(){
   (CTS[s]||[]).forEach(function(c){var o=el("option",null,c);o.value=c;cbS.appendChild(o);});
   cbS.value=cur;
   info.textContent=cfg.atm==="<none>"?"No ATM\nEntry only, no stop or target":atmText(find(cfg.atm));
-  pillT.textContent="TRADE "+s+" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"));
+  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(document.createTextNode(s+" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
   if(document.activeElement!==qty) qty.value=cfg.qty;
 }
 function build(){
@@ -22193,11 +22277,11 @@ function build(){
   btns([["Buy limit","b l",function(){place(true,true);}],["Sell limit","s l",function(){place(false,true);}]]);
   btns([["B/Even","m",function(){chartKey("KeyE");}],["Reverse","m",function(){chartKey("KeyR");}],["Flat","m",function(){chartKey("KeyF");}]]);
   pn.appendChild(body);box.appendChild(pill);box.appendChild(pn);document.body.appendChild(box);
-  selA.addEventListener("change",function(){cfg.acct=selA.value;save();});
-  selM.addEventListener("change",function(){cfg.atm=selM.value;var a=find(cfg.atm);if(a&&a.q>=1) cfg.qty=Math.max(1,Math.min(100,Math.round(a.q)));save();refreshUi();});
-  qty.addEventListener("input",function(){var v=Math.round(Number(qty.value));if(v>=1&&v<=100){cfg.qty=v;save();}});
+  selA.addEventListener("change",function(){cfg.acct=selA.value;touched();});
+  selM.addEventListener("change",function(){cfg.atm=selM.value;var a=find(cfg.atm);if(a&&a.q>=1) cfg.qty=Math.max(1,Math.min(100,Math.round(a.q)));touched();refreshUi();});
+  qty.addEventListener("input",function(){var v=Math.round(Number(qty.value));if(v>=1&&v<=100){cfg.qty=v;touched();}});
   qty.addEventListener("blur",function(){qty.value=cfg.qty;});
-  cbS.addEventListener("change",function(){cfg.ct=cbS.value;save();});
+  cbS.addEventListener("change",function(){cfg.ct=cbS.value;touched();});
   mn.addEventListener("click",function(){cfg.collapsed=true;save();layout();});
   // drag by the header or the pill; a click on the pill (no movement) expands the panel
   var d=null,moved=false;

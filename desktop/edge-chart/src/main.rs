@@ -1340,6 +1340,84 @@ fn trade_cfg_save(c: &TradeCfg) {
     );
 }
 
+/// Account, ATM, quantity and contract are shared with the web chart (and other GPU windows) through trade-sync.txt: the newest pick wins.
+static TRADE_SYNC_FILE: Mutex<()> = Mutex::new(());
+#[derive(Clone, Default, PartialEq)]
+struct TradePick {
+    acct: String,
+    atm: String,
+    qty: u32,
+    ct: String,
+}
+fn trade_pick_of(c: &TradeCfg) -> TradePick {
+    TradePick { acct: c.acct.clone(), atm: c.atm.clone(), qty: c.qty, ct: c.ct.clone() }
+}
+fn trade_sync_read() -> Option<(i64, TradePick)> {
+    let t = std::fs::read_to_string(cache_dir().join("trade-sync.txt")).ok()?;
+    let (mut ts, mut p) = (0i64, TradePick::default());
+    for l in t.lines() {
+        let Some((k, v)) = l.split_once('=') else { continue };
+        match k {
+            "ts" => ts = v.parse().unwrap_or(0),
+            "acct" => p.acct = v.to_string(),
+            "atm" => p.atm = v.to_string(),
+            "qty" => p.qty = v.parse::<u32>().unwrap_or(1).clamp(1, 100),
+            "ct" => p.ct = v.to_string(),
+            _ => {}
+        }
+    }
+    (ts > 0).then_some((ts, p))
+}
+fn trade_sync_write(ts: i64, p: &TradePick) {
+    let _ = std::fs::create_dir_all(cache_dir());
+    let path = cache_dir().join("trade-sync.txt");
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, format!("ts={}\nacct={}\natm={}\nqty={}\nct={}\n", ts, p.acct, p.atm, p.qty, p.ct)).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+/// One step for a GPU window: publish its own new pick, or take a newer one.
+fn trade_sync_step(tp: &mut TradeCfg, ts: &mut i64, seen: &mut TradePick) {
+    let _g = TRADE_SYNC_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let file = trade_sync_read();
+    let file_ts = file.as_ref().map_or(0, |f| f.0);
+    let mine = trade_pick_of(tp);
+    if *ts > 0 && mine != *seen {
+        *ts = now_ms().max(file_ts + 1); // picked in this window just now
+        trade_sync_write(*ts, &mine);
+    } else if let Some((t, p)) = file.filter(|f| f.0 > *ts) {
+        *ts = t;
+        (tp.acct, tp.atm, tp.qty, tp.ct) = (p.acct, p.atm, p.qty.max(1), p.ct);
+    } else if *ts > 1 && file_ts < *ts {
+        trade_sync_write(*ts, &mine); // an earlier write did not land (file briefly locked): try again
+    } else if file_ts == 0 && !mine.acct.is_empty() {
+        *ts = 1; // first run: offer what this window has (the web chart seeds with 2, so it wins a first-time tie)
+        trade_sync_write(*ts, &mine);
+    } else if *ts == 0 {
+        *ts = 1;
+    }
+    *seen = trade_pick_of(tp);
+}
+/// Only Edge's own pages may change which account orders go to.
+fn trade_origin_ok(head: &str) -> bool {
+    let origin = head.lines().filter_map(|l| l.split_once(':')).find(|(k, _)| k.trim().eq_ignore_ascii_case("origin")).map(|(_, v)| v.trim()).unwrap_or("");
+    let host = origin.split("://").nth(1).unwrap_or("").split(':').next().unwrap_or("");
+    matches!(host, "mulamone.github.io" | "tauri.localhost" | "localhost" | "127.0.0.1")
+}
+/// POST /trade from the web chart: keep the newer of its pick and ours, answer with that one.
+fn trade_sync_http(body: &[u8]) -> String {
+    let v = serde_json::from_slice::<serde_json::Value>(body).unwrap_or(serde_json::Value::Null);
+    let text = |k: &str| v[k].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+    let ts = v["ts"].as_i64().unwrap_or(0);
+    let _g = TRADE_SYNC_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cur = trade_sync_read().unwrap_or_default();
+    if ts > cur.0 && ts <= now_ms() + 60_000 {
+        cur = (ts, TradePick { acct: text("acct"), atm: text("atm"), qty: v["qty"].as_u64().unwrap_or(1).clamp(1, 100) as u32, ct: text("ct") });
+        trade_sync_write(cur.0, &cur.1);
+    }
+    serde_json::json!({"ts": cur.0, "acct": cur.1.acct, "atm": cur.1.atm, "qty": cur.1.qty, "ct": cur.1.ct}).to_string()
+}
+
 /// Keeps the ATM template list and the connected accounts fresh (EdgeFeed /atms and /balance). Quiet when EdgeFeed is not running.
 fn trade_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     let mut first = true;
@@ -1654,6 +1732,13 @@ fn ray_http(mut st: std::net::TcpStream) {
     let cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Private-Network: true\r\nCache-Control: no-store\r\nConnection: close\r\n";
     let reply = if method == "OPTIONS" {
         format!("HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\n\r\n")
+    } else if path == "/trade" && method == "POST" {
+        if trade_origin_ok(&head) {
+            let b = trade_sync_http(&body);
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{cors}Content-Length: {}\r\n\r\n{b}", b.len())
+        } else {
+            format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
+        }
     } else if path.starts_with("/rays") && (method == "GET" || method == "POST") {
         let db = if method == "POST" {
             let v = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or(serde_json::Value::Null);
@@ -3403,6 +3488,8 @@ struct App {
     px_seen: (String, String, usize, f64, f64, f64, std::time::Instant), // (sym, tf, bars, last close / high / low, when they last changed): no change for 10 min = market closed
     tp: TradeCfg,                                       // trade panel choices (saved between sessions)
     tp_saved: (String, String, u32, String, bool, i32, i32), // what trade-panel.txt currently holds
+    tp_ts: i64,        // when the shared pick this window holds was made
+    tp_seen: TradePick, // the pick as of the last sync, to tell a local change apart
     tp_cmd: Option<u8>,                                 // B/Even (e), Reverse (r) or Flat (f) clicked in the panel; run by the same code as Alt+E / Alt+R / Alt+F
     tp_cmd_now: Option<u8>,                             // the one being handled this frame
     tkt: Option<Tkt>,                                   // order ticket open on the chart (click the + on the crosshair, or right-click)
@@ -3506,6 +3593,8 @@ impl App {
             title_green: false,
             px_seen: (String::new(), String::new(), 0, 0.0, 0.0, 0.0, std::time::Instant::now()),
             tp: tp0.clone(),
+            tp_ts: 0,
+            tp_seen: TradePick::default(),
             tp_saved: (tp0.acct.clone(), tp0.atm.clone(), tp0.qty, tp0.ct.clone(), tp0.show, tp0.x.round() as i32, tp0.y.round() as i32),
             tp_cmd: None,
             tp_cmd_now: None,
@@ -3636,6 +3725,8 @@ impl App {
 
     /// Writes the panel choices to disk when they changed (once the mouse is up, so a drag does not write the file on every frame). Runs every frame, panel shown or not.
     fn trade_persist(&mut self, ctx: &egui::Context) {
+        trade_sync_step(&mut self.tp, &mut self.tp_ts, &mut self.tp_seen);
+        ctx.request_repaint_after(Duration::from_millis(500)); // pick up a change made on the web while idle
         let sig = (self.tp.acct.clone(), self.tp.atm.clone(), self.tp.qty, self.tp.ct.clone(), self.tp.show, self.tp.x.round() as i32, self.tp.y.round() as i32);
         if sig != self.tp_saved && !ctx.input(|i| i.pointer.any_down()) {
             trade_cfg_save(&self.tp);
@@ -3954,6 +4045,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        trade_sync_step(&mut self.tp, &mut self.tp_ts, &mut self.tp_seen); // before any order key: never send on a stale account
         // Ctrl+B buys, Ctrl+S sells (market, through the ATM chosen in the TRADE panel). Works with the panel hidden; a held key does not repeat.
         {
             let (hb, hs) = ctx.input(|i| {
@@ -4128,6 +4220,11 @@ impl eframe::App for App {
                     let resp = if on { ui.add(egui::Button::new(txt).fill(Color32::from_rgb(0, 230, 118))) } else { ui.selectable_label(false, txt) };
                     if resp.on_hover_text("Show / hide the trade panel").clicked() {
                         self.tp.show = !self.tp.show;
+                    }
+                    // panel hidden: keep the account in view beside the button
+                    if !self.tp.show {
+                        let (acct, fill, fg) = if self.tp.acct.is_empty() { ("no account", rgb(0xff4d4d), Color32::WHITE) } else { (self.tp.acct.as_str(), rgb(0x00d4d4), rgb(0x040d1a)) };
+                        ui.add(egui::Button::new(egui::RichText::new(acct).strong().color(fg)).fill(fill).corner_radius(9.0).sense(egui::Sense::hover()));
                     }
                 }
                 if self.shared.lock().unwrap().src == "NT" {
