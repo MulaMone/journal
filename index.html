@@ -22267,11 +22267,11 @@ css.textContent=".etp{position:fixed;z-index:9000;font:13px 'Courier New',monosp
 +".etp .atm{background:#071428;border:1px solid #1a3260;border-radius:4px;padding:6px 8px;font-size:11px;color:#c9a84c;line-height:1.6;white-space:pre-line}"
 +".etp .pill{display:none;cursor:move;background:#112444;border:1px solid #2a5099;border-radius:16px;padding:6px 13px;font-size:12px;color:#e0c97a;align-items:center;gap:8px}"
 +".etp .pill i{width:8px;height:8px;border-radius:50%;background:#00e676;display:inline-block}"
-+".etp .pill{white-space:nowrap}.etp .pill .ac{background:#00d4d4;color:#040d1a;border-radius:9px;padding:1px 8px;margin:-2px 8px -2px 0;display:inline-block}.etp .pill .ac.no{background:#ff4d4d;color:#fff}";
++".etp .pill{white-space:nowrap}.etp .pill .ac{background:#00d4d4;color:#040d1a;border-radius:9px;padding:1px 8px;margin:-2px 8px -2px 0;display:inline-block}.etp .pill .ac.no{background:#ff4d4d;color:#fff}.etp .ct{color:#fff}";
 document.head.appendChild(css);
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;}
 function row(label){var r=el("div","r");if(label)r.appendChild(el("label",null,label));return r;}
-var selA=el("select"),selM=el("select"),qty=el("input"),info=el("div","atm"),hdSym=el("span",null,""),pillT=el("span",null,""),cbS=el("select");
+var selA=el("select"),selM=el("select"),qty=el("input"),info=el("div","atm"),hdSym=el("span","ct",""),pillT=el("span",null,""),cbS=el("select");
 qty.type="number";qty.min="1";qty.max="100";
 function atmText(a){
   if(!a) return "Pick an account and an ATM";
@@ -22294,7 +22294,7 @@ function refreshUi(){
   (CTS[s]||[]).forEach(function(c){var o=el("option",null,c);o.value=c;cbS.appendChild(o);});
   cbS.value=cur;
   info.textContent=cfg.atm==="<none>"?"No ATM\nEntry only, no stop or target":atmText(find(cfg.atm));
-  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(document.createTextNode(cur+" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
+  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(el("span","ct",cur));pillT.appendChild(document.createTextNode(" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
   if(document.activeElement!==qty) qty.value=cfg.qty;
 }
 function build(){
