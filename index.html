@@ -3255,6 +3255,14 @@ function rayTomb(id){var d=ls("chart_rays_del",[]);if(!Array.isArray(d))d=[];d.p
 // Rays are stored on FUTURES prices. A CFD chart adds the futures->CFD gap: RAYBAS {SYM:{v,u}} (v = CFD minus futures, u = ms measured), newest wins.
 // The native GPU chart measures it live (NinjaTrader and CFD feeds side by side) and it travels with the rays.
 function rayBasAll(){var o=ls("chart_rays_bas",{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}
+// A ray keeps the exact price of the chart it was last placed on: c = CFD price (set only when placed on a CFD chart), else p = futures price.
+// g = the gap on its own anchor candle, valid while gt == t (measured by the native GPU chart). Until then the latest gap stands in.
+function rayGap(r,sym){if(r.gt===r.t&&typeof r.g==="number")return r.g;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;}
+function rayShown(r,sym,cfd){var own=typeof r.c==="number";return cfd?(own?r.c:r.p+rayGap(r,sym)):(own?r.c-rayGap(r,sym):r.p);}
+function raySet(r,sym,cfd,v){ // place the ray at price v of this chart (set r.t first)
+  if(r.gt!==r.t) r.gt=0; // 0 = waiting for the gap of its candle
+  if(cfd){r.c=+v.toFixed(8);r.p=+(r.c-rayGap(r,sym)).toFixed(8);}else{delete r.c;r.p=+v.toFixed(8);}
+}
 function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v)||(x.s==="web"&&(x.u||0)<1796212000000))return; /* drops the wrong gap the first web estimate saved on 2 Dec 2026 */if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
 // Keeps the gap fresh with NinjaTrader closed: the server-side 400R bars (CME delayed quote) are futures prices with a time, OANDA's 1m candles are the CFD. For each possible
 // quote delay d (the stored time minus d is when the price really printed) take CFD(t-d)-price over all recent bars; the right delay is the one where that difference is steadiest,
@@ -3357,7 +3365,8 @@ function edgeRaysAttach(o){
   function toRealT(tm){var u=tm+etOffsetHoursAt((tm+5*3600)*1000)*3600;return tm+etOffsetHoursAt(u*1000)*3600;}
   function snap(p){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){}return +(Math.round(p/mm)*mm).toFixed(8);}
   function fmtP(p){try{return series.priceFormatter().format(p);}catch(e){return alFmt(p);}}
-  function basis(){if(!o.cfd)return 0;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // shown price = stored (futures) price + this on a CFD chart
+  function shown(r){return rayShown(r,sym,!!o.cfd);}
+  function place(r,v){raySet(r,sym,!!o.cfd,v);}
   function axW(){try{return chart.priceScale("right").width()||52;}catch(e){return 52;}}
   function timeH(){try{return chart.timeScale().height()||26;}catch(e){return 26;}}
   function rayX(r){
@@ -3381,9 +3390,9 @@ function edgeRaysAttach(o){
     if(rcv.width!==Math.round(w*dpr)||rcv.height!==Math.round(h*dpr)){rcv.width=Math.round(w*dpr);rcv.height=Math.round(h*dpr);rcv.style.width=w+"px";rcv.style.height=h+"px";}
     var x=rcv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
     if(!rays.length) return;
-    var aw=axW(),pw=w-aw,ph=h-timeH()-(chartDiv._entryH||0),bs=basis();
+    var aw=axW(),pw=w-aw,ph=h-timeH()-(chartDiv._entryH||0);
     rays.forEach(function(r){
-      var y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
+      var y=null,sp=shown(r);try{y=series.priceToCoordinate(sp);}catch(e){}
       var a=rayX(r);
       if(y==null||a==null||a>pw||y<0||y>ph) return;
       x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();
@@ -3405,15 +3414,15 @@ function edgeRaysAttach(o){
       x.restore();
       if(!sel&&RAY_TPL.some(function(t){return t.col===r.col;})) return; // BZ / Z colours: price tag only while the ray is clicked
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
-      x.fillStyle=rayTagText(r.col);x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
+      x.fillStyle=rayTagText(r.col);x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(sp),pw+aw/2,y+4);
     });
   }
   function hit(cx,cy,tol){
     if(tol==null) tol=6;
-    var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH()-(chartDiv._entryH||0),bs=basis();
+    var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH()-(chartDiv._entryH||0);
     var list=rays.filter(function(k){return k.id!==rSel;}).concat(rays.filter(function(k){return k.id===rSel;})); // selected one is checked first
     for(var i=list.length-1;i>=0;i--){
-      var r=list[i],y=null;try{y=series.priceToCoordinate(r.p+bs);}catch(e){}
+      var r=list[i],y=null;try{y=series.priceToCoordinate(shown(r));}catch(e){}
       var a=rayX(r);if(y==null||a==null) continue;
       if(Math.abs(cy-y)<=(r.id===rSel?Math.max(tol,9):tol)&&cy<=ph&&cx>=Math.max(a,0)-tol&&cx<=pw) return r;
     }
@@ -3436,18 +3445,19 @@ function edgeRaysAttach(o){
     var tm=null;if(x!=null){try{tm=chart.timeScale().coordinateToTime(x);}catch(e){}}
     if(tm==null){var B=getBars&&getBars();if(B&&B.length) tm=B[B.length-1].time;}
     if(tm==null||typeof tm!=="number"||p==null||!isFinite(p)) return;
-    rays.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:toRealT(tm),p:snap(p-basis()),col:RAY_COLS[0],txt:"",dash:"",w:2,ext:false,u:Date.now()});
+    var nr={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:toRealT(tm),p:0,gt:0,col:RAY_COLS[0],txt:"",dash:"",w:2,ext:false,u:Date.now()};
+    place(nr,snap(p));rays.push(nr);
     save();
   }
   function tick(){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){}return RAY_TICK[sym]||mm;}
-  function priceStr(r){return (r.p+basis()).toFixed(tick()<0.01?4:2);}
-  function setShown(r,v){var b=basis(),k=tick();r.p=b?+(v-b).toFixed(8):+(Math.round(v/k)*k).toFixed(8);} // a typed CFD price is kept exact, a futures price goes to the tick
+  function priceStr(r){return shown(r).toFixed(tick()<0.01?4:2);}
+  function setShown(r,v){var k=tick();place(r,o.cfd?v:Math.round(v/k)*k);} // a typed CFD price is kept exact, a futures price goes to the tick
   // Left/Right: move the ray's start one bar. false = nothing to move (extended, or it starts before the loaded bars), so the chart pans as usual.
   function nudgeBar(r,d){
     var B=getBars&&getBars();if(r.ext||!B||!B.length||typeof B[0].time!=="number") return false;
     var tm=toChartT(r.t);if(tm<B[0].time) return false;
     var lo=0,hi=B.length-1;while(lo<hi){var m=(lo+hi+1)>>1;if(B[m].time<=tm)lo=m;else hi=m-1;}
-    var j=Math.max(0,Math.min(B.length-1,lo+d));if(j!==lo){r.t=toRealT(B[j].time);touch(r);}
+    var j=Math.max(0,Math.min(B.length-1,lo+d));if(j!==lo){var sp=shown(r);r.t=toRealT(B[j].time);place(r,sp);touch(r);}
     return true;
   }
   function addMenu(x,y){
@@ -3483,16 +3493,17 @@ function edgeRaysAttach(o){
     };
     m._sync=function(){if(document.activeElement!==pin) pin.value=m._shown=priceStr(r);};
     pin.addEventListener("change",function(){if(m._commit) m._commit();}); // removing a focused box fires this after the menu has already applied it
-    var p0=r.p;pin.addEventListener("focus",function(){p0=r.p;}); // Esc puts the ray back here
+    function keep(){return {p:r.p,c:r.c,g:r.g,gt:r.gt};}
+    var p0=keep();pin.addEventListener("focus",function(){p0=keep();}); // Esc puts the ray back here
     function stepPx(d){ // Up/Down in the box: one tick, the ray follows
       if(rays.indexOf(r)<0) return;
       m._commit(); // anything typed but not applied yet is the starting point
-      r.p=+(r.p+d*tick()).toFixed(8);touch(r);pin.value=m._shown=priceStr(r);
+      place(r,shown(r)+d*tick());touch(r);pin.value=m._shown=priceStr(r);
     }
     ["keydown","keyup","keypress"].forEach(function(ev){pin.addEventListener(ev,function(e){
       e.stopPropagation();if(ev!=="keydown") return;
       if((e.key==="ArrowUp"||e.key==="ArrowDown")&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();stepPx(e.key==="ArrowUp"?1:-1);}
-      else if(e.key==="Escape"){if(r.p!==p0&&rays.indexOf(r)>-1){r.p=p0;touch(r);}pin.value=m._shown=priceStr(r);hideMenu();}
+      else if(e.key==="Escape"){if((r.p!==p0.p||r.c!==p0.c)&&rays.indexOf(r)>-1){r.p=p0.p;r.c=p0.c;r.g=p0.g;r.gt=p0.gt;touch(r);}pin.value=m._shown=priceStr(r);hideMenu();}
       else if(e.key==="Enter") hideMenu();
     });});
     [].forEach.call(m.querySelectorAll(".seg"),function(sg){
@@ -3552,11 +3563,12 @@ function edgeRaysAttach(o){
     if(rDrag){
       if(!rDrag.moved&&Math.abs(q[0]-rDrag.x)+Math.abs(q[1]-rDrag.y)<4) return;
       rDrag.moved=true;var p=null;try{p=series.coordinateToPrice(edgeAboveEntry(chart,chartDiv,q[1]));}catch(er){}
-      if(p!=null) rDrag.r.p=snap(p-basis());
+      var np=p!=null?snap(p):shown(rDrag.r);
       if(rDrag.sx!=null){ // sideways: move the ray's start point with the finger/mouse
         var tm=null;try{tm=chart.timeScale().coordinateToTime(rDrag.sx+(q[0]-rDrag.x));}catch(er){}
         if(typeof tm==="number") rDrag.r.t=toRealT(tm);
       }
+      place(rDrag.r,np);
       return;
     }
     if(e.pointerType&&e.pointerType!=="mouse") return;
@@ -3584,7 +3596,7 @@ function edgeRaysAttach(o){
     var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return;
     var lk=document.getElementById("edge-lock");if(lk&&getComputedStyle(lk).display!=="none") return;
     var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r) return;
-    if(ud){r.p=+(r.p+ud*tick()).toFixed(8);touch(r);}else if(!nudgeBar(r,lr)) return;
+    if(ud){place(r,shown(r)+ud*tick());touch(r);}else if(!nudgeBar(r,lr)) return;
     if(menu&&menu._sync) menu._sync();
     e.preventDefault();e.stopPropagation();
   }
