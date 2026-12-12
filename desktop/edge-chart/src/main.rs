@@ -1537,6 +1537,7 @@ struct RayMenu {
     txt: String,
     px: String,  // price box text
     px0: String, // what the box showed before typing
+    p0: f64,     // ray price when the price box was entered; Esc puts it back
     armed: bool,
 }
 struct RayAdd {
@@ -3936,6 +3937,7 @@ impl App {
             m.px0 = m.px.clone();
         }
         let mut px_done = false;
+        let mut px_in = false;
         let grey = rgb(0x6f86ad);
         let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(10.0).inner_margin(egui::Margin::same(10));
         let area = egui::Area::new(egui::Id::new("ray_menu")).order(egui::Order::Foreground).fixed_pos(m.pos).show(ctx, |u| {
@@ -3984,8 +3986,35 @@ impl App {
                     });
                     u.vertical(|u| {
                         u.label(egui::RichText::new("PRICE").size(10.0).color(grey));
-                        let pe = u.add(egui::TextEdit::singleline(&mut m.px).char_limit(12).desired_width(f32::INFINITY));
+                        let pid = egui::Id::new("ray_px");
+                        // Up/Down in the box: one tick, the ray follows (taken before the box sees them)
+                        let n = if u.memory(|f| f.has_focus(pid)) {
+                            u.input_mut(|i| {
+                                if !i.modifiers.is_none() {
+                                    return 0;
+                                }
+                                i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) as i64 - i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) as i64
+                            })
+                        } else {
+                            0
+                        };
+                        if n != 0 {
+                            // anything typed but not applied yet is the starting point
+                            let typed = m.px.trim().replace(',', "").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
+                            let from = match typed {
+                                Some(v) if m.px != m.px0 => if bas != 0.0 { v - bas } else { (v / step).round() * step },
+                                _ => r0.p,
+                            };
+                            nr.p = ((from + n as f64 * step) * 1e8).round() / 1e8;
+                            m.px = fmt_price(nr.p + bas, step);
+                            m.px0 = m.px.clone();
+                        }
+                        let pe = u.add(egui::TextEdit::singleline(&mut m.px).id(pid).char_limit(12).desired_width(f32::INFINITY));
+                        if pe.gained_focus() {
+                            m.p0 = r0.p;
+                        }
                         px_done = pe.lost_focus();
+                        px_in = pe.has_focus() || px_done;
                     });
                 });
                 u.add_space(4.0);
@@ -4034,6 +4063,9 @@ impl App {
         }
         // a typed price applies on Enter or when the box / menu is left; Esc drops it
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if px_in {
+                nr.p = m.p0;
+            }
             m.px = m.px0.clone();
         } else if (px_done || !keep) && m.px != m.px0 {
             if let Some(v) = m.px.trim().replace(',', "").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0) {
@@ -4650,7 +4682,7 @@ impl eframe::App for App {
                 let (mut l, mut r, sh) = ctx.input(|i| (!typing && i.key_pressed(egui::Key::ArrowLeft), !typing && i.key_pressed(egui::Key::ArrowRight), i.modifiers.shift));
                 // a selected ray takes the arrows: Up/Down one tick, Left/Right one bar (extended rays let Left/Right pan)
                 let (u, d, plain) = ctx.input(|i| (!typing && i.key_pressed(egui::Key::ArrowUp), !typing && i.key_pressed(egui::Key::ArrowDown), !i.modifiers.ctrl && !i.modifiers.alt));
-                if plain && (l || r || u || d) && self.ray_drag.is_none() {
+                if plain && (l || r || u || d) && self.ray_drag.is_none() && !ctx.egui_wants_keyboard_input() {
                     let step = tick_size(&self.sym);
                     let sel = self.ray_sel.clone();
                     let mut moved: Option<String> = None;
@@ -6082,7 +6114,7 @@ impl eframe::App for App {
                     if let Some(id) = self.ray_hit_geo(pp, plot) {
                         self.ray_sel = Some(id.clone());
                         let txt = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).map(|r| r.txt.clone()).unwrap_or_default();
-                        self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, px: String::new(), px0: String::new(), armed: false });
+                        self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, px: String::new(), px0: String::new(), p0: 0.0, armed: false });
                         self.ray_add = None;
                         self.tkt = None;
                         ray_eat = true;

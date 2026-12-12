@@ -2821,7 +2821,7 @@ function rangeImportSection(){
       var tokG,paused=false;
       _edgeToken().then(function(tok){
         if(!tok){_edgeShowSignIn();throw new Error("sign-in required");}
-        tokG=tok;return rpc("range_import_begin",{},tok);
+        tokG=tok;window._edgeHoldUntil=Date.now()+600000;return rpc("range_import_begin",{},tok);
       }).then(function(){
         paused=true;
         return new Promise(function(res){var s=60;(function tick(){msg.textContent="Collector paused — waiting "+s+"s for any in-flight run to finish…";if(s--<=0)return res();setTimeout(tick,1000);})();});
@@ -2915,6 +2915,7 @@ window.edgeNtBars=function(csv,mtime){
       function rpc(name,body){return fetch(SUPA_URL+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+tok,"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.ok?r.text():r.text().then(function(t){throw new Error(r.status===404?"setup missing — run range_import_setup.sql once in Supabase":(r.status+" "+t.slice(0,140)));});});}
       var paused=false;
       rbFileToast("Contract rolled to "+fi.code+" — importing its 400R history (about a minute)…");
+      window._edgeHoldUntil=Date.now()+600000;
       return rpc("range_import_begin",{}).then(function(){
         paused=true;
         return new Promise(function(r){setTimeout(r,_rbWaitS*1000);});
@@ -3482,7 +3483,18 @@ function edgeRaysAttach(o){
     };
     m._sync=function(){if(document.activeElement!==pin) pin.value=m._shown=priceStr(r);};
     pin.addEventListener("change",function(){if(m._commit) m._commit();}); // removing a focused box fires this after the menu has already applied it
-    ["keydown","keyup","keypress"].forEach(function(ev){pin.addEventListener(ev,function(e){e.stopPropagation();if(ev!=="keydown") return;if(e.key==="Escape"){pin.value=m._shown;hideMenu();}else if(e.key==="Enter") hideMenu();});});
+    var p0=r.p;pin.addEventListener("focus",function(){p0=r.p;}); // Esc puts the ray back here
+    function stepPx(d){ // Up/Down in the box: one tick, the ray follows
+      if(rays.indexOf(r)<0) return;
+      m._commit(); // anything typed but not applied yet is the starting point
+      r.p=+(r.p+d*tick()).toFixed(8);touch(r);pin.value=m._shown=priceStr(r);
+    }
+    ["keydown","keyup","keypress"].forEach(function(ev){pin.addEventListener(ev,function(e){
+      e.stopPropagation();if(ev!=="keydown") return;
+      if((e.key==="ArrowUp"||e.key==="ArrowDown")&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();stepPx(e.key==="ArrowUp"?1:-1);}
+      else if(e.key==="Escape"){if(r.p!==p0&&rays.indexOf(r)>-1){r.p=p0;touch(r);}pin.value=m._shown=priceStr(r);hideMenu();}
+      else if(e.key==="Enter") hideMenu();
+    });});
     [].forEach.call(m.querySelectorAll(".seg"),function(sg){
       var k=sg.getAttribute("data-k");
       [].forEach.call(sg.children,function(sp){
@@ -22189,8 +22201,8 @@ window.addEventListener("resize",function(){
 
 var _reloadTab=sessionStorage.getItem('edge_reload_tab');
 if(_reloadTab){sessionStorage.removeItem('edge_reload_tab');State.tab=_reloadTab;}
-try{var _rv=JSON.parse(sessionStorage.getItem('edge_reload_view')||'null');if(_rv){sessionStorage.removeItem('edge_reload_view');State.chart_symbol=_rv[0];State.chart_interval=_rv[1];State.chart_intraday=_rv[2]===true;}}catch(e){_dbg(e);} // a self-update reload keeps the chart you were on
 if(window._edgeDetached){var _dq=_edgeQ.get("tab");if(_dq&&VIEWS[_dq])State.tab=_dq;if(_edgeQ.get("sym"))State.chart_symbol=_edgeQ.get("sym");if(_edgeQ.get("tf"))State.chart_interval=_edgeQ.get("tf");}
+try{var _rv=JSON.parse(sessionStorage.getItem('edge_reload_view')||'null');if(_rv){sessionStorage.removeItem('edge_reload_view');State.chart_symbol=_rv[0];State.chart_interval=_rv[1];State.chart_intraday=_rv[2]===true;}}catch(e){_dbg(e);} // a self-update reload keeps the chart you were on
 // First render is now triggered by the cloud loader above
 // Warm the chart cache for the default chart view (NQ 1h) so the first Chart tab open is instant.
 setTimeout(function(){chartPrefetchView(State.chart_symbol||"NQ",State.chart_interval||"1h");},1000);
@@ -22243,7 +22255,7 @@ setTimeout(function(){
   }
   function shown(el){return !!(el&&el.isConnected&&el.getClientRects().length);}
   function busy(){
-    if(document.hidden||Date.now()<fileHold) return true;
+    if(document.hidden||Date.now()<fileHold||Date.now()<(window._edgeHoldUntil||0)) return true; // _edgeHoldUntil: a 400R import is running
     if(typeof _syncInFlight!=="undefined"&&_syncInFlight) return true; // a save is still on its way to the cloud
     var a=document.activeElement;
     if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"||a.isContentEditable)&&shown(a)) return true;
@@ -22256,7 +22268,7 @@ setTimeout(function(){
     });
   }
   function apply(){
-    if(!pending||touched||Date.now()-backAt>20000||busy()) return;
+    if(!pending||touched||navigator.onLine===false||Date.now()-backAt>20000||busy()) return;
     try{
       if(Date.now()-(+sessionStorage.getItem("edge_upd_at")||0)<120000) return; // never loop
       sessionStorage.setItem("edge_upd_at",String(Date.now()));
