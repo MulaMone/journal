@@ -2977,7 +2977,7 @@ function alCss(){
   ".al-pn .it .sy{font-weight:700;min-width:46px}.al-pn .it .pr{font-variant-numeric:tabular-nums;font-weight:600}.al-pn .it .st{margin-left:auto;color:#9fb3d6;font-size:12px;text-align:right}"+
   ".al-pn .it .dx{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.08);color:#9fb3d6;font-size:10px;cursor:pointer;flex:none}.al-pn .it .dx:hover{background:rgba(255,92,108,.28);color:#ff8f9b}"+
   ".al-pn .em{padding:18px 8px;color:#6f86ad;text-align:center}.al-pn .ft{padding:10px 16px 14px;border-top:1px solid rgba(255,255,255,.07);font-size:12px}.al-pn .ft a{cursor:pointer;color:#22d3ee}"+
-  ".al-menu .sw{display:flex;gap:7px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}.al-menu .sw b.cu{background:conic-gradient(#ff4444,#ffb020,#00e676,#22d3ee,#2f80ff,#c084fc,#ff4444);position:relative;overflow:hidden}.al-menu .sw b.cu.has{background:none}.al-menu .sw b.cu input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}"+
+  ".al-menu .sw{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}.al-menu .sw b.cu{background:conic-gradient(#ff4444,#ffb020,#00e676,#22d3ee,#2f80ff,#c084fc,#ff4444);position:relative;overflow:hidden}.al-menu .sw b.cu.has{background:none}.al-menu .sw b.cu input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}"+
   ".al-menu .tpl{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .tpl span{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#e8f0ff}.al-menu .tpl span.on{background:rgba(34,211,238,.18);border-color:#22d3ee}.al-menu .tpl i{width:10px;height:10px;border-radius:50%}"+
   ".al-menu .tx{display:flex;gap:6px;padding:0 10px 8px}.al-menu .tx label{flex:1;min-width:0;display:block}.al-menu .tx label.pc{flex:0 0 84px}.al-menu .tx .lbl{padding-left:0}.al-menu .tx input.rt{width:100%;margin:2px 0 0}"+
   ".al-menu .seg{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#9fb3d6}.al-menu .seg span.on{background:rgba(34,211,238,.18);border-color:#22d3ee;color:#e8f0ff}"+
@@ -3229,7 +3229,7 @@ function alPanel(onChange){
 // cloud row) the native GPU chart. Rays are kept per symbol as {id,t,p,col,txt,ta,dash,w,ext,u}: t is REAL unix seconds, p the price, u the ms of the
 // last edit. They live in localStorage "edge_chart_rays" ({SYM:[...]}), deletes leave a tombstone in "edge_chart_rays_del", and both sync through
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
-var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff"];
+var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff","#8a94a6","#b4e332","#00e5ff"];
 var RAY_TPL=[{n:"BZ",col:"#e040fb",w:3},{n:"Z",col:"#90bff9",w:2}]; // one-tap ray templates: colour + width
 var RAY_TICK={NQ:0.25,ES:0.25,YM:1,RTY:0.1,GC:0.1,CL:0.01,NG:0.001,DXY:0.005,BTC:5}; // one arrow-key step
 var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
@@ -3456,7 +3456,10 @@ function edgeRaysAttach(o){
     openEl(m,x,y);
   }
   function editMenu(r,x,y){
-    var m=document.createElement("div");m.className="al-menu";
+    var m=document.createElement("div");m.className="al-menu";m.style.width="273px"; // fixed: the text + price inputs would otherwise stretch it
+    // phones: never wider or taller than the chart; a short chart scrolls the menu so Delete stays reachable
+    m.style.maxWidth=(chartDiv.clientWidth-20)+"px";m.style.maxHeight=(chartDiv.clientHeight-20)+"px";m.style.overflowY="auto";m.style.overscrollBehavior="contain";
+    m.addEventListener("touchmove",function(e){e.stopPropagation();},{passive:true});
     m.innerHTML='<div class="lbl">TEMPLATE</div><div class="tpl"></div><div class="lbl">COLOR</div><div class="sw"></div><div class="tx"><label><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"></label><label class="pc"><div class="lbl">PRICE</div><input class="rt pr" type="text" inputmode="decimal"></label></div><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
     var tp=m.querySelector(".tpl");
     RAY_TPL.forEach(function(t){var b=document.createElement("span");b.innerHTML='<i style="background:'+t.col+'"></i>'+t.n;if(r.col===t.col&&(r.w||2)===t.w)b.className="on";b.addEventListener("click",function(){r.col=t.col;r.w=t.w;touch(r);editMenu(r,x,y);});tp.appendChild(b);}); // reopen so colour and width show the new values

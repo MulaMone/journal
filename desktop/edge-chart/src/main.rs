@@ -1544,7 +1544,7 @@ struct RayAdd {
     px: f64,
     t: i64,
 }
-const RAY_COLS: [&str; 6] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff"];
+const RAY_COLS: [&str; 9] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff", "#8a94a6", "#b4e332", "#00e5ff"];
 const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#e040fb", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
@@ -3940,7 +3940,7 @@ impl App {
         let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(10.0).inner_margin(egui::Margin::same(10));
         let area = egui::Area::new(egui::Id::new("ray_menu")).order(egui::Order::Foreground).fixed_pos(m.pos).show(ctx, |u| {
             frame.show(u, |u| {
-                u.set_width(224.0);
+                u.set_width(250.0);
                 u.label(egui::RichText::new("TEMPLATE").size(10.0).color(grey));
                 u.horizontal(|u| {
                     for (name, c, w) in RAY_TPL {
@@ -3955,12 +3955,12 @@ impl App {
                 u.add_space(4.0);
                 u.label(egui::RichText::new("COLOR").size(10.0).color(grey));
                 u.horizontal(|u| {
-                    u.spacing_mut().item_spacing.x = 7.0;
+                    u.spacing_mut().item_spacing.x = 5.0;
                     for c in RAY_COLS {
-                        let (rc, rs) = u.allocate_exact_size(Vec2::splat(20.0), Sense::click());
-                        u.painter().circle_filled(rc.center(), 9.0, ray_col(c));
+                        let (rc, rs) = u.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                        u.painter().circle_filled(rc.center(), 8.0, ray_col(c));
                         if nr.col == c {
-                            u.painter().circle_stroke(rc.center(), 10.5, Stroke::new(2.0, Color32::WHITE));
+                            u.painter().circle_stroke(rc.center(), 9.5, Stroke::new(2.0, Color32::WHITE));
                         }
                         if rs.clicked() {
                             nr.col = c.to_string();
@@ -3977,7 +3977,7 @@ impl App {
                     u.spacing_mut().item_spacing.x = 6.0;
                     u.vertical(|u| {
                         u.label(egui::RichText::new("TEXT").size(10.0).color(grey));
-                        let te = u.add(egui::TextEdit::singleline(&mut m.txt).hint_text("Add text").char_limit(40).desired_width(128.0));
+                        let te = u.add(egui::TextEdit::singleline(&mut m.txt).hint_text("Add text").char_limit(40).desired_width(154.0));
                         if te.changed() {
                             nr.txt = m.txt.clone();
                         }
