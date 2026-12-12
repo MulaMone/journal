@@ -5108,8 +5108,10 @@ function openSettings(){
 }
 // Hotkey list shown in Settings → Shortcuts. ADD EVERY NEW HOTKEY HERE (the page draws itself from this list).
 // [label, keys] · keys are split on spaces · "/" separates alternatives · desk:true = desktop app only (group or row)
+// row: [label, keys, desktopOnly, color] · color is a name from EDGE_KEY_COLORS (none = white)
+var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#992828","#040d1a"],exit:["#ffab00","#9a6700","#040d1a"],be:["#00d4d4","#007f7f","#040d1a"],profit:["#1b8a4a","#0f5a2f","#ffffff"],white:["#e8f0ff","#8a99b8","#040d1a"]};
 var EDGE_KEYS=[
-  {name:"Trading",desk:true,rows:[["Buy market","Ctrl B"],["Sell market","Ctrl S"],["Close trade","Alt C"],["Reverse","Alt R"],["Flatten account","Alt F"],["Stop: exact B/E","Ctrl E"],["Stop: entry +10","Alt E"],["Stop: entry +20","Alt 1"],["Stop: entry +40","Alt 2"]]},
+  {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"profit"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Close NinjaTrader","Ctrl `",true]]},
   {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"]]}
 ];
@@ -5127,7 +5129,8 @@ function edgeKeysPage(body){
       var keys=document.createElement("span");keys.style.cssText="white-space:nowrap;";
       r[1].split(" ").forEach(function(k){
         var c=document.createElement("span");c.textContent=k;
-        c.style.cssText=k==="/"?"color:var(--text3);margin-left:4px;":"display:inline-block;min-width:12px;text-align:center;margin-left:4px;padding:0 5px;font-size:11px;line-height:17px;background:var(--panel3);border:1px solid var(--border3);border-bottom-width:2px;border-radius:3px;";
+        var col=EDGE_KEY_COLORS[r[3]]||EDGE_KEY_COLORS.white;
+        c.style.cssText=k==="/"?"color:var(--text3);margin-left:4px;":"display:inline-block;min-width:12px;text-align:center;margin-left:4px;padding:0 6px;font-size:11px;font-weight:700;line-height:18px;background:"+col[0]+";color:"+col[2]+";border-bottom:3px solid "+col[1]+";border-radius:3px;";
         keys.appendChild(c);
       });
       row.appendChild(lbl);row.appendChild(keys);card.appendChild(row);
