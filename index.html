@@ -13457,8 +13457,8 @@ function expiryEvents(sym){
             chartDiv.appendChild(cvX);
             // x of a real time; past the newest candle the spacing of the last bars is carried forward
             function xFor(sec){
-              // daily / weekly / monthly / yearly bars: place the line at its day inside the bar (daily bars open 17:00/18:00 ET the evening before, so no bar starts at UTC midnight)
-              if(periodSec>=86400&&candles.length>1){
+              // 4h and up: place the line inside the bar that contains it (these bars are anchored to 17:00/18:00 ET, so they do not start on UTC multiples of their length)
+              if(periodSec>=14400&&candles.length>1){
                 var tt=sec-etOff(sec),ts2=chart.timeScale(),n=candles.length,i=-1;
                 for(var k=n-1;k>=0;k--){if(candles[k].time<=tt){i=k;break;}}
                 if(i<0) return null;
