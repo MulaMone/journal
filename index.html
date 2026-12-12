@@ -22189,6 +22189,7 @@ window.addEventListener("resize",function(){
 
 var _reloadTab=sessionStorage.getItem('edge_reload_tab');
 if(_reloadTab){sessionStorage.removeItem('edge_reload_tab');State.tab=_reloadTab;}
+try{var _rv=JSON.parse(sessionStorage.getItem('edge_reload_view')||'null');if(_rv){sessionStorage.removeItem('edge_reload_view');State.chart_symbol=_rv[0];State.chart_interval=_rv[1];State.chart_intraday=_rv[2]===true;}}catch(e){_dbg(e);} // a self-update reload keeps the chart you were on
 if(window._edgeDetached){var _dq=_edgeQ.get("tab");if(_dq&&VIEWS[_dq])State.tab=_dq;if(_edgeQ.get("sym"))State.chart_symbol=_edgeQ.get("sym");if(_edgeQ.get("tf"))State.chart_interval=_edgeQ.get("tf");}
 // First render is now triggered by the cloud loader above
 // Warm the chart cache for the default chart view (NQ 1h) so the first Chart tab open is instant.
@@ -22260,6 +22261,7 @@ setTimeout(function(){
       if(Date.now()-(+sessionStorage.getItem("edge_upd_at")||0)<120000) return; // never loop
       sessionStorage.setItem("edge_upd_at",String(Date.now()));
       sessionStorage.setItem("edge_reload_tab",State.tab); // come back on the same tab
+      sessionStorage.setItem("edge_reload_view",JSON.stringify([State.chart_symbol,State.chart_interval,State.chart_intraday])); // and the same chart
     }catch(e){_dbg(e);return;}
     location.reload();
   }
