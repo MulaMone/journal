@@ -5106,6 +5106,36 @@ function openSettings(){
   overlay.appendChild(box);
   document.body.appendChild(overlay);
 }
+// Hotkey list shown in Settings → Shortcuts. ADD EVERY NEW HOTKEY HERE (the page draws itself from this list).
+// [label, keys] · keys are split on spaces · "/" separates alternatives · desk:true = desktop app only (group or row)
+var EDGE_KEYS=[
+  {name:"Trading",desk:true,rows:[["Buy market","Ctrl B"],["Sell market","Ctrl S"],["Close trade","Alt C"],["Reverse","Alt R"],["Flatten account","Alt F"],["Stop: exact B/E","Ctrl E"],["Stop: entry +10","Alt E"],["Stop: entry +20","Alt 1"],["Stop: entry +40","Alt 2"]]},
+  {name:"App",rows:[["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Close NinjaTrader","Ctrl `",true]]},
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"]]}
+];
+function edgeKeysPage(body){
+  var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
+  EDGE_KEYS.forEach(function(g){
+    if(g.desk&&!window._edgeDesktop) return;
+    var rows=g.rows.filter(function(r){return window._edgeDesktop||!r[2];});
+    var sec=document.createElement("div");sec.style.cssText="break-inside:avoid;margin-bottom:14px;";
+    var head=document.createElement("div");head.style.cssText="font-size:10px;letter-spacing:2px;color:var(--text3);text-transform:uppercase;margin-bottom:6px;";head.textContent=g.name;
+    var card=document.createElement("div");card.style.cssText="background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
+    rows.forEach(function(r,i){
+      var row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 10px;font-size:12px;color:var(--text);"+(i?"border-top:1px solid var(--border);":"");
+      var lbl=document.createElement("span");lbl.textContent=r[0];
+      var keys=document.createElement("span");keys.style.cssText="white-space:nowrap;";
+      r[1].split(" ").forEach(function(k){
+        var c=document.createElement("span");c.textContent=k;
+        c.style.cssText=k==="/"?"color:var(--text3);margin-left:4px;":"display:inline-block;min-width:12px;text-align:center;margin-left:4px;padding:0 5px;font-size:11px;line-height:17px;background:var(--panel3);border:1px solid var(--border3);border-bottom-width:2px;border-radius:3px;";
+        keys.appendChild(c);
+      });
+      row.appendChild(lbl);row.appendChild(keys);card.appendChild(row);
+    });
+    sec.appendChild(head);sec.appendChild(card);wrap.appendChild(sec);
+  });
+  body.appendChild(wrap);
+}
 // Settings: two panes on a wide screen (page list left, page right); on a narrow one a list that opens each page. Used by the gear modal and the settings tab.
 function settingsUI(host,onClose){
   host.innerHTML="";
@@ -5484,6 +5514,8 @@ function settingsUI(host,onClose){
 
 }}
   ];
+  // Shortcuts only where there is a keyboard (mouse-style pointer, or the desktop app)
+  if(window._edgeDesktop||window.matchMedia("(hover:hover) and (pointer:fine)").matches) PAGES.push({id:"keys",ic:"\u2328",name:"Shortcuts",desc:"Keyboard hotkeys",build:edgeKeysPage});
   var hdr=document.createElement("div");
   hdr.style.cssText="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0;";
   var title=document.createElement("div");
