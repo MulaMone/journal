@@ -2979,6 +2979,7 @@ function alCss(){
   ".al-pn .em{padding:18px 8px;color:#6f86ad;text-align:center}.al-pn .ft{padding:10px 16px 14px;border-top:1px solid rgba(255,255,255,.07);font-size:12px}.al-pn .ft a{cursor:pointer;color:#22d3ee}"+
   ".al-menu .sw{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}.al-menu .sw b.cu{background:conic-gradient(#ff4444,#ffb020,#00e676,#22d3ee,#2f80ff,#c084fc,#ff4444);position:relative;overflow:hidden}.al-menu .sw b.cu.has{background:none}.al-menu .sw b.cu input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}"+
   ".al-menu .tpl{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .tpl span{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#e8f0ff}.al-menu .tpl span.on{background:rgba(34,211,238,.18);border-color:#22d3ee}.al-menu .tpl i{width:10px;height:10px;border-radius:50%}"+
+  ".al-menu input{-webkit-user-select:text;user-select:text}"+
   ".al-menu .tx{display:flex;gap:6px;padding:0 10px 8px}.al-menu .tx label{flex:1;min-width:0;display:block}.al-menu .tx label.pc{flex:0 0 84px}.al-menu .tx .lbl{padding-left:0}.al-menu .tx input.rt{width:100%;margin:2px 0 0}"+
   ".al-menu .seg{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#9fb3d6}.al-menu .seg span.on{background:rgba(34,211,238,.18);border-color:#22d3ee;color:#e8f0ff}"+
   ".al-menu input.rt{display:block;margin:2px 10px 8px;width:calc(100% - 20px);box-sizing:border-box;background:#0b1a33;color:#e8f0ff;border:1px solid rgba(255,255,255,.14);border-radius:6px;height:30px;padding:0 8px;font:13px system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;outline:none}.al-menu input.rt:focus{border-color:#22d3ee}"+
@@ -3401,6 +3402,7 @@ function edgeRaysAttach(o){
       }
       if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-(sel?12:6));}
       x.restore();
+      if(!sel&&RAY_TPL.some(function(t){return t.col===r.col;})) return; // BZ / Z colours: price tag only while the ray is clicked
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
       x.fillStyle=rayTagText(r.col);x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(r.p+bs),pw+aw/2,y+4);
     });
@@ -9872,6 +9874,7 @@ function edgeMeasureAttach(chart,series,chartDiv,sym,durOf){
         function clear(){m=null;drag=false;sig="";draw();}
         chartDiv.addEventListener("mousedown",function(e){
           if(e.button!==0) return;
+          if(e.target&&e.target.closest&&e.target.closest(".al-menu")) return; // Shift in a menu's text box selects text, it doesn't measure
           if(!e.shiftKey){if(m) clear();return;}
           var p=pt(e);if(!p) return;
           if(e.clientX-chartDiv.getBoundingClientRect().left>ts.width()) return; // not on the price axis

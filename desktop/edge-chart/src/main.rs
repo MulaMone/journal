@@ -6172,8 +6172,11 @@ impl eframe::App for App {
                         clip.text(if r.ta == "c" { Pos2::new((xs + plot.right()) * 0.5, ys - if sel { 12.0 } else { 6.0 }) } else { Pos2::new(plot.right() - 10.0, ys - if sel { 12.0 } else { 6.0 }) }, if r.ta == "c" { Align2::CENTER_BOTTOM } else { Align2::RIGHT_BOTTOM }, &r.txt, FontId::proportional(13.0), col);
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
-                    painter.rect_filled(tag, 2.0, col);
-                    painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" { Color32::WHITE } else { BG });
+                    // BZ / Z colours: price tag only while the ray is clicked
+                    if sel || !RAY_TPL.iter().any(|t| t.1 == r.col) {
+                        painter.rect_filled(tag, 2.0, col);
+                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(r.p + ray_bas, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" { Color32::WHITE } else { BG });
+                    }
                     geo.push((r.id.clone(), xs, ys));
                 }
                 self.ray_geo = geo;
