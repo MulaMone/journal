@@ -22622,7 +22622,7 @@ setTimeout(function(){try{layout();lists();}catch(e){}},800);
     toast();
     window.location.href='edgelaunch://nt';
   }
-  function toast(){
+  function toast(msg){
     try{
       var old=document.getElementById('nt-launch-toast');if(old)old.remove();
       if(!document.getElementById('nt-launch-toast-css')){
@@ -22635,12 +22635,23 @@ setTimeout(function(){try{layout();lists();}catch(e){}},800);
       t.style.cssText='position:fixed;z-index:9000;left:'+Math.round(r.left)+'px;top:'+Math.round(r.bottom+6)+'px;background:#0d1e38;border:1px solid #2a5099;border-radius:6px;padding:6px 10px;font-size:11px;color:#e8f0ff;font-family:inherit;display:flex;align-items:center;gap:7px;white-space:nowrap;pointer-events:none;transition:opacity .4s';
       var sp=document.createElement('span');
       sp.style.cssText='width:10px;height:10px;border:2px solid #1e3d73;border-top-color:#00d4d4;border-radius:50%;animation:ntspin .9s linear infinite;flex-shrink:0';
-      var tx=document.createElement('span');tx.textContent='Launching NinjaTrader\u2026';
+      var tx=document.createElement('span');tx.textContent=msg||'Launching NinjaTrader\u2026';
       t.appendChild(sp);t.appendChild(tx);document.body.appendChild(t);
       setTimeout(function(){t.style.opacity='0';},9600);
       setTimeout(function(){if(t.parentNode)t.remove();},10000);
     }catch(e){}
   }
+  // Ctrl+`: close NinjaTrader (the launcher keeps it open if you have a position or working order)
+  function shut(){
+    var lk=document.getElementById('edge-lock');
+    if((lk&&lk.style.display!=='none')||document.getElementById('edge-signin'))return;
+    toast('Closing NinjaTrader\u2026');
+    window.location.href='edgelaunch://close';
+  }
+  document.addEventListener('keydown',function(e){
+    if(!(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.repeat&&e.code==='Backquote'))return;
+    e.preventDefault();shut();
+  },true);
   l.addEventListener('click',go);
   document.addEventListener('keydown',function(e){
     if(!(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.repeat&&e.key==='Enter'))return;
