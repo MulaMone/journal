@@ -1535,6 +1535,8 @@ struct RayMenu {
     id: String,
     pos: Pos2,
     txt: String,
+    px: String,  // price box text
+    px0: String, // what the box showed before typing
     armed: bool,
 }
 struct RayAdd {
@@ -1543,6 +1545,7 @@ struct RayAdd {
     t: i64,
 }
 const RAY_COLS: [&str; 6] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff"];
+const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#e040fb", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
 
@@ -3925,11 +3928,31 @@ impl App {
         let mut nr = r0.clone();
         let mut keep = true;
         let mut del = false;
+        // price box: follows the ray (arrows, drag) until something is typed in it
+        let step = tick_size(&self.sym);
+        let bas = self.ray_bas;
+        if m.px == m.px0 {
+            m.px = fmt_price(r0.p + bas, step);
+            m.px0 = m.px.clone();
+        }
+        let mut px_done = false;
         let grey = rgb(0x6f86ad);
         let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(10.0).inner_margin(egui::Margin::same(10));
         let area = egui::Area::new(egui::Id::new("ray_menu")).order(egui::Order::Foreground).fixed_pos(m.pos).show(ctx, |u| {
             frame.show(u, |u| {
                 u.set_width(224.0);
+                u.label(egui::RichText::new("TEMPLATE").size(10.0).color(grey));
+                u.horizontal(|u| {
+                    for (name, c, w) in RAY_TPL {
+                        let (rc, rs) = u.allocate_exact_size(Vec2::splat(12.0), Sense::click());
+                        u.painter().circle_filled(rc.center(), 5.0, ray_col(c));
+                        if u.selectable_label(nr.col == c && nr.w == w, name).clicked() || rs.clicked() {
+                            nr.col = c.to_string();
+                            nr.w = w;
+                        }
+                    }
+                });
+                u.add_space(4.0);
                 u.label(egui::RichText::new("COLOR").size(10.0).color(grey));
                 u.horizontal(|u| {
                     u.spacing_mut().item_spacing.x = 7.0;
@@ -3950,11 +3973,21 @@ impl App {
                     }
                 });
                 u.add_space(4.0);
-                u.label(egui::RichText::new("TEXT").size(10.0).color(grey));
-                let te = u.add(egui::TextEdit::singleline(&mut m.txt).hint_text("Add text").char_limit(40).desired_width(f32::INFINITY));
-                if te.changed() {
-                    nr.txt = m.txt.clone();
-                }
+                u.horizontal(|u| {
+                    u.spacing_mut().item_spacing.x = 6.0;
+                    u.vertical(|u| {
+                        u.label(egui::RichText::new("TEXT").size(10.0).color(grey));
+                        let te = u.add(egui::TextEdit::singleline(&mut m.txt).hint_text("Add text").char_limit(40).desired_width(128.0));
+                        if te.changed() {
+                            nr.txt = m.txt.clone();
+                        }
+                    });
+                    u.vertical(|u| {
+                        u.label(egui::RichText::new("PRICE").size(10.0).color(grey));
+                        let pe = u.add(egui::TextEdit::singleline(&mut m.px).char_limit(12).desired_width(f32::INFINITY));
+                        px_done = pe.lost_focus();
+                    });
+                });
                 u.add_space(4.0);
                 u.label(egui::RichText::new("TEXT POSITION").size(10.0).color(grey));
                 u.horizontal(|u| {
@@ -3998,6 +4031,16 @@ impl App {
         let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p) || ctx.layer_id_at(p).map_or(false, |l| l != area.response.layer_id && l.order == egui::Order::Foreground));
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !over) {
             keep = false;
+        }
+        // a typed price applies on Enter or when the box / menu is left; Esc drops it
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            m.px = m.px0.clone();
+        } else if (px_done || !keep) && m.px != m.px0 {
+            if let Some(v) = m.px.trim().replace(',', "").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0) {
+                // a typed CFD price is kept exact, a futures price goes to the tick
+                nr.p = if bas != 0.0 { v - bas } else { (v / step).round() * step };
+            }
+            m.px = m.px0.clone(); // shows the ray's price again next frame
         }
         if del {
             self.ray_delete(&m.id);
@@ -4603,8 +4646,36 @@ impl eframe::App for App {
                 }
             }
             {
-                let typing = self.tkt.is_some() && ctx.egui_wants_keyboard_input(); // arrow keys move the caret in the ticket's price box
-                let (l, r, sh) = ctx.input(|i| (!typing && i.key_pressed(egui::Key::ArrowLeft), !typing && i.key_pressed(egui::Key::ArrowRight), i.modifiers.shift));
+                let typing = (self.tkt.is_some() || self.ray_menu.is_some()) && ctx.egui_wants_keyboard_input(); // arrow keys move the caret in a text box
+                let (mut l, mut r, sh) = ctx.input(|i| (!typing && i.key_pressed(egui::Key::ArrowLeft), !typing && i.key_pressed(egui::Key::ArrowRight), i.modifiers.shift));
+                // a selected ray takes the arrows: Up/Down one tick, Left/Right one bar (extended rays let Left/Right pan)
+                let (u, d, plain) = ctx.input(|i| (!typing && i.key_pressed(egui::Key::ArrowUp), !typing && i.key_pressed(egui::Key::ArrowDown), !i.modifiers.ctrl && !i.modifiers.alt));
+                if plain && (l || r || u || d) && self.ray_drag.is_none() {
+                    let step = tick_size(&self.sym);
+                    let sel = self.ray_sel.clone();
+                    let mut moved: Option<String> = None;
+                    if let Some(ray) = self.rays.map.get_mut(&self.sym).and_then(|list| list.iter_mut().find(|x| sel.as_deref() == Some(x.id.as_str()))) {
+                        if u != d {
+                            ray.p += if u { step } else { -step };
+                            moved = Some(ray.id.clone());
+                        }
+                        if (l || r) && !ray.ext && cs.first().map_or(false, |c| c.t <= ray.t) {
+                            // same bar the drawing uses: range bars are stamped at their close, time bars at their open
+                            let ib = if self.tf == "400R" { cs.partition_point(|c| c.t < ray.t) } else { cs.partition_point(|c| c.t <= ray.t).saturating_sub(1) }.min(cs.len() - 1);
+                            let at = cs[ib].t;
+                            let next = if r { cs.get(cs.partition_point(|c| c.t <= at)) } else { cs.partition_point(|c| c.t < at).checked_sub(1).map(|j| &cs[j]) };
+                            if let Some(c) = next {
+                                ray.t = c.t;
+                                moved = Some(ray.id.clone());
+                            }
+                            l = false;
+                            r = false;
+                        }
+                    }
+                    if let Some(id) = moved {
+                        self.ray_touch(&id);
+                    }
+                }
                 let k = if sh { 5.0 } else { 1.0 };
                 if l {
                     self.right_idx -= k;
@@ -6011,7 +6082,7 @@ impl eframe::App for App {
                     if let Some(id) = self.ray_hit_geo(pp, plot) {
                         self.ray_sel = Some(id.clone());
                         let txt = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).map(|r| r.txt.clone()).unwrap_or_default();
-                        self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, armed: false });
+                        self.ray_menu = Some(RayMenu { id, pos: pp + Vec2::new(8.0, 6.0), txt, px: String::new(), px0: String::new(), armed: false });
                         self.ray_add = None;
                         self.tkt = None;
                         ray_eat = true;
@@ -6061,7 +6132,7 @@ impl eframe::App for App {
                         continue;
                     }
                     // time bars are stamped with their OPEN time, range bars with the time they CLOSED: the bar holding time t is the last one opened by t / the first one closing at or after t
-                    let ib = if is_range { cs.partition_point(|c| c.t < r.t) } else { cs.partition_point(|c| c.t <= r.t).saturating_sub(1) };
+                    let ib = if self.tf == "400R" { cs.partition_point(|c| c.t < r.t) } else { cs.partition_point(|c| c.t <= r.t).saturating_sub(1) };
                     let x_start = if r.ext || (!is_range && cs.partition_point(|c| c.t <= r.t) == 0) { plot.left() } else { x_of(ib.min(cs.len() - 1) as f32) };
                     if x_start > plot.right() {
                         continue;

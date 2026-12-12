@@ -2978,6 +2978,8 @@ function alCss(){
   ".al-pn .it .dx{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.08);color:#9fb3d6;font-size:10px;cursor:pointer;flex:none}.al-pn .it .dx:hover{background:rgba(255,92,108,.28);color:#ff8f9b}"+
   ".al-pn .em{padding:18px 8px;color:#6f86ad;text-align:center}.al-pn .ft{padding:10px 16px 14px;border-top:1px solid rgba(255,255,255,.07);font-size:12px}.al-pn .ft a{cursor:pointer;color:#22d3ee}"+
   ".al-menu .sw{display:flex;gap:7px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}.al-menu .sw b.cu{background:conic-gradient(#ff4444,#ffb020,#00e676,#22d3ee,#2f80ff,#c084fc,#ff4444);position:relative;overflow:hidden}.al-menu .sw b.cu.has{background:none}.al-menu .sw b.cu input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}"+
+  ".al-menu .tpl{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .tpl span{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#e8f0ff}.al-menu .tpl span.on{background:rgba(34,211,238,.18);border-color:#22d3ee}.al-menu .tpl i{width:10px;height:10px;border-radius:50%}"+
+  ".al-menu .tx{display:flex;gap:6px;padding:0 10px 8px}.al-menu .tx label{flex:1;min-width:0;display:block}.al-menu .tx label.pc{flex:0 0 84px}.al-menu .tx .lbl{padding-left:0}.al-menu .tx input.rt{width:100%;margin:2px 0 0}"+
   ".al-menu .seg{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#9fb3d6}.al-menu .seg span.on{background:rgba(34,211,238,.18);border-color:#22d3ee;color:#e8f0ff}"+
   ".al-menu input.rt{display:block;margin:2px 10px 8px;width:calc(100% - 20px);box-sizing:border-box;background:#0b1a33;color:#e8f0ff;border:1px solid rgba(255,255,255,.14);border-radius:6px;height:30px;padding:0 8px;font:13px system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;outline:none}.al-menu input.rt:focus{border-color:#22d3ee}"+
   ".al-menu .tgl{margin-left:auto;width:34px;height:18px;border-radius:9px;background:#2a3d63;position:relative;flex:none}.al-menu .tgl::after{content:\"\";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#e8f0ff}.al-menu .tgl.on{background:#22d3ee}.al-menu .tgl.on::after{left:18px}";
@@ -3228,6 +3230,8 @@ function alPanel(onChange){
 // last edit. They live in localStorage "edge_chart_rays" ({SYM:[...]}), deletes leave a tombstone in "edge_chart_rays_del", and both sync through
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
 var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff"];
+var RAY_TPL=[{n:"BZ",col:"#e040fb",w:3},{n:"Z",col:"#90bff9",w:2}]; // one-tap ray templates: colour + width
+var RAY_TICK={NQ:0.25,ES:0.25,YM:1,RTY:0.1,GC:0.1,CL:0.01,NG:0.001,DXY:0.005,BTC:5}; // one arrow-key step
 var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
 function rayTagText(col){return col==="#00804a"||col==="#c62828"?"#ffffff":"#040d1a";}
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
@@ -3414,7 +3418,7 @@ function edgeRaysAttach(o){
   }
   function rel(e){var b=chartDiv.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top];}
   function inUi(t){return !!(t&&t.closest&&(t.closest(".al-menu")||t.closest(".al-pill")||t.closest(".etp")||t.closest(".zoom-bar")||t.closest("button")));}
-  function hideMenu(){if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
+  function hideMenu(){var mc=menu;if(mc&&mc._commit){var f=mc._commit;mc._commit=null;f();}if(menu&&menu.parentNode)menu.parentNode.removeChild(menu);menu=null;}
   function openEl(m,x,y){
     hideMenu();if(o.onOpen)o.onOpen();alCss();
     ["pointerdown","mousedown","touchstart","wheel"].forEach(function(ev){m.addEventListener(ev,function(e){e.stopPropagation();},{passive:true});});
@@ -3432,6 +3436,17 @@ function edgeRaysAttach(o){
     rays.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:toRealT(tm),p:snap(p-basis()),col:RAY_COLS[0],txt:"",dash:"",w:2,ext:false,u:Date.now()});
     save();
   }
+  function tick(){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){}return RAY_TICK[sym]||mm;}
+  function priceStr(r){return (r.p+basis()).toFixed(tick()<0.01?4:2);}
+  function setShown(r,v){var b=basis(),k=tick();r.p=b?+(v-b).toFixed(8):+(Math.round(v/k)*k).toFixed(8);} // a typed CFD price is kept exact, a futures price goes to the tick
+  // Left/Right: move the ray's start one bar. false = nothing to move (extended, or it starts before the loaded bars), so the chart pans as usual.
+  function nudgeBar(r,d){
+    var B=getBars&&getBars();if(r.ext||!B||!B.length||typeof B[0].time!=="number") return false;
+    var tm=toChartT(r.t);if(tm<B[0].time) return false;
+    var lo=0,hi=B.length-1;while(lo<hi){var m=(lo+hi+1)>>1;if(B[m].time<=tm)lo=m;else hi=m-1;}
+    var j=Math.max(0,Math.min(B.length-1,lo+d));if(j!==lo){r.t=toRealT(B[j].time);touch(r);}
+    return true;
+  }
   function addMenu(x,y){
     var p=null;try{p=series.coordinateToPrice(y);}catch(e){}
     if(p==null) return;
@@ -3442,7 +3457,9 @@ function edgeRaysAttach(o){
   }
   function editMenu(r,x,y){
     var m=document.createElement("div");m.className="al-menu";
-    m.innerHTML='<div class="lbl">COLOR</div><div class="sw"></div><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
+    m.innerHTML='<div class="lbl">TEMPLATE</div><div class="tpl"></div><div class="lbl">COLOR</div><div class="sw"></div><div class="tx"><label><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"></label><label class="pc"><div class="lbl">PRICE</div><input class="rt pr" type="text" inputmode="decimal"></label></div><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
+    var tp=m.querySelector(".tpl");
+    RAY_TPL.forEach(function(t){var b=document.createElement("span");b.innerHTML='<i style="background:'+t.col+'"></i>'+t.n;if(r.col===t.col&&(r.w||2)===t.w)b.className="on";b.addEventListener("click",function(){r.col=t.col;r.w=t.w;touch(r);editMenu(r,x,y);});tp.appendChild(b);}); // reopen so colour and width show the new values
     var sw=m.querySelector(".sw");
     RAY_COLS.forEach(function(c){var b=document.createElement("b");b.style.background=c;if(c===r.col)b.className="on";b.addEventListener("click",function(){r.col=c;touch(r);[].forEach.call(sw.children,function(q){q.classList.toggle("on",q===b);});});sw.appendChild(b);});
     var cu=document.createElement("b");cu.className="cu";var ci=document.createElement("input");ci.type="color";ci.value=/^#[0-9a-f]{6}$/i.test(r.col)?r.col:"#ff7a00";cu.appendChild(ci);
@@ -3452,6 +3469,16 @@ function edgeRaysAttach(o){
     var inp=m.querySelector("input.rt");inp.value=r.txt||"";
     inp.addEventListener("input",function(){r.txt=inp.value;touch(r);});
     ["keydown","keyup","keypress"].forEach(function(ev){inp.addEventListener(ev,function(e){e.stopPropagation();if(ev==="keydown"&&(e.key==="Enter"||e.key==="Escape")) hideMenu();});});
+    var pin=m.querySelector("input.pr");pin.value=m._shown=priceStr(r);
+    m._commit=function(){ // apply a typed price; unchanged or unreadable text leaves the ray alone
+      if(pin.value===m._shown) return;
+      var v=parseFloat(pin.value.replace(/,/g,""));
+      if(isFinite(v)&&v>0&&rays.indexOf(r)>-1){setShown(r,v);touch(r);}
+      pin.value=m._shown=priceStr(r);
+    };
+    m._sync=function(){if(document.activeElement!==pin) pin.value=m._shown=priceStr(r);};
+    pin.addEventListener("change",function(){if(m._commit) m._commit();}); // removing a focused box fires this after the menu has already applied it
+    ["keydown","keyup","keypress"].forEach(function(ev){pin.addEventListener(ev,function(e){e.stopPropagation();if(ev!=="keydown") return;if(e.key==="Escape"){pin.value=m._shown;hideMenu();}else if(e.key==="Enter") hideMenu();});});
     [].forEach.call(m.querySelectorAll(".seg"),function(sg){
       var k=sg.getAttribute("data-k");
       [].forEach.call(sg.children,function(sp){
@@ -3526,8 +3553,19 @@ function edgeRaysAttach(o){
     if(d.moved) touch(d.r);
     else if(d.touch&&!dead&&e.type==="pointerup"){var q=rel(e);editMenu(d.r,q[0],q[1]);} // tapping the selected ray again opens its menu (touch has no right-click)
   }
-  function onKey(e){if(e.key==="Escape") rSel=null;}
-  window.addEventListener("keydown",onKey);
+  // Arrow keys move the selected ray (Up/Down one tick, Left/Right one bar). Capture phase + stopPropagation, so the chart's own Left/Right panning stays put.
+  function onKey(e){
+    if(e.key==="Escape"){rSel=null;return;}
+    var k=e.key,ud=k==="ArrowUp"?1:k==="ArrowDown"?-1:0,lr=k==="ArrowRight"?1:k==="ArrowLeft"?-1:0;
+    if(dead||(!ud&&!lr)||!rSel||rDrag||e.ctrlKey||e.metaKey||e.altKey||!chartDiv.offsetParent||(o.isDead&&o.isDead())) return; // offsetParent: this chart is on screen
+    var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return;
+    var lk=document.getElementById("edge-lock");if(lk&&getComputedStyle(lk).display!=="none") return;
+    var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r) return;
+    if(ud){r.p=+(r.p+ud*tick()).toFixed(8);touch(r);}else if(!nudgeBar(r,lr)) return;
+    if(menu&&menu._sync) menu._sync();
+    e.preventDefault();e.stopPropagation();
+  }
+  window.addEventListener("keydown",onKey,true);
   function onStore(e){if(e.key==="edge_chart_rays") api.reload();}
   window.addEventListener("pointermove",onMove);window.addEventListener("pointerup",onUp);window.addEventListener("pointercancel",onUp);window.addEventListener("storage",onStore);
   var api={
@@ -3535,7 +3573,7 @@ function edgeRaysAttach(o){
     reload:function(){if(dead||rDrag||menu) return;rays=rayList(sym);}, // not while one is being dragged or edited
     stop:function(){
       dead=true;hideMenu();
-      window.removeEventListener("pointermove",onMove);window.removeEventListener("pointerup",onUp);window.removeEventListener("pointercancel",onUp);window.removeEventListener("storage",onStore);window.removeEventListener("keydown",onKey);
+      window.removeEventListener("pointermove",onMove);window.removeEventListener("pointerup",onUp);window.removeEventListener("pointercancel",onUp);window.removeEventListener("storage",onStore);window.removeEventListener("keydown",onKey,true);
       try{if(rcv.parentNode)rcv.parentNode.removeChild(rcv);chartDiv.style.cursor="";}catch(e){_dbg(e);}
       var i=_rayAtt.indexOf(api);if(i>-1)_rayAtt.splice(i,1);
     }
