@@ -22206,6 +22206,77 @@ setTimeout(function(){
 ["gesturestart","gesturechange","gestureend"].forEach(function(t){document.addEventListener(t,function(e){e.preventDefault();});});
 </script>
 <script>
+/* ── EDGE self-update: an open or resumed app picks up a new index.html by itself ──
+   Compares the page on the server with the one that is running. A newer one is applied only when you come back to the app
+   (or have just opened it) and nothing is in progress, never while you are using it. */
+(function(){
+  if(location.protocol!=="https:") return;
+  var url=location.href.split("#")[0],AWAY=30000,EVERY=300000;
+  var base=null,tag=null,pending=false,checking=null,awayAt=0,backAt=Date.now(),touched=false,fileHold=0,typed=[];
+  function get(mode){return fetch(url,{cache:mode}).then(function(r){
+    if(!r.ok) throw new Error("update "+r.status);
+    return r.text().then(function(t){if(t.indexOf("</html>")<0) throw new Error("update: partial page");return {t:t,tag:r.headers.get("etag")};});
+  });}
+  function check(){
+    if(checking) return checking;
+    if(pending||navigator.onLine===false) return Promise.resolve();
+    var p=base===null?get("force-cache").then(function(a){base=a.t;}):Promise.resolve(); // the copy this page was loaded from
+    checking=p.then(function(){
+      if(tag===null) return true;
+      return fetch(url,{method:"HEAD",cache:"no-store"}).then(function(r){return r.ok&&r.headers.get("etag")!==tag;});
+    }).then(function(changed){
+      if(!changed) return;
+      // the etag also changes when only data files are published, so the page text decides
+      return get("no-cache").then(function(a){tag=a.tag;if(a.t!==base) pending=true;});
+    }).catch(_dbg).then(function(){checking=null;});
+    return checking;
+  }
+  function shown(el){return !!(el&&el.isConnected&&el.getClientRects().length);}
+  function busy(){
+    if(document.hidden||Date.now()<fileHold) return true;
+    if(typeof _syncInFlight!=="undefined"&&_syncInFlight) return true; // a save is still on its way to the cloud
+    var a=document.activeElement;
+    if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"||a.isContentEditable)&&shown(a)) return true;
+    if(typed.some(function(el){return shown(el)&&(el.isContentEditable?el.textContent:el.value);})) return true; // something typed is still on screen
+    if(document.querySelector(".al-menu")||shown(document.getElementById("edge-signin"))) return true;
+    return [].some.call(document.body.children,function(el){ // any pop-up covering the screen
+      if(el.id==="edge-lock") return false;
+      var s=getComputedStyle(el);
+      return s.position==="fixed"&&s.display!=="none"&&s.visibility!=="hidden"&&s.pointerEvents!=="none"&&el.offsetWidth>=innerWidth*0.9&&el.offsetHeight>=innerHeight*0.6;
+    });
+  }
+  function apply(){
+    if(!pending||touched||Date.now()-backAt>20000||busy()) return;
+    try{
+      if(Date.now()-(+sessionStorage.getItem("edge_upd_at")||0)<120000) return; // never loop
+      sessionStorage.setItem("edge_upd_at",String(Date.now()));
+      sessionStorage.setItem("edge_reload_tab",State.tab); // come back on the same tab
+    }catch(e){_dbg(e);return;}
+    location.reload();
+  }
+  function away(){if(!awayAt) awayAt=Date.now();}
+  function back(){
+    if(document.hidden||!awayAt) return;
+    var gone=Date.now()-awayAt;awayAt=0;
+    if(gone<AWAY) return;
+    backAt=Date.now();touched=false;
+    apply();
+    if(!pending) check().then(apply);
+  }
+  ["pointerdown","keydown"].forEach(function(ev){document.addEventListener(ev,function(){touched=true;},true);});
+  document.addEventListener("input",function(e){var el=e.target;if(e.isTrusted&&el&&typed.indexOf(el)<0){typed=typed.filter(shown);typed.push(el);}},true);
+  // a photo / file picker sends the app to the background: don't reload out from under the chosen file
+  var pick=HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click=function(){if(this.type==="file") fileHold=Date.now()+300000;return pick.apply(this,arguments);};
+  document.addEventListener("click",function(e){if(e.target&&e.target.type==="file") fileHold=Date.now()+300000;},true);
+  document.addEventListener("change",function(e){if(e.target&&e.target.type==="file") fileHold=Date.now()+60000;},true);
+  document.addEventListener("visibilitychange",function(){if(document.hidden) away();else back();});
+  window.addEventListener("blur",away);window.addEventListener("focus",back);window.addEventListener("pagehide",away);window.addEventListener("pageshow",back);
+  setInterval(function(){if(!document.hidden) check();},EVERY);
+  check().then(apply);
+})();
+</script>
+<script>
 /* ── EDGE trade panel (web chart): Ctrl+B buys, Ctrl+S sells (market, through the ATM chosen in the panel); panel collapses to a pill ──
    Talks to EdgeFeed (NinjaTrader) on 127.0.0.1:7881: GET /atms, GET /balance, POST /place. Works with the panel collapsed. Own script, touches nothing else on the page. */
 // 1 opens CHART, 2 opens ANALYST (top row or numpad, plain press; not while typing, on the lock / sign-in screen, or with an overlay open)
