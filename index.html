@@ -3462,12 +3462,11 @@ function edgeRaysAttach(o){
     m.addEventListener("touchmove",function(e){e.stopPropagation();},{passive:true});
     m.innerHTML='<div class="lbl">TEMPLATE</div><div class="tpl"></div><div class="lbl">COLOR</div><div class="sw"></div><div class="tx"><label><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"></label><label class="pc"><div class="lbl">PRICE</div><input class="rt pr" type="text" inputmode="decimal"></label></div><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
     var tp=m.querySelector(".tpl");
-    RAY_TPL.forEach(function(t){var b=document.createElement("span");b.innerHTML='<i style="background:'+t.col+'"></i>'+t.n;if(r.col===t.col&&(r.w||2)===t.w)b.className="on";b.addEventListener("click",function(){r.col=t.col;r.w=t.w;touch(r);editMenu(r,x,y);});tp.appendChild(b);}); // reopen so colour and width show the new values
+    RAY_TPL.forEach(function(t){var b=document.createElement("span");b.innerHTML='<i style="background:'+t.col+'"></i>'+t.n;b.addEventListener("click",function(){r.col=t.col;r.w=t.w;touch(r);paint();});tp.appendChild(b);});
     var sw=m.querySelector(".sw");
-    RAY_COLS.forEach(function(c){var b=document.createElement("b");b.style.background=c;if(c===r.col)b.className="on";b.addEventListener("click",function(){r.col=c;touch(r);[].forEach.call(sw.children,function(q){q.classList.toggle("on",q===b);});});sw.appendChild(b);});
+    RAY_COLS.forEach(function(c){var b=document.createElement("b");b.style.background=c;b.addEventListener("click",function(){r.col=c;touch(r);paint();});sw.appendChild(b);});
     var cu=document.createElement("b");cu.className="cu";var ci=document.createElement("input");ci.type="color";ci.value=/^#[0-9a-f]{6}$/i.test(r.col)?r.col:"#ff7a00";cu.appendChild(ci);
-    var isC=RAY_COLS.indexOf(r.col)<0;if(isC){cu.classList.add("on","has");cu.style.background=r.col;}
-    ci.addEventListener("change",function(){touch(r);});ci.addEventListener("input",function(){r.col=ci.value;draw();cu.classList.add("has","on");cu.style.background=ci.value;[].forEach.call(sw.children,function(q){if(q!==cu)q.classList.remove("on");});});
+    ci.addEventListener("change",function(){touch(r);});ci.addEventListener("input",function(){r.col=ci.value;draw();paint();});
     sw.appendChild(cu);
     var inp=m.querySelector("input.rt");inp.value=r.txt||"";
     inp.addEventListener("input",function(){r.txt=inp.value;touch(r);});
@@ -3487,9 +3486,16 @@ function edgeRaysAttach(o){
       [].forEach.call(sg.children,function(sp){
         var v=sp.getAttribute("data-v");
         if((k==="d"&&v===(r.dash||""))||(k==="w"&&+v===(r.w||2))||(k==="a"&&v===(r.ta||"r"))) sp.classList.add("on");
-        sp.addEventListener("click",function(){[].forEach.call(sg.children,function(q){q.classList.toggle("on",q===sp);});if(k==="d")r.dash=v;else if(k==="a")r.ta=v;else r.w=+v;touch(r);});
+        sp.addEventListener("click",function(){[].forEach.call(sg.children,function(q){q.classList.toggle("on",q===sp);});if(k==="d")r.dash=v;else if(k==="a")r.ta=v;else r.w=+v;touch(r);paint();});
       });
     });
+    function paint(){ // template, colour and width highlights follow the ray
+      [].forEach.call(tp.children,function(b,i){b.classList.toggle("on",r.col===RAY_TPL[i].col&&(r.w||2)===RAY_TPL[i].w);});
+      [].forEach.call(sw.children,function(q,i){if(q!==cu) q.classList.toggle("on",RAY_COLS[i]===r.col);});
+      var own=RAY_COLS.indexOf(r.col)<0;cu.classList.toggle("on",own);cu.classList.toggle("has",own);cu.style.background=own?r.col:"";
+      [].forEach.call(m.querySelectorAll('.seg[data-k="w"] span'),function(sp){sp.classList.toggle("on",+sp.getAttribute("data-v")===(r.w||2));});
+    }
+    paint();
     var tg=m.querySelector(".tgl");if(r.ext) tg.classList.add("on");
     m.querySelector(".ex").addEventListener("click",function(){r.ext=!r.ext;tg.classList.toggle("on",r.ext);touch(r);});
     var armed=false,dl=m.querySelector(".del");
