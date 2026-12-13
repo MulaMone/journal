@@ -1307,25 +1307,33 @@ function _syncTrack(method,path,body,p){
 }
 // "Sync now": pull and push every part. done() runs once the requests have gone quiet.
 var _syncNowBusy=false;
-function syncEverything(done){
+function syncEverything(done,auto){
   if(_syncNowBusy) return;
   _syncNowBusy=true;
-  var id=getSyncId(),imgFailed=_syncBad["POST "+getImagesSyncId()];
+  var id=getSyncId(),was=_syncBad,imgKey=getImagesSyncId(),imgFailed=was["POST "+imgKey];
   _syncBad={}; // only what fails from here counts
   var run=function(f){try{f();}catch(e){_dbg(e);}};
   var busy=function(){return !!(State.adding||State.editing||State.pb_adding||State.pb_editing!==undefined);};
   // main data: pull first if another device changed it, then push
-  var push=function(){if(!_syncInFlight) syncToCloud();};
+  // an automatic retry only pushes what failed, so other devices aren't made to reload every minute
+  var push=function(){if(!_syncInFlight&&(!auto||was["POST "+id])) syncToCloud();};
   run(function(){
     if(_syncInFlight) return; // an upload is already on its way
     checkCloudChanged(id,function(changed){
       if(changed===false&&!_cloudLoadErr){push();return;}
+      if(auto&&changed===false) return push();
       loadFromCloud(id,function(){if(!busy()) renderSoft();push();});
     });
   });
   run(function(){pullActiveAccount(function(ch){if(ch&&!busy()) renderSoft();});});
-  run(function(){if(imgFailed) syncImagesToCloud();else checkImagesChanged(function(ch){if(ch) loadImagesFromCloud(function(){});});});
-  [_errSync,_miscSync,_ntPickSync,alCloudSync,rayCloudSync,hfSeenSync,syncMktToCloud,loadFedProbFromCloud].forEach(run);
+  run(function(){
+    checkImagesChanged(function(ch){
+      if(ch===true) loadImagesFromCloud(function(ok){if(ok&&!busy()) renderSoft();}); // another device's pictures are newer
+      else if(imgFailed&&!_syncBad["GET "+imgKey]) syncImagesToCloud();
+    });
+  });
+  var mkt=(!auto||was["POST "+getMktSyncId()])?syncMktToCloud:function(){loadMktFromCloud(true);};
+  [_errSync,_miscSync,_ntPickSync,alCloudSync,rayCloudSync,hfSeenSync,mkt,loadFedProbFromCloud].forEach(run);
   var t0=Date.now(),quiet=0;
   var iv=setInterval(function(){
     quiet=_syncBusyN>0?0:quiet+1;
@@ -1336,6 +1344,10 @@ function syncEverything(done){
     if(done) done();
   },250);
 }
+// While something is marked failed, try again once a minute so the red clears as soon as it really works.
+setInterval(function(){
+  if(!document.hidden&&navigator.onLine!==false&&_edgeSessGet()&&Object.keys(_syncBad).length) syncEverything(null,true);
+},60000);
 function _syncRow(){
   var row=document.createElement("div");
   row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
@@ -1361,7 +1373,7 @@ function _syncRow(){
   }
   btn.onclick=function(){syncEverything(draw);draw();};
   draw();
-  var seen=false,t=setInterval(function(){if(row.isConnected){seen=true;draw();}else if(seen) clearInterval(t);},1000);
+  var seen=false,miss=0,t=setInterval(function(){if(row.isConnected){seen=true;draw();}else if(seen||++miss>5) clearInterval(t);},1000);
   return row;
 }
 
@@ -1369,11 +1381,10 @@ function _syncRow(){
 // Cloud row "<syncId>__misc": hand-entered rig counts (newest entry per date wins) and the News "read up to" marker (latest wins).
 var _miscBusy=false,_miscAgain=false;
 function _rigMerge(cloud,local){
-  var by={};
-  (cloud||[]).concat(local||[]).forEach(function(r){
-    if(!r||!r.d) return;
-    var o=by[r.d];
-    if(!o||(r.u||0)>(o.u||0)) by[r.d]=r; // same age: the cloud copy stays, so two devices can't keep overwriting each other
+  var one=function(a){var m={};(a||[]).forEach(function(r){if(r&&r.d&&(!m[r.d]||(r.u||0)>=(m[r.d].u||0))) m[r.d]=r;});return m;}; // within one list the later entry is the correction
+  var by=one(cloud),mine=one(local);
+  Object.keys(mine).forEach(function(d){
+    if(!by[d]||(mine[d].u||0)>(by[d].u||0)) by[d]=mine[d]; // same age: the cloud copy stays, so two devices can't keep overwriting each other
   });
   return Object.keys(by).sort().map(function(d){return by[d];}).slice(-60);
 }
