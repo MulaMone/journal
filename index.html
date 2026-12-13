@@ -541,12 +541,11 @@ html.edge-detached #topbar,html.edge-detached #tabs,html.edge-detached #m-bnav{d
 <script>
 // ─── DEBUG LOG ────────────────────────────────────────────────────
 // Errors that used to be swallowed silently land here. Kept in memory (last
-// 200); also printed to the console when Settings → Debug log is on.
+// 200); also printed to the console. Always on, on every device.
 var _edgeErrs=[];
 function _dbg(e){
   try{
-    var on=false;try{on=localStorage.getItem("edge_debug")==="1";}catch(x){}
-    if(!on||(e&&(e.name==="AbortError"||e._edgeLogged))) return;
+    if(e&&(e.name==="AbortError"||e._edgeLogged)) return;
     var msg=(e&&(e.stack||e.message))||String(e);
     // Query strings can carry API keys — keep them out of the log.
     msg=msg.replace(/((?:https?|wss?):\/\/[^\s?#)]+)[?#][^\s)]*/g,"$1").slice(0,2000);
@@ -560,6 +559,7 @@ function _dbg(e){
     _edgeErrs.push(t+tail+(n>1?"  (x"+n+")":""));
     if(_edgeErrs.length>200) _edgeErrs.shift();
     if(n===1&&window.console&&console.warn) console.warn("[EDGE]",e);
+    document.querySelectorAll("[data-errlog]").forEach(function(r){r._paint();});
   }catch(x){}
 }
 // Catch-alls: crashes, unhandled promises, files that fail to load, and every
@@ -574,7 +574,6 @@ window.addEventListener("unhandledrejection",function(ev){_dbg(ev.reason||"Unhan
 var _STALE_MAX={"calendar":2,"cot":12,"yields":5,"tnx":5,"tnx_daily":5,"tnx_monthly":5,"tnx_yearly":5,"cl_monthly":10,"dxy_monthly":10,"energy":1,"liquidity":10};
 function _dbgCheckData(url,r){
   try{
-    if(localStorage.getItem("edge_debug")!=="1") return;
     var m=url.match(/(?:data\/([a-z_]+)\.json|functions\/v1\/(liquidity))$/);
     var key=m&&(m[1]||m[2]);
     if(!key||!_STALE_MAX[key]) return;
@@ -590,9 +589,8 @@ function _dbgCheckData(url,r){
 // Failed GitHub jobs from the last 3 days (public API, one call an hour).
 function _dbgCheckJobs(){
   try{
-    if(localStorage.getItem("edge_debug")!=="1") return;
     var since=new Date(Date.now()-3*864e5).toISOString().slice(0,10);
-    fetch("https://api.github.com/repos/MulaMone/journal/actions/runs?status=failure&per_page=100&created=%3E%3D"+since).then(function(r){
+    fetch("https://api.github.com/repos/MulaMone/journal/actions/runs?status=failure&per_page=100&created=%3E%3D"+since,{_edgeRateOk:true}).then(function(r){
       return r.ok?r.json():null;
     }).then(function(j){
       var seen={};
@@ -600,7 +598,7 @@ function _dbgCheckJobs(){
         if(seen[w.name]) return;
         seen[w.name]=1;
         // A later good run means it recovered: only report it if the newest finished run failed.
-        fetch("https://api.github.com/repos/MulaMone/journal/actions/workflows/"+w.workflow_id+"/runs?status=completed&per_page=10").then(function(r){
+        fetch("https://api.github.com/repos/MulaMone/journal/actions/workflows/"+w.workflow_id+"/runs?status=completed&per_page=10",{_edgeRateOk:true}).then(function(r){
           return r.ok?r.json():null;
         }).then(function(k){
           var last=((k&&k.workflow_runs)||[]).filter(function(x){return x.conclusion!=="cancelled"&&x.conclusion!=="skipped";})[0];
@@ -658,7 +656,7 @@ function _dbgLocal(url,method,msg){
   window.fetch=function(input,init){
     var url=String((input&&input.url)||input).split(/[?#]/)[0];
     return real(input,init).then(function(r){
-      if(!r.ok&&r.type!=="opaque") _dbg("HTTP "+r.status+"  "+url);
+      if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))) _dbg("HTTP "+r.status+"  "+url);
       else if(r.ok) _dbgCheckData(url,r);
       return r;
     },function(err){
@@ -679,7 +677,7 @@ function _dbgShow(){
   var x=document.createElement("button");x.textContent="CLOSE";x.className="btn";x.style.cssText="position:sticky;top:0;float:right;";
   x.onclick=function(){ov.remove();};
   var pre=document.createElement("pre");pre.style.cssText="white-space:pre-wrap;word-break:break-word;font-size:11px;color:#e8f0ff;margin-top:36px;";
-  pre.textContent=_edgeErrs.length?_edgeErrs.slice().reverse().join("\n\n"):"No errors logged this session."+(localStorage.getItem("edge_debug")==="1"?"":"\n(Debug log is off.)");
+  pre.textContent=_edgeErrs.length?_edgeErrs.slice().reverse().join("\n\n"):"No errors logged this session.";
   ov.appendChild(x);ov.appendChild(pre);document.body.appendChild(ov);
 }
 
@@ -5304,6 +5302,24 @@ function settingsUI(host,onClose){
     row.appendChild(info);row.appendChild(tog);
     return row;
   }
+  // Error log row: label is always red; triangle, count and red VIEW only while there is something in it.
+  function errorLogRow(){
+    var row=actionRow("Error log","Errors recorded this session","VIEW","var(--accent)",_dbgShow);
+    var lbl=row.firstChild.firstChild,btn=row.lastChild;
+    function paint(){
+      var n=_edgeErrs.length,red="#ff4444";
+      lbl.textContent="Error log";lbl.style.color=red;
+      btn.style.color=n?red:"var(--accent)";btn.style.borderColor=n?red:"var(--accent)";
+      btn.onmouseover=function(){btn.style.background=n?red+"22":"var(--accent)22";};
+      if(!n) return;
+      lbl.insertAdjacentHTML("afterbegin",'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:6px"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.01"/></svg>');
+      var b=document.createElement("span");
+      b.style.cssText="display:inline-block;background:#ff4444;color:#040d1a;font-size:10px;font-weight:700;border-radius:9px;padding:0 7px;margin-left:8px;";
+      b.textContent=n;lbl.appendChild(b);
+    }
+    row.setAttribute("data-errlog","");row._paint=paint;paint();
+    return row;
+  }
   function actionRow(label,desc,btnTxt,btnColor,onClick){
     var row=document.createElement("div");
     row.style.cssText="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
@@ -5470,12 +5486,11 @@ function settingsUI(host,onClose){
     return wrap;
   })());
 }},
-    {id:"data",ic:"\ud83d\udcbe",name:"Data",desc:"Import, export, debug log, cache",build:function(body){
+    {id:"data",ic:"\ud83d\udcbe",name:"Data",desc:"Import, export, error log, cache",build:function(body){
   // ── DATA ──
   if(window._edgeDesktop) body.appendChild(ntAutoRow());
   body.appendChild(rangeImportSection());
-  body.appendChild(toggleRow("Debug log","Record errors that are normally hidden (this device only)","edge_debug",false));
-  body.appendChild(actionRow("Error log","Errors recorded this session while Debug log is on","VIEW","var(--accent)",_dbgShow));
+  body.appendChild(errorLogRow());
   body.appendChild(actionRow("Export Trades to CSV","Download all trades as a .csv file","EXPORT","var(--accent)",function(){
     var trades=activeTrades();
     if(!trades||!trades.length){alert("No trades to export.");return;}
