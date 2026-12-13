@@ -1253,6 +1253,26 @@ fn contracts_of(sym: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+/// A contract name with only its first letter colored: micro (M..) orange, nano (NNQ / NES) fuchsia. NQ and NG are full size and stay plain.
+/// PLACEHOLDER leaves the other letters to the widget's own text color.
+fn ct_text(ui: &egui::Ui, prefix: &str, ct: &str, base: Color32) -> egui::text::LayoutJob {
+    let col = match ct {
+        "NNQ" | "NES" => Some(rgb(0xff00cc)),
+        _ if ct.len() == 3 && ct.starts_with('M') => Some(rgb(0xff9f1c)),
+        _ => None,
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    job.append(prefix, 0.0, egui::TextFormat::simple(font.clone(), base));
+    match col {
+        Some(c) => {
+            job.append(&ct[..1], 0.0, egui::TextFormat::simple(font.clone(), c));
+            job.append(&ct[1..], 0.0, egui::TextFormat::simple(font, base));
+        }
+        None => job.append(ct, 0.0, egui::TextFormat::simple(font, base)),
+    }
+    job
+}
 /// The saved choice if it belongs to this family, else the micro.
 fn cfg0_ct(c: &TradeCfg) -> String {
     c.ct.clone()
@@ -3872,7 +3892,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(216.0);
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 7.0);
-                ui.label(egui::RichText::new(format!("TRADE   {cur_ct}")).strong().color(rgb(0xc9d6f0)));
+                ui.label(ct_text(ui, "TRADE   ", &cur_ct, rgb(0xc9d6f0)));
                 ui.horizontal(|ui| {
                     ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Acct").small().color(grey)));
                     let shown = if cfg.acct.is_empty() { "pick account".to_string() } else { cfg.acct.clone() };
@@ -3906,9 +3926,10 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.add_sized([34.0, 20.0], egui::Label::new(egui::RichText::new("Cont").small().color(grey)));
-                    egui::ComboBox::from_id_salt("tp_ct").width(150.0).selected_text(cur_ct.clone()).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("tp_ct").width(150.0).selected_text(ct_text(ui, "", &cur_ct, Color32::PLACEHOLDER)).show_ui(ui, |ui| {
                         for c in cts {
-                            ui.selectable_value(&mut cfg.ct, c.to_string(), *c);
+                            let t = ct_text(ui, "", c, Color32::PLACEHOLDER);
+                            ui.selectable_value(&mut cfg.ct, c.to_string(), t);
                         }
                     });
                 });

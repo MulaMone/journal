@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>window.addEventListener("keydown",function(e){var t=e.target;if(t&&t.tagName==="OPTION"&&t.parentNode&&t.parentNode.className==="cts") e.stopImmediatePropagation();},true);</script>
 <script>/* EDGE desktop title bar (custom, replaces the native Windows one) */
 (function(){
   if(!window.__EDGE_TB||!window.__TAURI_INTERNALS__) return;
@@ -22400,6 +22401,13 @@ function toast(msg,ok){
   clearTimeout(toastTm);toastTm=setTimeout(function(){toastEl.style.display="none";},4000);
 }
 function ctPick(s){var l=CTS[s]||[];return l.indexOf(cfg.ct)>=0?cfg.ct:(l[1]||"");}
+// first letter only: micro (M..) orange, nano (NNQ / NES) fuchsia. NQ and NG are full size and stay plain.
+function ctPaint(n,c){
+  var col=(c==="NNQ"||c==="NES")?"#ff00cc":(c.length===3&&c.charAt(0)==="M")?"#ff9f1c":"";
+  n.textContent=col?"":c;
+  if(col){var f=el("span",null,c.charAt(0));f.style.color=col;n.appendChild(f);n.appendChild(document.createTextNode(c.slice(1)));}
+  return n;
+}
 function edgeKey(){var k="";try{k=localStorage.getItem("edgeKey")||"";}catch(e){}return k?"&k="+enc(k):"";}
 function place(buy,lim){
   var s=sym();
@@ -22450,10 +22458,23 @@ css.textContent=".etp{position:fixed;z-index:9000;font:13px 'Courier New',monosp
 +".etp .pill{display:none;cursor:move;background:#112444;border:1px solid #2a5099;border-radius:16px;padding:6px 13px;font-size:12px;color:#e0c97a;align-items:center;gap:8px}"
 +".etp .pill i{width:8px;height:8px;border-radius:50%;background:#00e676;display:inline-block}"
 +".etp .pill{white-space:nowrap}.etp .pill .ac{background:#00d4d4;color:#040d1a;border-radius:9px;padding:1px 8px;margin:-2px 8px -2px 0;display:inline-block}.etp .pill .ac.no{background:#ff4d4d;color:#fff}.etp .ct{color:#fff}";
+// Contract list: the browser's own dropdown in its stylable mode, so one letter can be colored. Older engines keep the plain list.
+css.textContent+="@supports (appearance:base-select){"
++".etp select.cts,.etp select.cts::picker(select){appearance:base-select}"
++".etp .r select.cts{display:flex;align-items:center;justify-content:space-between;min-height:0;box-sizing:border-box;height:26px;padding:0 4px 0 10px;line-height:normal}"
++".etp select.cts>button{display:flex;flex:1;align-items:center;height:auto;padding:0;margin:0;border:0;background:none;color:inherit;font:inherit}"
++".etp select.cts::picker-icon{content:'';width:5px;height:5px;margin:0 5px 3px 0;border:solid #e8f0ff;border-width:0 2px 2px 0;transform:rotate(45deg)}"
++".etp select.cts::picker(select){background:#071428;color:#e8f0ff;border:1px solid #767676;border-radius:0;padding:0;margin:0;min-width:anchor-size(width)}"
++".etp select.cts option{display:block;min-height:0;padding:1px 10px;line-height:18px;background:#071428;color:#e8f0ff;outline:none}"
++".etp select.cts option::checkmark{display:none}"
++".etp select.cts option:hover,.etp select.cts option:focus{background:#1967d2}"
++".etp select.cts option:hover span,.etp select.cts option:focus span{color:inherit!important}"
++"}";
 document.head.appendChild(css);
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;}
 function row(label){var r=el("div","r");if(label)r.appendChild(el("label",null,label));return r;}
 var selA=el("select"),selM=el("select"),qty=el("input"),info=el("div","atm"),hdSym=el("span","ct",""),pillT=el("span",null,""),cbS=el("select");
+cbS.className="cts";
 qty.type="number";qty.min="1";qty.max="100";
 function atmText(a){
   if(!a) return "Pick an account and an ATM";
@@ -22472,11 +22493,15 @@ function fill(sel,items,cur,ph){
 }
 function refreshUi(){
   var s=sym();
-  var cur=ctPick(s);hdSym.textContent=cur;cbS.textContent="";
-  (CTS[s]||[]).forEach(function(c){var o=el("option",null,c);o.value=c;cbS.appendChild(o);});
+  var cur=ctPick(s);ctPaint(hdSym,cur);
+  if(cbS.getAttribute("data-fam")!==s){ // rebuilt only when the symbol changes, so an open list is not torn down
+    cbS.setAttribute("data-fam",s);cbS.textContent="";
+    var bt=el("button");bt.appendChild(el("selectedcontent"));cbS.appendChild(bt); // lets the closed box keep the colored letter
+    (CTS[s]||[]).forEach(function(c){var o=ctPaint(el("option"),c);o.value=c;cbS.appendChild(o);});
+  }
   cbS.value=cur;
   info.textContent=cfg.atm==="<none>"?"No ATM\nEntry only, no stop or target":atmText(find(cfg.atm));
-  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(el("span","ct",cur));pillT.appendChild(document.createTextNode(" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
+  pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(ctPaint(el("span","ct"),cur));pillT.appendChild(document.createTextNode(" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
   if(document.activeElement!==qty) qty.value=cfg.qty;
 }
 function build(){
