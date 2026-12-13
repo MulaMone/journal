@@ -551,7 +551,7 @@ function _dbg(e){
     // Query strings can carry API keys — keep them out of the log.
     msg=msg.replace(/((?:https?|wss?):\/\/[^\s?#)]+)[?#][^\s)]*/g,"$1").slice(0,2000);
     // A failing poller would push everything else out: repeats bump a count.
-    var t=new Date().toISOString().slice(11,19),n=1,tail="  "+msg;
+    var t=new Date().toLocaleTimeString("en-GB",{timeZone:"America/New_York",hour12:false}),n=1,tail="  "+msg;
     for(var i=_edgeErrs.length-1;i>=0;i--){
       var x2=_edgeErrs[i],m=x2.indexOf("  "),body=x2.slice(m).replace(/  \(x\d+\)$/,"");
       if(body!==tail) continue;
@@ -592,14 +592,20 @@ function _dbgCheckJobs(){
   try{
     if(localStorage.getItem("edge_debug")!=="1") return;
     var since=new Date(Date.now()-3*864e5).toISOString().slice(0,10);
-    fetch("https://api.github.com/repos/MulaMone/journal/actions/runs?status=failure&per_page=50&created=%3E%3D"+since).then(function(r){
+    fetch("https://api.github.com/repos/MulaMone/journal/actions/runs?status=failure&per_page=100&created=%3E%3D"+since).then(function(r){
       return r.ok?r.json():null;
     }).then(function(j){
       var seen={};
       ((j&&j.workflow_runs)||[]).forEach(function(w){
         if(seen[w.name]) return;
         seen[w.name]=1;
-        _dbg("GitHub job failed  "+w.name+"  "+w.created_at.slice(0,16).replace("T"," ")+" UTC");
+        // A later good run means it recovered: only report it if the newest finished run failed.
+        fetch("https://api.github.com/repos/MulaMone/journal/actions/workflows/"+w.workflow_id+"/runs?status=completed&per_page=10").then(function(r){
+          return r.ok?r.json():null;
+        }).then(function(k){
+          var last=((k&&k.workflow_runs)||[]).filter(function(x){return x.conclusion!=="cancelled"&&x.conclusion!=="skipped";})[0];
+          if(last&&last.conclusion==="failure") _dbg("GitHub job failing  "+w.name+"  last run "+new Date(last.created_at).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET");
+        }).catch(_dbg);
       });
     }).catch(_dbg);
   }catch(x){_dbg(x);}
@@ -610,6 +616,7 @@ setInterval(_dbgCheckJobs,36e5);
 // sets window.__edgeProc = seconds each has been up, -1 when closed. Web and phone never get it, so they stay quiet.
 // A short wait lets them finish loading. Orders sent to NinjaTrader (POST 7881) always log.
 function _dbgQuiet(url,method){
+  if(/^https?:\/\/query\d\.finance\.yahoo\.com\//.test(url)) return true; // the browser always blocks it
   var m=url.match(/^(?:https?|wss?):\/\/127\.0\.0\.1:(788[12])\//);
   if(!m||(m[1]==="7881"&&String(method||"GET").toUpperCase()==="POST")) return false;
   var p=window.__edgeProc,nt=m[1]==="7881";
@@ -617,6 +624,7 @@ function _dbgQuiet(url,method){
 }
 // A local app being closed takes a few seconds to show in __edgeProc, so wait, then check again before logging.
 function _dbgLocal(url,method,msg){
+  if(_dbgQuiet(url,method)) return;
   if(!/^(?:https?|wss?):\/\/127\.0\.0\.1:788[12]\//.test(url)) return _dbg(msg);
   if(!_dbgQuiet(url,method)) setTimeout(function(){if(!_dbgQuiet(url,method)) _dbg(msg);},8000);
 }
@@ -18065,7 +18073,7 @@ function fetchTnxJson(){
       var best=null,bestT=-1;
       rs.forEach(function(o){
         if(!o) return;
-        var t=Date.parse(o.sourceFetchedAt||o.marketTime||"");if(isNaN(t)) t=0;
+        var t=Date.parse(o.marketTime||o.sourceFetchedAt||"");if(isNaN(t)) t=0; // quote time: the same quote fetched later is not newer
         if(t>bestT){best=o;bestT=t;}
       });
       if(!best) throw new Error("all TNX sources failed");
