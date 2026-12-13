@@ -5485,6 +5485,17 @@ function sessionBadge(day,mins){ // day: 0=Sun..6=Sat
   if(mins>=510&&mins<570&&day>=1&&day<=5) return "PRE-MKT";
   return "";
 }
+// Holidays, from the MARKET SCHEDULE calendar. Full close: no badge, including the Asia evening leading into it.
+// Holidays when stocks are shut but futures trade: Asia and London stay, no PRE-MKT.
+function sessionHoliday(n,y,mo,d,mins){ // mo: 0-11
+  if(!n||!msHolC) return n; // msHolC is unset only until the calendar code has run
+  var t=new Date(Date.UTC(y,mo,d));
+  if(n==="ASIA"&&mins>=1200) t.setUTCDate(t.getUTCDate()+1); // evening Asia belongs to the next day
+  var h=getMarketHoliday(t.getUTCMonth(),t.getUTCDate(),t.getUTCFullYear());
+  if(h&&h.type==="closed") return "";
+  if(n==="PRE-MKT"&&msStockHol(y)[mo+"-"+d]) return "";
+  return n;
+}
 // Phone: a short badge next to EDGE takes the place of the plain dot while a session is on.
 function paintPhoneSession(n){
   var logo=document.querySelector("#topbar .logo");if(!logo) return;
@@ -5494,8 +5505,8 @@ function paintPhoneSession(n){
   if(dot) dot.style.display=n?"none":"";
   paintBadge(el,n,{"ASIA":"ASI","LONDON":"LON","PRE-MKT":"PRE"}[n]);
 }
-function paintSessionBadge(day,mins){
-  var n=sessionBadge(day,mins);
+function paintSessionBadge(y,mo,d,mins){
+  var n=sessionHoliday(sessionBadge(new Date(Date.UTC(y,mo,d)).getUTCDay(),mins),y,mo,d,mins);
   paintPhoneSession(n);
   var el=document.getElementById("clk-sess");if(el) paintBadge(el,n,n);
 }
@@ -5528,7 +5539,7 @@ function startClock(){
   if(_clockInterval) clearInterval(_clockInterval);
   function tick(){
     var sn=etNowParts(); // badge first: phones have no header clock, so the rest of the tick stops early there
-    paintSessionBadge(new Date(Date.UTC(sn.y,sn.mo-1,sn.d)).getUTCDay(),sn.h*60+sn.mi);
+    paintSessionBadge(sn.y,sn.mo-1,sn.d,sn.h*60+sn.mi);
     var tEl=document.getElementById("clk-time");
     var cdEl=document.getElementById("clk-countdown");
     if(!tEl||!cdEl) return;
