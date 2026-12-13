@@ -867,6 +867,7 @@ setInterval(_dbgCheckJobs,36e5);
 // A short wait lets them finish loading. Orders sent to NinjaTrader (POST 7881) always log.
 function _dbgQuiet(url,method){
   if(/^https?:\/\/query\d\.finance\.yahoo\.com\//.test(url)) return true; // the browser always blocks it
+  if(/\/pricing\/stream$|\/functions\/v1\/oanda-stream$/.test(url)&&typeof _fxClosed==="function"&&_fxClosed()) return true; // market closed
   var m=url.match(/^(?:https?|wss?):\/\/127\.0\.0\.1:(788[12])\//);
   if(!m||(m[1]==="7881"&&String(method||"GET").toUpperCase()==="POST")) return false;
   var p=window.__edgeProc,nt=m[1]==="7881";
@@ -9997,12 +9998,14 @@ var OANDA_FEED_INSTS=["SPX500_USD","NAS100_USD","WTICO_USD","XAU_USD","NATGAS_US
 var OANDA_PER={M2:120,M5:300,M30:1800,H1:3600,H4:14400,H8:28800,D:86400,W:604800};
 var OANDA_FLOOR={M2:1,M5:1,M30:1,H1:1}; // bars aligned to plain epoch multiples; H4 and up sit on the 17/18:00 ET anchor, so a new bar is fetched, not guessed
 var _oFeed={ac:null,subs:[],lastMsg:0,fail:0,proxy:null,got:false,wd:null,savedAt:0,mids:{},at:{},fixAt:{},fixing:{},prov:{}};
+// Forex weekend: Friday 17:00 to Sunday 17:00 New York time
+function _fxClosed(now){var et=_dbgET(now),w=et.getDay(),h=et.getHours();return w===6||(w===5&&h>=17)||(w===0&&h<17);}
 function oandaFeedOpen(){
   var f=_oFeed;
   if(!f.wd) f.wd=setInterval(function(){ // silent stream (sleep / wifi change): drop and reconnect
     if(f.ac&&Date.now()-f.lastMsg>20000){var a=f.ac;f.ac=null;try{a.abort();}catch(e){_dbg(e);}oandaFeedOpen();}
   },10000);
-  if(f.ac||f.fail>5) return;
+  if(f.ac||(f.fail>5&&Date.now()-f.lastMsg<59000)) return; // after six drops in a row: once a minute, never give up
   var tk=ls("oanda_token","");
   if(!tk||navigator.onLine===false) return;
   if(f.proxy===null) f.proxy=ls("oanda_stream_mode","")==="proxy";
@@ -10028,6 +10031,7 @@ function oandaFeedOpen(){
           if(!ln) return;
           var m;try{m=JSON.parse(ln);}catch(e){window._dbg&&_dbg(e);return;}
           f.lastMsg=Date.now();f.fail=0;
+          if(_edgeErrs.length) _dbgOk("oanda:stream");
           if(!f.got){f.got=true;try{localStorage.setItem("edge_oanda_stream_mode",JSON.stringify(f.proxy?"proxy":"direct"));}catch(e){_dbg(e);}}
           if(m.type==="PRICE"&&m.tradeable!==false&&m.bids&&m.asks&&m.bids.length&&m.asks.length&&m.time)
             oandaCacheTick(m.instrument,(parseFloat(m.bids[0].price)+parseFloat(m.asks[0].price))/2,Date.parse(m.time.slice(0,19)+"Z"));
@@ -10037,12 +10041,15 @@ function oandaFeedOpen(){
       });
     };
     return pump();
-  }).catch(function(__e){window._dbg&&_dbg(__e);
-    if(ac.signal.aborted||f.ac!==ac) return;
+  }).catch(function(__e){
+    if(ac.signal.aborted||f.ac!==ac) return; // closed on purpose
     f.ac=null;
+    // weekend: no prices to stream, so not an error. Keep trying once a minute without using up the retries.
+    if(_fxClosed()){setTimeout(oandaFeedOpen,60000);return;}
+    window._dbg&&_dbg("Live price stream dropped: "+((__e&&__e.message)||__e),"oanda:stream");
     if(!f.got) f.proxy=!f.proxy;
     f.fail++;
-    setTimeout(oandaFeedOpen,3000);
+    setTimeout(oandaFeedOpen,f.fail>5?60000:3000);
   });
 }
 // Candles since `from` for one cached view key (DXY: all six legs, recombined).
