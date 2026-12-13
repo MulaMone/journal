@@ -1267,7 +1267,7 @@ function supaFetch(method,path,body){
     return fetch(SUPA_URL+"/rest/v1/"+path,{method:method,headers:headers,body:body?JSON.stringify(body):undefined});
   }
   if(path.indexOf("edge_data")!==0) return send(null); // public market-data tables
-  return _edgeToken().then(function(tok){
+  return _syncTrack(method,path,body,_edgeToken().then(function(tok){
     if(!tok){
       _edgeShowSignIn();
       // Same shape as a server refusal, so callers treat it as a failed load and never overwrite the cloud copy
@@ -1283,8 +1283,128 @@ function supaFetch(method,path,body){
         return send(t2);
       });
     });
-  });
+  }));
 }
+
+// ─── SYNC STATUS (Settings → Accounts & sync) ──────────────────────
+// Every cloud request passes through here, so any part that fails to sync shows up, including parts added later.
+// _syncBad holds "METHOD row" until that same request works again.
+var _syncBad={},_syncBusyN=0,_syncOkAt=0;
+try{_syncOkAt=Number(localStorage.getItem("edge_sync_ok_at"))||0;}catch(e){}
+function _syncTrack(method,path,body,p){
+  var row=body&&body.user_id;
+  if(!row){var m=path.match(/user_id=eq\.([^&]+)/);row=m?decodeURIComponent(m[1]):path;}
+  var k=method+" "+row;
+  _syncBusyN++;
+  return p.then(function(r){
+    _syncBusyN--;
+    if(r.ok){
+      delete _syncBad[k];_syncOkAt=Date.now();
+      try{localStorage.setItem("edge_sync_ok_at",String(_syncOkAt));}catch(e){}
+    } else _syncBad[k]=1;
+    return r;
+  },function(e){_syncBusyN--;_syncBad[k]=1;throw e;});
+}
+// "Sync now": pull and push every part. done() runs once the requests have gone quiet.
+var _syncNowBusy=false;
+function syncEverything(done){
+  if(_syncNowBusy) return;
+  _syncNowBusy=true;
+  var id=getSyncId(),imgFailed=_syncBad["POST "+getImagesSyncId()];
+  _syncBad={}; // only what fails from here counts
+  var run=function(f){try{f();}catch(e){_dbg(e);}};
+  var busy=function(){return !!(State.adding||State.editing||State.pb_adding||State.pb_editing!==undefined);};
+  // main data: pull first if another device changed it, then push
+  var push=function(){if(!_syncInFlight) syncToCloud();};
+  run(function(){
+    if(_syncInFlight) return; // an upload is already on its way
+    checkCloudChanged(id,function(changed){
+      if(changed===false&&!_cloudLoadErr){push();return;}
+      loadFromCloud(id,function(){if(!busy()) renderSoft();push();});
+    });
+  });
+  run(function(){pullActiveAccount(function(ch){if(ch&&!busy()) renderSoft();});});
+  run(function(){if(imgFailed) syncImagesToCloud();else checkImagesChanged(function(ch){if(ch) loadImagesFromCloud(function(){});});});
+  [_errSync,_miscSync,_ntPickSync,alCloudSync,rayCloudSync,hfSeenSync,syncMktToCloud,loadFedProbFromCloud].forEach(run);
+  var t0=Date.now(),quiet=0;
+  var iv=setInterval(function(){
+    quiet=_syncBusyN>0?0:quiet+1;
+    var late=Date.now()-t0>30000;
+    if(quiet<8&&!late) return; // 2 s with nothing in the air
+    clearInterval(iv);_syncNowBusy=false;
+    if(late&&_syncBusyN>0) _syncBad["slow"]=1; else delete _syncBad["slow"];
+    if(done) done();
+  },250);
+}
+function _syncRow(){
+  var row=document.createElement("div");
+  row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
+  var info=document.createElement("div");info.style.cssText="min-width:0;";
+  var top=document.createElement("div");top.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";
+  var dot=document.createElement("span");dot.textContent="\u25cf ";
+  var txt=document.createElement("span");
+  var sub=document.createElement("div");sub.style.cssText="font-size:10px;color:var(--text3);";
+  var btn=document.createElement("button");
+  btn.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 10px;border-radius:3px;cursor:pointer;white-space:nowrap;flex-shrink:0;";
+  top.appendChild(dot);top.appendChild(txt);info.appendChild(top);info.appendChild(sub);row.appendChild(info);row.appendChild(btn);
+  function draw(){
+    if(!_syncNowBusy&&_syncBusyN===0) delete _syncBad.slow; // a slow run that finished after all
+    var off=navigator.onLine===false,out=!_edgeSessGet(),bad=Object.keys(_syncBad).length>0;
+    dot.style.color=_syncNowBusy?"var(--amber)":off?"var(--text3)":(out||bad)?"var(--red)":"var(--green)";
+    txt.style.color=(!_syncNowBusy&&!off&&(out||bad))?"var(--red)":"var(--text)";
+    txt.textContent=_syncNowBusy?"Syncing\u2026":off?"Offline":out?"Not signed in":bad?"Sync failed \u00b7 see Data \u2192 Error log":"Syncs automatically";
+    var d=new Date(_syncOkAt),et={timeZone:"America/New_York"};
+    var day=d.toLocaleDateString("en-US",et)===new Date().toLocaleDateString("en-US",et)?"":d.toLocaleDateString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric"})+", ";
+    sub.textContent=_syncOkAt?"Last synced "+day+d.toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"}):"Not synced yet";
+    btn.textContent=_syncNowBusy?"SYNCING\u2026":"\u21bb SYNC NOW";
+    btn.disabled=_syncNowBusy;btn.style.opacity=_syncNowBusy?".5":"1";
+  }
+  btn.onclick=function(){syncEverything(draw);draw();};
+  draw();
+  var seen=false,t=setInterval(function(){if(row.isConnected){seen=true;draw();}else if(seen) clearInterval(t);},1000);
+  return row;
+}
+
+// ─── SMALL SYNCED ITEMS ────────────────────────────────────────────
+// Cloud row "<syncId>__misc": hand-entered rig counts (newest entry per date wins) and the News "read up to" marker (latest wins).
+var _miscBusy=false,_miscAgain=false;
+function _rigMerge(cloud,local){
+  var by={};
+  (cloud||[]).concat(local||[]).forEach(function(r){
+    if(!r||!r.d) return;
+    var o=by[r.d];
+    if(!o||(r.u||0)>(o.u||0)) by[r.d]=r; // same age: the cloud copy stays, so two devices can't keep overwriting each other
+  });
+  return Object.keys(by).sort().map(function(d){return by[d];}).slice(-60);
+}
+function _miscSync(){
+  if(window._edgeDetached||location.protocol==="file:"||navigator.onLine===false||!_edgeSessGet()) return;
+  if(_miscBusy){_miscAgain=true;return;}
+  _miscBusy=true;
+  var row=getSyncId()+"__misc";
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(row)+"&select=settings").then(function(r){
+    if(!r.ok) throw new Error("__misc read "+r.status);
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows)) throw new Error("__misc bad read"); // never write over the cloud copy after a failed read
+    var cs=(rows.length&&rows[0].settings)||{};
+    var local=ls("rigs_manual",[]),rigs=_rigMerge(cs.rigs,local);
+    var mySeen=Math.max(Number(_nfLsGet("seen"))||0,_nf.pendingSeen||0),seen=Math.max(mySeen,Number(cs.newsSeen)||0);
+    var redraw="";
+    if(JSON.stringify(rigs)!==JSON.stringify(local)){
+      try{localStorage.setItem("edge_rigs_manual",JSON.stringify(rigs));}catch(e){_dbg(e);}
+      redraw="energy";
+    }
+    if(seen>mySeen){_nfLsSet("seen",seen);_nf.seenTs=Math.max(_nf.seenTs,seen);redraw=redraw||(State.tab==="news"?"news":"");}
+    if(redraw&&State.tab===redraw&&!(State.adding||State.editing)&&!/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||"")) renderSoft();
+    if(JSON.stringify(cs.rigs||[])===JSON.stringify(rigs)&&(Number(cs.newsSeen)||0)===seen) return;
+    return supaFetch("POST","edge_data",{user_id:row,trades:[],levels:[],week_levels:[],settings:{rigs:rigs,newsSeen:seen},updated_at:new Date().toISOString()});
+  }).catch(_dbg).then(function(){_miscBusy=false;if(_miscAgain){_miscAgain=false;_miscSync();}});
+}
+setTimeout(_miscSync,6000);
+setInterval(function(){if(!document.hidden) _miscSync();},60000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden) _miscSync();});
+window.addEventListener("pageshow",function(){_miscSync();});
 
 // Shared sync ID — all devices use the same cloud record
 function getSyncId(){
@@ -5672,7 +5792,7 @@ function settingsUI(host,onClose){
 
 
   var PAGES=[
-    {id:"acct",ic:"\u21c4",name:"Accounts & sync",desc:"Trading accounts, auto-sync",build:function(body){
+    {id:"acct",ic:"\u21c4",name:"Accounts & sync",desc:"Trading accounts, sync status",build:function(body){
   // ── ACCOUNTS ──
   body.appendChild(sectionLabel("Accounts"));
   body.appendChild(actionRow("Trading Accounts","Manage accounts & set active","→ MANAGE","var(--accent)",function(){
@@ -5681,7 +5801,7 @@ function settingsUI(host,onClose){
 
   // ── SYNC ──
   body.appendChild(sectionLabel("Sync"));
-
+  body.appendChild(_syncRow());
 }},
     {id:"disp",ic:"\u25a4",name:"Display & risk",desc:"Trade cards, session labels, max daily loss",build:function(body){
   // ── DISPLAY ──
@@ -21663,6 +21783,7 @@ function _nfPaintList(){
   });
   var mx=_nf.items.reduce(function(m,i){return i.ts>m?i.ts:m;},0);
   // Mark as seen when the user leaves the tab (new-badges persist while they're reading)
+  if(mx>(_nf.pendingSeen||0)) setTimeout(_miscSync,0); // tell the other devices now, not on the next visit here
   _nf.pendingSeen=mx;
 }
 var _NF_MAP_URI="news-map.svg"; // was a 103 KB inline base64 string — now its own file in the repo root
@@ -21678,7 +21799,7 @@ function _nfMapLayer(desk){
 function newsFeedTab(){
   _nfInit();
   if(_nf.timer){clearInterval(_nf.timer);_nf.timer=null;}
-  if(_nf.pendingSeen){_nf.seenTs=_nf.pendingSeen;_nfLsSet("seen",_nf.seenTs);}
+  if(_nf.pendingSeen&&_nf.pendingSeen>_nf.seenTs){_nf.seenTs=_nf.pendingSeen;_nfLsSet("seen",_nf.seenTs);setTimeout(_miscSync,0);}
   var wrap=div();wrap.style.cssText="max-width:900px;margin:0 auto;width:100%;box-sizing:border-box;overflow-x:hidden;";
   wrap.style.position="relative";wrap.style.zIndex="0";_nfMapLayer(true).forEach(function(n){wrap.appendChild(n);});
   var hd=div();hd.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;";
@@ -22092,7 +22213,9 @@ function enRigCard(D){
       var sb=document.createElement("button");sb.className="btn";sb.textContent="Save";sb.style.cssText="min-height:30px;padding:0 12px;font-size:11px;";
       sb.addEventListener("click",function(){
         var u=parseInt(iu.value,10),c=parseInt(ic.value,10);if(isNaN(u))return;
-        ents.push({d:new Date().toLocaleDateString("en-CA"),us:u,ca:isNaN(c)?0:c});ents=ents.slice(-60);ss("rigs_manual",ents);drawRm();
+        var today=new Date().toLocaleDateString("en-CA");
+        ents=ls("rigs_manual",[]).filter(function(x){return x.d!==today;}); // re-read: another device may have added some
+        ents.push({d:today,us:u,ca:isNaN(c)?0:c,u:Date.now()});ents=ents.slice(-60);ss("rigs_manual",ents);drawRm();_miscSync();
       });
       row.appendChild(iu);row.appendChild(ic);row.appendChild(sb);rm.appendChild(row);
     }
