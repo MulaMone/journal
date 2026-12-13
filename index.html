@@ -22441,6 +22441,14 @@ window.addEventListener("keydown",function(e){
   place(c==="KeyB",false);
 },true);
 
+// T: full panel <-> pill (what the minus and a pill click do). Not while typing or in a dropdown; it never places an order.
+window.addEventListener("keydown",function(e){
+  if(e.code!=="KeyT"||e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||e.repeat||!box||!chartOn()) return;
+  var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||tn==="OPTION"||(t&&t.isContentEditable)) return;
+  var lk=document.getElementById("edge-lock");if((lk&&lk.style.display!=="none")||document.getElementById("edge-signin")) return;
+  e.preventDefault();cfg.collapsed=!cfg.collapsed;save();layout();
+});
+
 var css=document.createElement("style");
 css.textContent=".etp{position:fixed;z-index:9000;font:13px 'Courier New',monospace;color:#e8f0ff;user-select:none;display:none}"
 +".etp .pn{width:250px;background:#0d1e38;border:1px solid #2a5099;border-radius:8px}"

@@ -4305,6 +4305,13 @@ impl eframe::App for App {
                 self.trade_fire(&ctx, hb, false);
             }
         }
+        // T shows / hides the TRADE panel (like the TRADE button). Not while typing or with a list open; it never places an order.
+        if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+            let t = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::T, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())));
+            if t && TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up {
+                self.tp.show = !self.tp.show;
+            }
+        }
         self.tp_cmd_now = self.tp_cmd.take();
         // the title bar turns green while the futures (NinjaTrader) feed is the one on screen
         let nt_on = self.shared.lock().unwrap().src == "NT";
