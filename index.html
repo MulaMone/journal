@@ -4807,6 +4807,7 @@ function switchTab(id){
   if(id!=="analytics"){State.rv_selected_day=null;}
   State.logSelMode=false;State.logSel={};
   render();
+  if(window.edgeTradeLayout) window.edgeTradeLayout(); // hide / show the trade panel with the tab, not on its next 400ms check
   // Chart tab on mobile: the fixed topbar + symbol/timeframe controls above
   // it push the actual candles below the fold, so scrolling to the plain
   // page top just shows those controls and still needs a manual scroll to
@@ -22706,7 +22707,8 @@ function tkOpen(fp){
 }
 document.addEventListener("mousemove",function(e){try{hvMove(e);}catch(x){}},true);
 
-setInterval(function(){try{layout();}catch(e){}},400);
+window.edgeTradeLayout=function(){try{layout();}catch(e){}};
+setInterval(window.edgeTradeLayout,400);
 setInterval(function(){try{lists();}catch(e){}},3000);
 setTimeout(function(){try{layout();lists();}catch(e){}},800);
 }catch(e){try{console.warn("EDGE trade panel failed to start",e);}catch(e2){}}
