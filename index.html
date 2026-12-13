@@ -5478,26 +5478,57 @@ function closeMoreDrawerOutside(e){
   }
 }
 
-// Header session badge, ET: ASIA 8pm-3am, LONDON 3am-8:30am, on trading days only. Badge only — chart lines and trade-log sessions have their own hours.
+// Header session badge, ET: ASIA 8pm-3am, LONDON 3am-8:30am, PRE-MKT 8:30am-9:30am, on trading days only. Badge only — chart lines and trade-log sessions have their own hours.
 function sessionBadge(day,mins){ // day: 0=Sun..6=Sat
   if((mins>=1200&&day<=4)||(mins<180&&day>=1&&day<=5)) return "ASIA";
   if(mins>=180&&mins<510&&day>=1&&day<=5) return "LONDON";
+  if(mins>=510&&mins<570&&day>=1&&day<=5) return "PRE-MKT";
   return "";
 }
+// Phone: a short badge next to EDGE takes the place of the plain dot while a session is on.
+function paintPhoneSession(n){
+  var logo=document.querySelector("#topbar .logo");if(!logo) return;
+  var el=document.getElementById("m-sess"),dot=logo.parentNode.querySelector(":scope > .dot");
+  if(!isMobile()){if(el){el.remove();if(dot) dot.style.display="";}return;}
+  if(!el){el=span();el.id="m-sess";el.style.cssText="display:none;align-items:center;gap:4px;border:1px solid;border-radius:3px;padding:2px 4px;font-family:'Courier New',monospace;font-size:11px;font-weight:700;letter-spacing:.5px;white-space:nowrap;";logo.after(el);}
+  if(dot) dot.style.display=n?"none":"";
+  paintBadge(el,n,{"ASIA":"ASI","LONDON":"LON","PRE-MKT":"PRE"}[n]);
+}
 function paintSessionBadge(day,mins){
-  var el=document.getElementById("clk-sess");if(!el) return;
   var n=sessionBadge(day,mins);
+  paintPhoneSession(n);
+  var el=document.getElementById("clk-sess");if(el) paintBadge(el,n,n);
+}
+function paintBadge(el,n,text){
   if(el.getAttribute("data-s")===n) return; // repaint only on change, so the dot's blink is not restarted every second
   el.setAttribute("data-s",n);
   if(!n){el.style.display="none";el.textContent="";return;}
-  var line=n==="ASIA"?"#3d6bff":"#f472b6";
+  var line=n==="ASIA"?"#3d6bff":n==="PRE-MKT"?"#ffab00":"#f472b6";
   el.style.display="inline-flex";el.style.borderColor=line;el.style.background=line+"26";el.style.color=n==="ASIA"?"#8fa9ff":line;
-  el.innerHTML='<span class="dot"></span>'+n;
+  el.innerHTML='<span class="dot"></span>'+text;
+}
+// Countdown line: in the 30 minutes before a flagged release it shows that release instead (orange = key, purple = macro), then goes back.
+var NEWS_SHORT={"FOMC Press Conference":"FOMC PRESSER","FOMC Meeting / Fed Decision":"FOMC","Fed Speakers":"FED SPEAKER","CPI / Inflation Data":"CPI","NFP / Non-Farm Payrolls":"NFP","PCE Price Index":"PCE","GDP Report":"GDP","Initial Jobless Claims":"CLAIMS","Retail Sales":"RETAIL","ADP Non-Farm Employment":"ADP","ISM Manufacturing PMI":"ISM MFG","ISM Services PMI":"ISM SVC","PPI (Producer Price Index)":"PPI","JOLTS Job Openings":"JOLTS","Consumer Confidence":"CONF","Durable Goods Orders":"DURABLES","10-Yr Treasury Auction":"10Y AUCTION","Michigan Consumer Sentiment":"MICH","Unemployment Rate":"UNEMP"};
+function newsCountdown(nowSecs){
+  if(State.newsSelectedDate!==today()||!State.newsSelected) return null;
+  var best=null;
+  State.newsSelected.forEach(function(n){
+    var m=/^(\d{1,2}):(\d{2})\s*([AP])M$/i.exec((State.newsTimes&&State.newsTimes[n])||""); // no time (or ALL DAY): nothing to count to
+    if(!m) return;
+    var left=((+m[1]%12)+(m[3].toUpperCase()==="P"?12:0))*3600+(+m[2])*60-nowSecs,macro=isMacroNews(n);
+    if(left<=0||left>1800) return;
+    if(!best||left<best.left||(left===best.left&&best.macro&&!macro)) best={left:left,macro:macro,name:NEWS_SHORT[n]||"NEWS"};
+  });
+  if(!best) return null;
+  var mm=Math.floor(best.left/60),ss2=best.left%60;
+  return {text:"\u25c6 "+best.name+" IN "+(mm<10?"0":"")+mm+":"+(ss2<10?"0":"")+ss2,color:best.macro?"#b06aff":"#ff8c00"};
 }
 var _clockInterval=null;
 function startClock(){
   if(_clockInterval) clearInterval(_clockInterval);
   function tick(){
+    var sn=etNowParts(); // badge first: phones have no header clock, so the rest of the tick stops early there
+    paintSessionBadge(new Date(Date.UTC(sn.y,sn.mo-1,sn.d)).getUTCDay(),sn.h*60+sn.mi);
     var tEl=document.getElementById("clk-time");
     var cdEl=document.getElementById("clk-countdown");
     if(!tEl||!cdEl) return;
@@ -5521,7 +5552,6 @@ function startClock(){
 
     var etNow=new Date(new Date().toLocaleString("en-US",{timeZone:"America/New_York"}));
     var dayNum=etNow.getDay();
-    paintSessionBadge(dayNum,etNow.getHours()*60+etNow.getMinutes());
 
     if(dayNum===6){
       cdEl.style.color="#ff4444";cdEl.textContent="MARKET CLOSED";
@@ -5541,8 +5571,8 @@ function startClock(){
       // Pre-market countdown to open
       var diffC=openSecs-nowSecs;
       var chC=Math.floor(diffC/3600),cmC=Math.floor((diffC%3600)/60),csC=diffC%60;
-      cdEl.style.color="#ffab00";
-      cdEl.textContent="OPENS IN "+(chC>0?chC+"h ":"")+(cmC<10?"0":"")+cmC+":"+(csC<10?"0":"")+csC;
+      cdEl.style.color="#00d4d4";
+      cdEl.textContent="RTH OPENS IN "+(chC>0?chC+"h ":"")+(cmC<10?"0":"")+cmC+":"+(csC<10?"0":"")+csC;
     } else if(nowSecs<closeSecs){
       // Countdown to close
       var diff2=closeSecs-nowSecs;
@@ -5552,6 +5582,8 @@ function startClock(){
     } else {
       cdEl.style.color="#8fadd4";cdEl.textContent="MARKET CLOSED 4:15 PM";
     }
+    var nc=(dayNum>=1&&dayNum<=5)?newsCountdown(nowSecs):null;
+    if(nc){cdEl.style.color=nc.color;cdEl.textContent=nc.text;}
   }
   tick();
   _clockInterval=setInterval(tick,1000);
@@ -7354,7 +7386,7 @@ function prepTab(){
   var newsWeek=etWeekStartISO();
   if(State.newsChecksDate!==newsWeek){State.newsChecks={};State.newsChecksDate=newsWeek;State.newsAutoChecked=[];ss("newsChecks",{});ss("newsChecksDate",newsWeek);ss("newsAutoChecked",[]);}
   if(State.newsOtherDate!==newsToday){if(State.newsOtherDate){State.newsOther="";ss("newsOther","");}State.newsOtherDate=newsToday;ss("newsOtherDate",newsToday);}
-  if(State.newsSelectedDate!==newsToday){State.newsSelected=[];State.newsSelectedDate=newsToday;ss("newsSelected",[]);ss("newsSelectedDate",newsToday);}
+  if(State.newsSelectedDate!==newsToday){State.newsSelected=[];State.newsSelectedDate=newsToday;State.newsTimes={};State.newsTitles={};ss("newsSelected",[]);ss("newsSelectedDate",newsToday);ss("newsTimes",{});ss("newsTitles",{});}
 
   var newsCard=div("card mt12");
   var newsH=div("card-h");
