@@ -866,6 +866,7 @@ setInterval(_dbgCheckJobs,36e5);
 // sets window.__edgeProc = seconds each has been up, -1 when closed. Web and phone never get it, so they stay quiet.
 // A short wait lets them finish loading. Orders sent to NinjaTrader (POST 7881) always log.
 function _dbgQuiet(url,method){
+  if(/^https?:\/\/ipc\.localhost\/plugin%3Awindow%7Cclose$/.test(url)) return true; // cut off by the window closing; Tauri resends it another way
   if(/^https?:\/\/query\d\.finance\.yahoo\.com\//.test(url)) return true; // the browser always blocks it
   if(/\/pricing\/stream$|\/functions\/v1\/oanda-stream$/.test(url)&&typeof _fxClosed==="function"&&_fxClosed()) return true; // market closed
   var m=url.match(/^(?:https?|wss?):\/\/127\.0\.0\.1:(788[12])\//);
@@ -917,6 +918,8 @@ function _dbgLocal(url,method,msg,key){
     var key=method==="POST"&&url.indexOf("127.0.0.1:7881/")>-1?null:"req:"+method+" "+url+which;
     function failed(){if(key&&!_dbgQuiet(url,method)) _dbgReqFail={k:key,t:Date.now()};}
     return real(input,init).then(function(r){
+      // EdgeFeed answers 404 to /bars when it has no bars for that symbol (no chart open for it, or still loading): not an error
+      if(r.status===404&&url==="http://127.0.0.1:7881/bars") return r;
       if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();_dbg("HTTP "+r.status+"  "+url+which,key);}
       else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);}
       return r;
@@ -9426,7 +9429,7 @@ function ntSaveBasis(t){
     var oUrl=OANDA_ENV_BASE+"/v3/instruments/"+(OANDA_SYMS[fs]||"")+"/candles?granularity=M5&price=M&from="+from+"&to="+Math.min(to,Math.floor(Date.now()/1000)-5);
     Promise.all([
       fetch(oUrl,{headers:{Authorization:"Bearer "+tk},signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("oanda "+r.status);return r.json();}),
-      fetch("http://127.0.0.1:7881/bars?sym="+fs+"&from="+from+"&to="+to,{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("nt "+r.status);return r.json();})
+      fetch("http://127.0.0.1:7881/bars?sym="+fs+"&from="+from+"&to="+to,{signal:ac.signal}).then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();})
     ]).then(function(rs){
       clearTimeout(tmo);
       var oc={},nc={};
@@ -10881,7 +10884,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
               var lastU=candles[candles.length-1].u;
               Promise.all([
                 fetch("http://127.0.0.1:7881/orders?sym="+sym+"&from="+(now-259200)+"&to="+(now+120),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("o");return r.json();}),
-                fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+Math.max(lastU-per*6,now-172800)+"&to="+(now+per),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("b");return r.json();})
+                fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+Math.max(lastU-per*6,now-172800)+"&to="+(now+per),{signal:ac.signal}).then(function(r){if(!r.ok){var x=new Error("b");x._edgeLogged=r.status===404;throw x;}return r.json();})
               ]).then(function(rs){
                 clearTimeout(tmo);fails=0;
                 // live = an order whose latest event is still "working"
@@ -13061,7 +13064,7 @@ function chartTab(){
       bs.forEach(function(b){var w=wins[wins.length-1];if(w&&b-w.e<=3*per&&w.e-w.s<400*per) w.e=b;else wins.push({s:b,e:b});});
       var ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},3500);
       return Promise.all(wins.map(function(w){
-        return fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+(w.s-per)+"&to="+(w.e+2*per-1),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("nt "+r.status);return r.json();}).then(function(j){
+        return fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+(w.s-per)+"&to="+(w.e+2*per-1),{signal:ac.signal}).then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();}).then(function(j){
           var nc={};
           ((j&&j.bars)||[]).forEach(function(k){nc[Math.floor(k[0]/per)*per]=k[4];}); // bars ascend: the last one in a bucket is its close
           bs.forEach(function(b){
