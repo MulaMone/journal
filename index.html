@@ -294,6 +294,10 @@ svg text{font-family:'Courier New',monospace}
 #m-bnav .bn-items{display:flex;height:100%;align-items:stretch}
 #m-bnav .bn-item{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer;color:#c9a84c;font-size:9px;letter-spacing:.8px;text-transform:uppercase;font-family:'Courier New',monospace;border:none;background:none;padding:0;-webkit-tap-highlight-color:transparent;transition:color .15s}
 #m-bnav .bn-item.act{color:#00d4d4}
+/* something in the error log: gear, More and Settings turn red, a warning triangle shows beside Data */
+html.edge-haserr #topbar-gear-btn,html.edge-haserr #m-bnav .bn-item[data-tab="__more"],html.edge-haserr #m-more-drawer [data-more="settings"]{color:#ff4444!important}
+.edge-errmark{display:none;color:#ff4444;margin-left:8px;vertical-align:-2px}
+html.edge-haserr .edge-errmark{display:inline-block}
 #m-bnav .bn-item:active{opacity:.7}
 #m-bnav .bn-icon{font-size:26px;line-height:1}
 #m-bnav .bn-fab-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:9px;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -540,35 +544,69 @@ html.edge-detached #topbar,html.edge-detached #tabs,html.edge-detached #m-bnav{d
 
 <script>
 // ─── DEBUG LOG ────────────────────────────────────────────────────
-// Errors that used to be swallowed silently land here. Kept in memory (last
-// 200); also printed to the console. Always on, on every device.
-var _edgeErrs=[];
-function _dbg(e){
+// Errors that used to be swallowed silently land here. Saved on this device (last
+// 200) until the problem is fixed; also printed to the console. Always on.
+var _ERR_KEY="edge_err_log",_edgeErrs=[],_dbgReqFail=null;
+function _dbgRead(raw){try{var a=JSON.parse(raw||"[]");return Array.isArray(a)?a.filter(function(x){return x&&typeof x.m==="string";}):[];}catch(x){return [];}}
+try{_edgeErrs=_dbgRead(localStorage.getItem(_ERR_KEY));}catch(x){}
+function _dbgClean(u){return String(u).replace(/[?#].*$/,"");}
+// Which symbol (or row) a request was for, so another symbol working does not clear its line. Only these
+// names are kept: never tokens, keys, dates or cache busters.
+function _dbgWhich(u){
+  try{
+    var q=new URL(String(u),location.href).searchParams,out=[];
+    ["symbol","sym","ticker","instrument","instruments","cat","$where","rng","id","user_id"].forEach(function(n){var v=q.get(n); if(v!==null&&!/^(gt|gte|lt|lte)\./.test(v)) out.push(n.replace("$","")+"="+v);});
+    return out.length?"  ["+out.join(" ").slice(0,160)+"]":"";
+  }catch(x){return "";}
+}
+function _dbgState(){
+  try{
+    document.documentElement.classList.toggle("edge-haserr",_edgeErrs.length>0);
+    document.querySelectorAll("[data-errlog]").forEach(function(r){r._paint();});
+  }catch(x){}
+}
+function _dbgSave(){try{localStorage.setItem(_ERR_KEY,JSON.stringify(_edgeErrs));}catch(x){}_dbgState();}
+// key names the thing that has to start working again; _dbgOk(key) removes the line when it does.
+// No key = a one-off Edge cannot re-check (a crash, a failed order): it stays until Clear is pressed.
+// Any line that has not happened again for 24 h gets a Clear button too.
+function _dbg(e,key){
   try{
     if(e&&(e.name==="AbortError"||e._edgeLogged)) return;
     var msg=(e&&(e.stack||e.message))||String(e);
     // Query strings can carry API keys — keep them out of the log.
-    msg=msg.replace(/((?:https?|wss?):\/\/[^\s?#)]+)[?#][^\s)]*/g,"$1").slice(0,2000);
-    // A failing poller would push everything else out: repeats bump a count.
-    var t=new Date().toLocaleTimeString("en-GB",{timeZone:"America/New_York",hour12:false}),n=1,tail="  "+msg;
+    msg=msg.replace(/((?:https?|wss?):\/\/[^\s?#)]+)[?#][^\s)]*/g,"$1").slice(0,600); // saved on the device: keep it small
+    // signed out: the sign-in screen is already asking, so there is nothing to record
+    if(/HTTP 401\b|sign-in required/.test(msg.split("\n")[0])&&typeof _edgeSessGet==="function"&&!_edgeSessGet()) return;
+    // An error thrown right after a request failed is its knock-on effect: it clears with that request.
+    var tie=false;
+    if(key===undefined&&_dbgReqFail&&Date.now()-_dbgReqFail.t<3000&&!(e&&/^(TypeError|ReferenceError|SyntaxError|RangeError)$/.test(e.name))){key=_dbgReqFail.k;tie=true;}
+    var k=key||"",old=null;
     for(var i=_edgeErrs.length-1;i>=0;i--){
-      var x2=_edgeErrs[i],m=x2.indexOf("  "),body=x2.slice(m).replace(/  \(x\d+\)$/,"");
-      if(body!==tail) continue;
-      var c=x2.match(/  \(x(\d+)\)$/);n=(c?+c[1]:1)+1;_edgeErrs.splice(i,1);break;
+      var x=_edgeErrs[i];
+      if(x.k===k&&!x.tie===!tie&&((k&&!tie)||x.m===msg)){old=x;_edgeErrs.splice(i,1);break;}
     }
-    _edgeErrs.push(t+tail+(n>1?"  (x"+n+")":""));
+    _edgeErrs.push({k:k,tie:tie,m:msg,at:Date.now(),n:old?old.n+1:1});
     if(_edgeErrs.length>200) _edgeErrs.shift();
-    if(n===1&&window.console&&console.warn) console.warn("[EDGE]",e);
-    document.querySelectorAll("[data-errlog]").forEach(function(r){r._paint();});
+    if(!old&&window.console&&console.warn) console.warn("[EDGE]",e);
+    _dbgSave();
   }catch(x){}
 }
+function _dbgEntry(key){for(var i=0;i<_edgeErrs.length;i++) if(_edgeErrs[i].k===key) return _edgeErrs[i];return null;}
+function _dbgOk(key){
+  if(!key||!_edgeErrs.length||!_dbgEntry(key)) return;
+  _edgeErrs=_edgeErrs.filter(function(x){return x.k!==key;});_dbgSave();
+}
+// other Edge windows share the list
+window.addEventListener("storage",function(ev){if(ev.key===_ERR_KEY){_edgeErrs=_dbgRead(ev.newValue);_dbgState();}});
+document.addEventListener("DOMContentLoaded",_dbgState);
 // Catch-alls: crashes, unhandled promises, files that fail to load, and every
 // failed fetch — including the ones a fallback then covers for.
 window.addEventListener("error",function(ev){
   var el=ev.target;
-  if(el&&el!==window&&(el.src||el.href)) _dbg("Failed to load "+(el.src||el.href));
+  if(el&&el!==window&&(el.src||el.href)) _dbg("Failed to load "+(el.src||el.href),"load:"+_dbgClean(el.src||el.href));
   else if(ev.message) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
 },true);
+document.addEventListener("load",function(ev){var el=ev.target,u=el&&(el.src||el.href);if(u&&_edgeErrs.length) _dbgOk("load:"+_dbgClean(u));},true);
 window.addEventListener("unhandledrejection",function(ev){_dbg(ev.reason||"Unhandled promise rejection");});
 // A request can succeed and still hand back old data. Max age in days per source.
 var _STALE_MAX={"calendar":2,"cot":12,"yields":5,"tnx":5,"tnx_daily":5,"tnx_monthly":5,"tnx_yearly":5,"cl_monthly":10,"dxy_monthly":10,"energy":1,"liquidity":10};
@@ -577,32 +615,151 @@ function _dbgCheckData(url,r){
     var m=url.match(/(?:data\/([a-z_]+)\.json|functions\/v1\/(liquidity))$/);
     var key=m&&(m[1]||m[2]);
     if(!key||!_STALE_MAX[key]) return;
+    var k="data:"+url;
     r.clone().json().then(function(j){
+      _dbgOk(k+":parse");
       // Liquidity is judged by its newest print, everything else by when it was fetched.
       var when=key==="liquidity"?(j.rows&&j.rows.length&&j.rows[j.rows.length-1].d):(j.fetchedAt||j.generatedAt||j.updated);
       var ms=typeof when==="number"?when:Date.parse(when);
-      if(ms&&Date.now()-ms>_STALE_MAX[key]*864e5) _dbg((/data\/(tnx|liquidity|yields)\.json$/.test(url)?"Old backup file (live source is separate)  ":"Stale data  ")+key+"  last updated "+new Date(ms).toISOString().slice(0,10));
-      if(j.errors&&Object.keys(j.errors).length) _dbg(key+" job reported: "+JSON.stringify(j.errors).slice(0,500));
-    }).catch(_dbg);
+      if(ms&&Date.now()-ms<=_STALE_MAX[key]*864e5) _dbgOk(k);
+      if(ms&&Date.now()-ms>_STALE_MAX[key]*864e5) _dbg((/data\/(tnx|liquidity|yields)\.json$/.test(url)?"Old backup file (live source is separate)  ":"Stale data  ")+key+"  last updated "+new Date(ms).toISOString().slice(0,10),k);
+      if(!j.errors||!Object.keys(j.errors).length) _dbgOk(k+":job");
+      if(j.errors&&Object.keys(j.errors).length) _dbg(key+" job reported: "+JSON.stringify(j.errors).slice(0,500),k+":job");
+    }).catch(function(x){_dbg(x,k+":parse");});
   }catch(x){_dbg(x);}
 }
+// ── Old-data checks: a request can succeed and still bring back old numbers.
+// Run 25 s after load, then every 15 min while Edge is on screen. Each allows for weekends and holidays.
+function _dbgET(now){return new Date((now||new Date()).toLocaleString("en-US",{timeZone:"America/New_York"}));}
+function _dbgWhen(ms){return new Date(ms).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET";}
+function _dbgStockDay(et){
+  var w=et.getDay();
+  return w>0&&w<6&&!msStockHol(et.getFullYear())[et.getMonth()+"-"+et.getDate()];
+}
+// TNX prints 8:20–15:00 ET on bond days. Judged from 9:00 so the first quotes have time to arrive.
+function _dbgTnxOld(marketMs,now){
+  now=now||Date.now();
+  var et=_dbgET(new Date(now)),m=et.getMonth(),d=et.getDate(),w=et.getDay(),mins=et.getHours()*60+et.getMinutes();
+  if(!_dbgStockDay(et)) return false;
+  if((m===9&&w===1&&d>=8&&d<=14)||(m===10&&(d===11||(d===12&&w===1)))) return false; // Columbus / Veterans Day
+  if(mins<9*60||mins>=15*60) return false;
+  if(getMarketHoliday(m,d,et.getFullYear())&&mins>=13*60) return false; // early close
+  return now-marketMs>30*60000;
+}
+// Hours the futures market has been open since ms (15-minute steps, holiday dates left out).
+function _dbgOpenHours(ms,now){
+  var n=0;now=now||Date.now();
+  for(var t=Math.max(ms,now-10*864e5);t<now;t+=9e5){
+    var et=_dbgET(new Date(t)),w=et.getDay(),h=et.getHours();
+    if(w===6||(w===5&&h>=17)||(w===0&&h<18)||h===17) continue;
+    if(getMarketHoliday(et.getMonth(),et.getDate(),et.getFullYear())) continue;
+    n+=.25;
+  }
+  return n;
+}
+// The newest COT report that should be in by now: the Friday release gets until Monday midnight.
+function _dbgCotDue(now){
+  var d=cotExpectedReportDate(new Date((now||Date.now())-80.5*36e5));
+  return d;
+}
+function _dbgCotBehind(last,now){
+  // one day of slack: holiday weeks can date a report Monday instead of Tuesday
+  return Date.parse(last+"T00:00:00Z")<Date.parse(_dbgCotDue(now)+"T00:00:00Z")-864e5;
+}
+function _dbgAuditTnx(){
+  supaFetch("GET","tnx_quotes?id=eq.1&select=market_time,fetched_at").then(function(r){return r.ok?r.json():null;}).then(function(rows){
+    var t=rows&&rows[0]&&Date.parse(rows[0].market_time||rows[0].fetched_at||"");
+    if(!t) return;
+    var was=_dbgEntry("age:tnx");
+    if(_dbgTnxOld(t)) _dbg("TNX quote old: last price "+_dbgWhen(t),"age:tnx");
+    else if(Date.now()-t<=30*60000||(was&&t>was.at)) _dbgOk("age:tnx");
+  }).catch(_dbg);
+}
+function _dbgAuditCot(){
+  loadCOTData("ES",false).then(function(c){
+    var x=c&&c.rows&&c.rows[c.rows.length-1],last=x&&String(x.report_date_as_yyyy_mm_dd||"").slice(0,10);
+    if(!last) return;
+    if(_dbgCotBehind(last)) _dbg("COT behind: showing "+last+", expected "+_dbgCotDue(),"age:cot");else _dbgOk("age:cot");
+  }).catch(_dbg);
+}
+function _dbgAuditYields(){
+  loadYieldCurveData(false).then(function(y){
+    var x=y&&y.rows&&y.rows[y.rows.length-1];
+    if(!x||!x.d) return;
+    if(ycPrintStale(x.d)) _dbg("Yields behind: last print "+x.d,"age:yields");else _dbgOk("age:yields");
+  }).catch(_dbg);
+}
+function _dbgAuditNews(){
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__news")+"&select=settings").then(function(r){
+    return r.ok?r.json():null; // not signed in: nothing to check
+  }).then(function(rows){
+    var st=rows&&rows[0]&&rows[0].settings;
+    if(!st) return;
+    var w=_dbgET().getDay();
+    if(st.fetchedAt&&Date.now()-st.fetchedAt<=20*60000) _dbgOk("age:news");
+    else if(st.fetchedAt&&w>0&&w<6) _dbg("News feed old: last update "+_dbgWhen(st.fetchedAt),"age:news");
+    if(st.feedErrors&&st.feedErrors.length) _dbg("News source failing: "+JSON.stringify(st.feedErrors).slice(0,300),"news:feeds");else _dbgOk("news:feeds");
+  }).catch(_dbg);
+}
+function _dbgAuditSchedule(){
+  msRefresh(false).then(function(){
+    var st=MS.status;
+    if(!st||MS.err) return; // unreachable is logged already; don't judge the saved copy
+    var at=Date.parse(st.at||"");
+    if(at&&Date.now()-at>MS_STALE_MS) _dbg("Market schedule old: server last updated "+_dbgWhen(at),"ms:old");else if(at) _dbgOk("ms:old");
+    ["fomc","expiry","margins"].forEach(function(k){
+      if(!st.ok) return;
+      if(st.ok[k]===false) _dbg("Market schedule: "+({fomc:"FOMC",expiry:"expiry",margins:"margins"})[k]+" source failed","ms:"+k);else _dbgOk("ms:"+k);
+    });
+  }).catch(_dbg);
+}
+function _dbgAuditBars(){
+  supaFetch("GET","range_bars?sym=eq.NQ&rng=eq.400&select=t&order=t.desc&limit=1").then(function(r){return r.ok?r.json():null;}).then(function(rows){
+    var t=rows&&rows[0]&&rows[0].t*1000;
+    // real data shows quiet gaps of up to about 4 open hours, so 8 means the collector has stopped
+    if(!t) return;
+    if(_dbgOpenHours(t)>=8) _dbg("NQ 400R bars stopped: last bar started "+_dbgWhen(t),"age:bars");else _dbgOk("age:bars");
+  }).catch(_dbg);
+}
+var _dbgAuditAt=0;
+function _dbgAudit(){
+  if(document.hidden||Date.now()-_dbgAuditAt<9e5-5000) return;
+  if(!_edgeSessGet()) return; // signed out: these reads must never bring up the sign-in screen
+  _dbgAuditAt=Date.now();
+  _edgeErrs.forEach(function(x){
+    var m=x.k.match(/^(?:data:|req:GET )((?:\.\/)?data\/[a-z_]+\.json)/);
+    if(m) fetch(m[1]+"?_="+Date.now(),{cache:"no-store"}).catch(function(e){_dbg(e);});
+  });
+  var p=window.__edgeProc;
+  if(p) _edgeErrs.map(function(x){return x.k;}).forEach(function(k){
+    if((p.nt===-1&&/127\.0\.0\.1:7881\//.test(k))||(p.gpu===-1&&/127\.0\.0\.1:7882\//.test(k))) _dbgOk(k);
+  });
+  [_dbgAuditTnx,_dbgAuditCot,_dbgAuditYields,_dbgAuditNews,_dbgAuditSchedule,_dbgAuditBars].forEach(function(f){try{f();}catch(e){_dbg(e);}});
+}
+setTimeout(_dbgAudit,25000);
+setInterval(_dbgAudit,9e5);
+document.addEventListener("visibilitychange",function(){if(!document.hidden) _dbgAudit();});
 // Failed GitHub jobs from the last 3 days (public API, one call an hour).
 function _dbgCheckJobs(){
   try{
+    var api="https://api.github.com/repos/MulaMone/journal/actions/";
     var since=new Date(Date.now()-3*864e5).toISOString().slice(0,10);
-    fetch("https://api.github.com/repos/MulaMone/journal/actions/runs?status=failure&per_page=100&created=%3E%3D"+since,{_edgeRateOk:true}).then(function(r){
+    fetch(api+"runs?status=failure&per_page=100&created=%3E%3D"+since,{_edgeRateOk:true}).then(function(r){
       return r.ok?r.json():null;
-    }).then(function(j){
-      var seen={};
-      ((j&&j.workflow_runs)||[]).forEach(function(w){
-        if(seen[w.name]) return;
-        seen[w.name]=1;
+    }).catch(function(e){_dbg(e);return null;}).then(function(j){
+      var jobs={};
+      ((j&&j.workflow_runs)||[]).forEach(function(w){jobs["gh:"+w.workflow_id+":"+w.name]=1;});
+      _edgeErrs.forEach(function(x){if(x.k.indexOf("gh:")===0) jobs[x.k]=1;});
+      Object.keys(jobs).forEach(function(key){
+        var p=key.split(":"),name=p.slice(2).join(":");
         // A later good run means it recovered: only report it if the newest finished run failed.
-        fetch("https://api.github.com/repos/MulaMone/journal/actions/workflows/"+w.workflow_id+"/runs?status=completed&per_page=10",{_edgeRateOk:true}).then(function(r){
+        fetch(api+"workflows/"+p[1]+"/runs?status=completed&per_page=10",{_edgeRateOk:true}).then(function(r){
           return r.ok?r.json():null;
         }).then(function(k){
           var last=((k&&k.workflow_runs)||[]).filter(function(x){return x.conclusion!=="cancelled"&&x.conclusion!=="skipped";})[0];
-          if(last&&last.conclusion==="failure") _dbg("GitHub job failing  "+w.name+"  last run "+new Date(last.created_at).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET");
+          if(!last) return;
+          if(last.conclusion==="failure") _dbg("GitHub job failing  "+name+"  last run "+new Date(last.created_at).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET",key);
+          else if(last.conclusion==="success") _dbgOk(key);
         }).catch(_dbg);
       });
     }).catch(_dbg);
@@ -621,10 +778,10 @@ function _dbgQuiet(url,method){
   return !p||!((nt?p.nt:p.gpu)>=(nt?60:15));
 }
 // A local app being closed takes a few seconds to show in __edgeProc, so wait, then check again before logging.
-function _dbgLocal(url,method,msg){
+function _dbgLocal(url,method,msg,key){
   if(_dbgQuiet(url,method)) return;
-  if(!/^(?:https?|wss?):\/\/127\.0\.0\.1:788[12]\//.test(url)) return _dbg(msg);
-  if(!_dbgQuiet(url,method)) setTimeout(function(){if(!_dbgQuiet(url,method)) _dbg(msg);},8000);
+  if(!/^(?:https?|wss?):\/\/127\.0\.0\.1:788[12]\//.test(url)) return _dbg(msg,key);
+  if(!_dbgQuiet(url,method)) setTimeout(function(){if(!_dbgQuiet(url,method)) _dbg(msg,key);},8000);
 }
 // Live streams that drop (closing one on purpose is not logged).
 (function(){
@@ -634,8 +791,9 @@ function _dbgLocal(url,method,msg){
       constructor(u,p){
         super(u,p);
         this.addEventListener("close",function(ev){
-          if(!this._edgeClosed&&ev.code!==1000) _dbgLocal(String(u),"GET","Live stream dropped  "+String(u).split("?")[0]+"  (code "+ev.code+")");
+          if(!this._edgeClosed&&ev.code!==1000) _dbgLocal(String(u),"GET","Live stream dropped  "+String(u).split("?")[0]+"  (code "+ev.code+")","ws:"+_dbgClean(u));
         });
+        this.addEventListener("message",function(){if(_edgeErrs.length) _dbgOk("ws:"+_dbgClean(u));});
       }
       close(c,r){this._edgeClosed=true;if(c===undefined) super.close();else super.close(c,r);}
     };
@@ -645,7 +803,8 @@ function _dbgLocal(url,method,msg){
     window.EventSource=class extends ES{
       constructor(u,o){
         super(u,o);
-        this.addEventListener("error",function(){_dbgLocal(String(u),"GET","Live stream error  "+String(u).split("?")[0]);});
+        this.addEventListener("error",function(){_dbgLocal(String(u),"GET","Live stream error  "+String(u).split("?")[0],"es:"+_dbgClean(u));});
+        ["open","message"].forEach(function(n){this.addEventListener(n,function(){if(_edgeErrs.length) _dbgOk("es:"+_dbgClean(u));});},this);
       }
     };
   }
@@ -654,16 +813,23 @@ function _dbgLocal(url,method,msg){
   if(!window.fetch) return;
   var real=window.fetch.bind(window);
   window.fetch=function(input,init){
-    var url=String((input&&input.url)||input).split(/[?#]/)[0];
+    var raw=String((input&&input.url)||input),url=raw.split(/[?#]/)[0],which=_dbgWhich(raw);
+    var method=String((init&&init.method)||(input&&input.method)||"GET").toUpperCase();
+    // cloud saves name their row in the body: one row saving must not clear another row's failed save
+    if(method!=="GET"&&init&&typeof init.body==="string"&&url.indexOf("/rest/v1/edge_data")>-1){var um=init.body.match(/"user_id":"([^"]{1,80})"/);if(um) which+="  [user_id="+um[1]+"]";}
+    // the same request working later clears the line; a failed NinjaTrader order never clears by itself
+    var key=method==="POST"&&url.indexOf("127.0.0.1:7881/")>-1?null:"req:"+method+" "+url+which;
+    function failed(){if(key&&!_dbgQuiet(url,method)) _dbgReqFail={k:key,t:Date.now()};}
     return real(input,init).then(function(r){
-      if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))) _dbg("HTTP "+r.status+"  "+url);
-      else if(r.ok) _dbgCheckData(url,r);
+      if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();_dbg("HTTP "+r.status+"  "+url+which,key);}
+      else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);}
       return r;
     },function(err){
       // A timeout on a local app that is running means it is not answering, so that one does log.
       var local=/^http:\/\/127\.0\.0\.1:788[12]\//.test(url),abort=!!err&&err.name==="AbortError";
       if(!abort||local){
-        _dbgLocal(url,(init&&init.method)||(input&&input.method),"Request failed  "+url+"  "+(abort?"no answer":(err&&err.message)||err));
+        failed();
+        _dbgLocal(url,method,"Request failed  "+url+which+"  "+(abort?"no answer":(err&&err.message)||err),key);
         try{err._edgeLogged=true;}catch(x){}
       }
       throw err;
@@ -676,9 +842,24 @@ function _dbgShow(){
   if(document.documentElement.classList.contains("edge-tb")) ov.style.top="32px"; // desktop app: start below the custom title bar
   var x=document.createElement("button");x.textContent="CLOSE";x.className="btn";x.style.cssText="position:sticky;top:0;float:right;";
   x.onclick=function(){ov.remove();};
-  var pre=document.createElement("pre");pre.style.cssText="white-space:pre-wrap;word-break:break-word;font-size:11px;color:#e8f0ff;margin-top:36px;";
-  pre.textContent=_edgeErrs.length?_edgeErrs.slice().reverse().join("\n\n"):"No errors logged this session.";
-  ov.appendChild(x);ov.appendChild(pre);document.body.appendChild(ov);
+  var list=document.createElement("div");list.style.cssText="font-size:11px;color:#e8f0ff;margin-top:36px;";
+  function draw(){
+    list.textContent=_edgeErrs.length?"":"No errors.";
+    _edgeErrs.slice().reverse().forEach(function(er){
+      var row=document.createElement("div");row.style.cssText="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:14px;";
+      var t=document.createElement("div");t.style.cssText="white-space:pre-wrap;word-break:break-word;min-width:0;";
+      t.textContent=new Date(er.at).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})+"  "+er.m+(er.n>1?"  (x"+er.n+")":"");
+      row.appendChild(t);
+      if(!er.k||Date.now()-er.at>=864e5){ // nothing to re-check, or quiet for 24 h: you can clear it
+        var c=document.createElement("button");c.textContent="CLEAR";c.className="btn";c.style.cssText="flex-shrink:0;font-size:10px;padding:4px 8px;";
+        c.onclick=function(){var i=_edgeErrs.indexOf(er);if(i>-1){_edgeErrs.splice(i,1);_dbgSave();}draw();};
+        row.appendChild(c);
+      }
+      list.appendChild(row);
+    });
+  }
+  draw();
+  ov.appendChild(x);ov.appendChild(list);document.body.appendChild(ov);
 }
 
 // ─── ONE-TIME MIGRATIONS ──────────────────────────────────────────
@@ -3228,6 +3409,8 @@ function alCloudSync(){
     var cs=(rows.length&&rows[0].settings)||{},local=alList(),ldel=ls("price_alerts_del",[]);
     try{ // the phone check runs on the server: tell the user when it has gone quiet
       var live=local.some(function(x){return !x.done;}),age=Date.now()-(cs.chk||0);
+      if(!live||(cs.chk&&age<=150000)) _dbgOk("alerts");
+      if(live&&cs.chk&&age>150000&&!document.hidden) _dbg("Alerts server not checking since "+_dbgWhen(cs.chk),"alerts");
       if(live&&cs.chk&&age>150000&&!document.hidden&&Date.now()-(_al.staleAt||0)>600000){
         _al.staleAt=Date.now();
         alToast("The server hasn't checked your alerts since "+new Date(cs.chk).toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"})+" ET. Alerts still fire while Edge is open.","warn","Phone alerts may be late");
@@ -4138,6 +4321,9 @@ function hmFetch(force){
     return r.json().catch(function(__e){window._dbg&&_dbg(__e);return {};}).then(function(j){
       if(!r.ok) throw new Error(j&&(j.error||j.message)||("HTTP "+r.status));
       if(!j||!j.rows||!j.rows.length) throw new Error("no stocks in the response");
+      var et=_dbgET(),mins=et.getHours()*60+et.getMinutes();
+      if(!j.live&&_dbgStockDay(et)&&mins>=575&&mins<960&&!getMarketHoliday(et.getMonth(),et.getDate(),et.getFullYear())) _dbg("Heat map live prices unavailable: showing delayed","heatmap");
+      if(j.live) _dbgOk("heatmap");
       _hmCache={t:Date.now(),d:j};return j;
     });
   }).then(function(v){_hmInflight=null;return v;},function(e){_hmInflight=null;throw e;});
@@ -5006,7 +5192,7 @@ function openMoreDrawer(){
   if(!drawer) return;
   drawer.innerHTML="";
   MORE_TABS.forEach(function(id){
-    var item=document.createElement("div");
+    var item=document.createElement("div");item.setAttribute("data-more",id);
     var isLast=(id===MORE_TABS[MORE_TABS.length-1]);item.style.cssText="display:flex;align-items:center;gap:12px;padding:13px 16px;"+(isLast?"":"border-bottom:1px solid #1a3260;")+"cursor:pointer;font-family:monospace;font-size:12px;letter-spacing:1.5px;color:"+(State.tab===id?"#00d4d4":"#e0c97a")+";background:"+(State.tab===id?"#112444":"transparent")+";-webkit-tap-highlight-color:transparent;";
     item.innerHTML="<span style='font-size:16px;width:22px;text-align:center'>"+MORE_TABS_ICONS[id]+"</span>"+MORE_TABS_LABELS[id].toUpperCase();
     item.addEventListener("click",function(){closeMoreDrawer();switchTab(id);});
@@ -5268,6 +5454,7 @@ function edgeKeysPage(body){
   });
   body.appendChild(wrap);
 }
+var _ERR_ICON='<svg class="edge-errmark" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="errors logged"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.01"/></svg>';
 // Settings: two panes on a wide screen (page list left, page right); on a narrow one a list that opens each page. Used by the gear modal and the settings tab.
 function settingsUI(host,onClose){
   host.innerHTML="";
@@ -5304,7 +5491,7 @@ function settingsUI(host,onClose){
   }
   // Error log row: label is always red; triangle, count and red VIEW only while there is something in it.
   function errorLogRow(){
-    var row=actionRow("Error log","Errors recorded this session","VIEW","var(--accent)",_dbgShow);
+    var row=actionRow("Error log","Errors stay here until fixed","VIEW","var(--accent)",_dbgShow);
     var lbl=row.firstChild.firstChild,btn=row.lastChild;
     function paint(){
       var n=_edgeErrs.length,red="#ff4444";
@@ -5696,7 +5883,7 @@ function settingsUI(host,onClose){
       PAGES.forEach(function(p){
         var it=document.createElement("div"),on=p.id===cur;
         it.style.cssText="padding:11px 16px;font-size:12px;cursor:pointer;border-left:2px solid "+(on?"var(--accent)":"transparent")+";color:"+(on?"var(--accent)":"var(--text)")+";background:"+(on?"var(--panel2)":"none")+";";
-        var ni=document.createElement("span");ni.style.cssText="display:inline-block;width:22px;";ni.textContent=p.ic;it.appendChild(ni);it.appendChild(document.createTextNode(p.name));it.onclick=function(){cur=p.id;draw();};
+        var ni=document.createElement("span");ni.style.cssText="display:inline-block;width:22px;";ni.textContent=p.ic;it.appendChild(ni);it.appendChild(document.createTextNode(p.name));if(p.id==="data") it.insertAdjacentHTML("beforeend",_ERR_ICON);it.onclick=function(){cur=p.id;draw();};
         nav.appendChild(it);
       });
       var ver=document.createElement("div");ver.style.cssText="margin-top:auto;flex-shrink:0;border-top:1px solid var(--border);padding:12px 16px;font-size:11px;color:var(--text3);";
@@ -5711,7 +5898,7 @@ function settingsUI(host,onClose){
         it.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 14px;background:var(--panel2);border:1px solid var(--border);border-radius:5px;cursor:pointer;";
         var lic=document.createElement("div");lic.style.cssText="font-size:18px;width:28px;flex-shrink:0;text-align:center;";lic.textContent=p.ic;it.appendChild(lic);
         var i=document.createElement("div");i.style.cssText="min-width:0;flex:1;";
-        var a=document.createElement("div");a.style.cssText="font-size:13px;color:var(--text);margin-bottom:2px;";a.textContent=p.name;
+        var a=document.createElement("div");a.style.cssText="font-size:13px;color:var(--text);margin-bottom:2px;";a.textContent=p.name;if(p.id==="data") a.insertAdjacentHTML("beforeend",_ERR_ICON);
         var b=document.createElement("div");b.style.cssText="font-size:10px;color:var(--text3);";b.textContent=p.desc;
         i.appendChild(a);i.appendChild(b);
         var ch=document.createElement("div");ch.style.cssText="color:var(--text3);font-size:16px;flex-shrink:0;";ch.textContent="\u203a";
@@ -9596,7 +9783,10 @@ var _btcFeed={ws:null,subs:[],lastMsg:0,wd:null,savedAt:0,fixAt:{},fixing:{}};
 function btcFeedOpen(){
   var f=_btcFeed;
   if(!f.wd) f.wd=setInterval(function(){ // silent socket (sleep / wifi change): drop and reconnect
-    if(f.ws&&Date.now()-f.lastMsg>20000){var w=f.ws;f.ws=null;try{w.close();}catch(e){_dbg(e);}btcFeedOpen();}
+    if(f.ws&&Date.now()-f.lastMsg>20000){
+      // log only a repeat (2 in 10 min) seen on screen: one is normal after sleep or a wifi change
+      if(!document.hidden&&navigator.onLine!==false){var n=Date.now();if(n-(f.quietAt||0)<6e5) _dbg("BTC live feed went silent: reconnected","ws:"+BTC_WS);f.quietAt=n;}
+      var w=f.ws;f.ws=null;try{w.close();}catch(e){_dbg(e);}btcFeedOpen();}
   },10000);
   if(f.ws) return;
   var ws;
@@ -16626,10 +16816,10 @@ function loadCOTLegacyData(sym,force){
 // happened. When the API is behind that, cotMergeFile() appends the week
 // from cot.json (written by update-cot.yml from cftc.gov itself); once the
 // API has the week, its own row is used and cot.json is never fetched.
-function cotExpectedReportDate(){
+function cotExpectedReportDate(now){
   var p={};
   new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",weekday:"short",year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",hour12:false})
-    .formatToParts(new Date()).forEach(function(x){p[x.type]=x.value;});
+    .formatToParts(now||new Date()).forEach(function(x){p[x.type]=x.value;});
   var dow={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[p.weekday];
   var mins=(parseInt(p.hour,10)%24)*60+parseInt(p.minute,10);
   var back=(dow-5+7)%7;
@@ -17196,9 +17386,10 @@ function loadCmeDailyOI2(sym,force,statusCb){
     // device (e.g. mobile) picks it up on its next poll instead of having
     // to fetch/parse the bulletin itself.
     syncMktToCloud();
+    _dbgOk("cme:oi");
     return folded;
   }).catch(function(err){
-    if(cached){var c2=JSON.parse(JSON.stringify(cached));c2._err=(err&&err.message)?err.message:String(err);return c2;}
+    if(cached){var c2=JSON.parse(JSON.stringify(cached));c2._err=(err&&err.message)?err.message:String(err);if(!(err&&err._edgeLogged)) _dbg("CME open interest refresh failed: "+c2._err,"cme:oi");return c2;}
     throw err;
   });
 }
@@ -18463,11 +18654,12 @@ function loadFedFundsData2(force){
   var cached=fedFundsCacheGet();
   var stale=!cached||!cached.fetchedAt||(Date.now()-cached.fetchedAt)>6*60*60*1000||cached.fetchedAt<cmeLastBoundaryMs();
   if(cached&&!force&&!stale) return Promise.resolve(cached);
-  return fetchFedFundsData().then(function(data){fedFundsCacheSet(data);syncMktToCloud();return data;}).catch(function(err){
+  return fetchFedFundsData().then(function(data){_dbgOk("cme:fed");fedFundsCacheSet(data);syncMktToCloud();return data;}).catch(function(err){
     if(cached){
       // keep showing the last good curve, but flag it so a frozen card is never mistaken for a fresh one
       var c2={};for(var k in cached) c2[k]=cached[k];
       c2.fetchError=err&&err.message?err.message:"fetch failed";
+      if(!(err&&err._edgeLogged)) _dbg("CME Fed curve refresh failed: "+c2.fetchError,"cme:fed");
       return c2;
     }
     throw err;
