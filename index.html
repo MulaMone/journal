@@ -22476,13 +22476,25 @@ function row(label){var r=el("div","r");if(label)r.appendChild(el("label",null,l
 var selA=el("select"),selM=el("select"),qty=el("input"),info=el("div","atm"),hdSym=el("span","ct",""),pillT=el("span",null,""),cbS=el("select");
 cbS.className="cts";
 qty.type="number";qty.min="1";qty.max="100";
-function atmText(a){
-  if(!a) return "Pick an account and an ATM";
-  var p=[];
-  if(a.q>0) p.push(a.q+" contract"+(a.q===1?"":"s"));
-  if(a.s&&a.s.length) p.push("Stop "+a.s.join(" / ")+" pts");
-  if(a.t&&a.t.length) p.push("Target "+a.t.join(" / ")+" pts");
-  return p.length?p.join("\n"):a.n;
+// dollars per point, one contract
+var PV={NQ:20,MNQ:2,NNQ:0.2,ES:50,MES:5,NES:0.5,CL:1000,MCL:100,QM:500,GC:100,MGC:10,"1OZ":1,QO:50,NG:10000,MNG:1000,QG:2500};
+function usd(v){var c=Math.round(v*100)/100;return "$"+c.toLocaleString("en-US",{minimumFractionDigits:c%1?2:0,maximumFractionDigits:2});}
+// Contracts, stop (red) and target (green) with their dollar value for this contract and quantity (before commissions).
+// With several stops / targets the split between them isn't reported, so those show dollars for one contract.
+function atmShow(a,ct,n){
+  info.textContent="";
+  if(!a){info.textContent="Pick an account and an ATM";return;}
+  var s=a.s||[],t=a.t||[];
+  if(!(a.q>0)&&!s.length&&!t.length){info.textContent=a.n;return;}
+  info.appendChild(document.createTextNode(n+" contract"+(n===1?"":"s")));
+  var one=s.length>1||t.length>1,pv=PV[ct];
+  function line(label,pts,sign,col){
+    if(!pts.length) return;
+    var txt=label+" "+pts.join(" / ")+" pts";
+    if(pv&&pts.every(function(x){return x>0;})) txt+=" · "+pts.map(function(x){return sign+usd(x*pv*(one?1:n));}).join(" / ")+(one?" per contract":"");
+    var l=el("span",null,txt);l.style.color=col;info.appendChild(document.createTextNode("\n"));info.appendChild(l);
+  }
+  line("Stop",s,"−","#ff4444");line("Target",t,"+","#00e676");
 }
 function find(n){for(var i=0;i<atms.length;i++){if(atms[i].n===n) return atms[i];}return null;}
 function fill(sel,items,cur,ph){
@@ -22500,7 +22512,8 @@ function refreshUi(){
     (CTS[s]||[]).forEach(function(c){var o=ctPaint(el("option"),c);o.value=c;cbS.appendChild(o);});
   }
   cbS.value=cur;
-  info.textContent=cfg.atm==="<none>"?"No ATM\nEntry only, no stop or target":atmText(find(cfg.atm));
+  if(cfg.atm==="<none>") info.textContent="No ATM\nEntry only, no stop or target";
+  else atmShow(find(cfg.atm),cur,Math.max(1,Math.min(100,Math.round(Number(cfg.qty))||1)));
   pillT.textContent="";pillT.appendChild(el("b",cfg.acct?"ac":"ac no",cfg.acct||"no account"));pillT.appendChild(ctPaint(el("span","ct"),cur));pillT.appendChild(document.createTextNode(" "+(cfg.atm==="<none>"?"No ATM":(cfg.atm||"no ATM"))));
   if(document.activeElement!==qty) qty.value=cfg.qty;
 }
@@ -22521,7 +22534,7 @@ function build(){
   pn.appendChild(body);box.appendChild(pill);box.appendChild(pn);document.body.appendChild(box);
   selA.addEventListener("change",function(){cfg.acct=selA.value;touched();});
   selM.addEventListener("change",function(){cfg.atm=selM.value;var a=find(cfg.atm);if(a&&a.q>=1) cfg.qty=Math.max(1,Math.min(100,Math.round(a.q)));touched();refreshUi();});
-  qty.addEventListener("input",function(){var v=Math.round(Number(qty.value));if(v>=1&&v<=100){cfg.qty=v;touched();}});
+  qty.addEventListener("input",function(){var v=Math.round(Number(qty.value));if(v>=1&&v<=100){cfg.qty=v;touched();refreshUi();}});
   qty.addEventListener("blur",function(){qty.value=cfg.qty;});
   cbS.addEventListener("change",function(){cfg.ct=cbS.value;touched();refreshUi();});
   mn.addEventListener("click",function(){cfg.collapsed=true;save();layout();});

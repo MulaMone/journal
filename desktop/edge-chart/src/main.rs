@@ -1290,19 +1290,54 @@ struct AtmInfo {
     s: Vec<f64>,
     t: Vec<f64>,
 }
-fn atm_text(a: &AtmInfo) -> String {
-    let join = |v: &Vec<f64>| v.iter().map(|x| format!("{}", (x * 100.0).round() / 100.0)).collect::<Vec<_>>().join(" / ");
-    let mut parts: Vec<String> = vec![];
-    if a.q > 0.0 {
-        parts.push(format!("{} contract{}", a.q, if a.q == 1.0 { "" } else { "s" }));
+/// Dollars per point, one contract.
+fn point_usd(ct: &str) -> Option<f64> {
+    Some(match ct {
+        "NQ" => 20.0, "MNQ" => 2.0, "NNQ" => 0.2,
+        "ES" => 50.0, "MES" => 5.0, "NES" => 0.5,
+        "CL" => 1000.0, "MCL" => 100.0, "QM" => 500.0,
+        "GC" => 100.0, "MGC" => 10.0, "1OZ" => 1.0, "QO" => 50.0,
+        "NG" => 10000.0, "MNG" => 1000.0, "QG" => 2500.0,
+        _ => return None,
+    })
+}
+/// "$175", "$8.75", "$1,750"
+fn usd(v: f64) -> String {
+    let c = (v * 100.0).round() as i64;
+    let d = (c / 100).to_string();
+    let mut out = String::from("$");
+    for (i, ch) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
     }
-    if !a.s.is_empty() {
-        parts.push(format!("Stop {} pts", join(&a.s)));
+    if c % 100 != 0 {
+        out.push_str(&format!(".{:02}", c % 100));
     }
-    if !a.t.is_empty() {
-        parts.push(format!("Target {} pts", join(&a.t)));
+    out
+}
+/// Contracts, stop (red) and target (green) with their dollar value for this contract and quantity (before commissions).
+/// With several stops / targets the split between them isn't reported, so those show dollars for one contract.
+fn atm_lines(a: &AtmInfo, ct: &str, qty: u32, plain: Color32) -> Vec<(String, Color32)> {
+    if a.q <= 0.0 && a.s.is_empty() && a.t.is_empty() {
+        return vec![(a.n.clone(), plain)];
     }
-    parts.join("\n")
+    let mut out = vec![(format!("{} contract{}", qty, if qty == 1 { "" } else { "s" }), plain)];
+    let one = a.s.len() > 1 || a.t.len() > 1;
+    for (label, pts, sign, col) in [("Stop", &a.s, "−", rgb(0xff4444)), ("Target", &a.t, "+", rgb(0x00e676))] {
+        if pts.is_empty() {
+            continue;
+        }
+        let mut txt = format!("{label} {} pts", pts.iter().map(|x| format!("{}", (x * 100.0).round() / 100.0)).collect::<Vec<_>>().join(" / "));
+        if let Some(pv) = point_usd(ct).filter(|_| pts.iter().all(|x| *x > 0.0)) {
+            let n = if one { 1 } else { qty };
+            let d = pts.iter().map(|x| format!("{sign}{}", usd(x * pv * n as f64))).collect::<Vec<_>>().join(" / ");
+            txt.push_str(&format!(" · {d}{}", if one { " per contract" } else { "" }));
+        }
+        out.push((txt, col));
+    }
+    out
 }
 
 /// The order ticket opened from the chart: a price picked on the chart (or typed), and the order types NinjaTrader accepts at that price.
@@ -3934,16 +3969,16 @@ impl App {
                     });
                 });
                 let info = match atms.iter().find(|a| a.n == cfg.atm) {
-                    _ if cfg.atm == NO_ATM => "No ATM\nEntry only, no stop or target".to_string(),
-                    Some(a) => {
-                        let t = atm_text(a);
-                        if t.is_empty() { a.n.clone() } else { t }
-                    }
-                    None => "Pick an account and an ATM".to_string(),
+                    _ if cfg.atm == NO_ATM => vec![("No ATM\nEntry only, no stop or target".to_string(), grey)],
+                    Some(a) => atm_lines(a, &contract_pick(&sym, &cfg.ct), cfg.qty, grey),
+                    None => vec![("Pick an account and an ATM".to_string(), grey)],
                 };
                 egui::Frame::new().fill(rgb(0x060d1a)).stroke(Stroke::new(1.0, rgb(0x1a2a48))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(egui::RichText::new(info).small().color(grey));
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (line, col) in info {
+                        ui.label(egui::RichText::new(line).small().color(col));
+                    }
                 });
                 ui.columns(2, |c| {
                     let w = c[0].available_width();
@@ -4427,7 +4462,10 @@ impl eframe::App for App {
                     if !self.tp.show {
                         let (acct, fill, fg) = if self.tp.acct.is_empty() { ("no account", rgb(0xff4d4d), Color32::WHITE) } else { (self.tp.acct.as_str(), rgb(0x00d4d4), rgb(0x040d1a)) };
                         ui.add(egui::Button::new(egui::RichText::new(acct).strong().color(fg)).fill(fill).corner_radius(9.0).sense(egui::Sense::hover()));
-                        ui.label(egui::RichText::new(contract_pick(&self.sym, &self.tp.ct)).strong().color(rgb(0x00d4d4))); // the contract an order would go to
+                        let t = ct_text(ui, "", &contract_pick(&self.sym, &self.tp.ct), rgb(0x00d4d4));
+                        ui.label(t); // the contract an order would go to
+                        let atm = if self.tp.atm.is_empty() { "no ATM" } else if self.tp.atm == NO_ATM { "No ATM" } else { self.tp.atm.as_str() };
+                        ui.label(egui::RichText::new(atm).color(rgb(0xaab9d7))); // and the ATM it would use
                     }
                 }
                 if self.shared.lock().unwrap().src == "NT" {
