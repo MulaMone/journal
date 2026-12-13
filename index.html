@@ -2,6 +2,16 @@
 <html lang="en">
 <head>
 <script>window.addEventListener("keydown",function(e){var t=e.target;if(t&&t.tagName==="OPTION"&&t.parentNode&&t.parentNode.className==="cts") e.stopImmediatePropagation();},true);</script>
+<script>/* Ctrl+Q (desktop app): the same close as the title bar X on the main window, also when pressed in a popped-out window. */
+window.addEventListener("keydown",function(e){
+  var I=window.__TAURI_INTERNALS__;
+  if(!I||e.code!=="KeyQ"||!e.ctrlKey||e.shiftKey||e.altKey||e.metaKey||e.repeat) return;
+  e.preventDefault();e.stopImmediatePropagation();
+  var me="main";try{me=I.metadata.currentWindow.label;}catch(x){}
+  function shut(l){return I.invoke("plugin:window|close",{label:l});}
+  Promise.resolve(shut("main")).catch(function(){if(me!=="main") return shut(me);}).catch(function(){});
+},true);
+</script>
 <script>/* EDGE desktop title bar (custom, replaces the native Windows one) */
 (function(){
   if(!window.__EDGE_TB||!window.__TAURI_INTERNALS__) return;
@@ -5112,8 +5122,8 @@ function openSettings(){
 // row: [label, keys, desktopOnly, color] · color is a name from EDGE_KEY_COLORS (none = white)
 var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#992828","#040d1a"],exit:["#ffab00","#9a6700","#040d1a"],be:["#00d4d4","#007f7f","#040d1a"],profit:["#1b8a4a","#0f5a2f","#ffffff"],white:["#e8f0ff","#8a99b8","#040d1a"],mint:["#8ff0b4","#4a9e6e","#040d1a"]};
 var EDGE_KEYS=[
-  {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
-  {name:"App",rows:[["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Close NinjaTrader","Ctrl `",true]]},
+  {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
+  {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Close NinjaTrader","Ctrl `",true]]},
   {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"]]}
 ];
 function edgeKeysPage(body){
