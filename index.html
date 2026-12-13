@@ -22444,7 +22444,7 @@ window.addEventListener("keydown",function(e){
 // T: full panel <-> pill (what the minus and a pill click do). Not while typing or in a dropdown; it never places an order.
 window.addEventListener("keydown",function(e){
   if(e.code!=="KeyT"||e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||e.repeat||!box||!chartOn()) return;
-  var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||tn==="OPTION"||(t&&t.isContentEditable)) return;
+  var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||(tn==="SELECT"&&!box.contains(t))||tn==="OPTION"||(t&&t.isContentEditable)) return; // the panel's own boxes keep focus after a pick: T still works there
   var lk=document.getElementById("edge-lock");if((lk&&lk.style.display!=="none")||document.getElementById("edge-signin")) return;
   e.preventDefault();cfg.collapsed=!cfg.collapsed;save();layout();
 });
