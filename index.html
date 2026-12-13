@@ -554,7 +554,7 @@ html.edge-detached #topbar,html.edge-detached #tabs,html.edge-detached #m-bnav{d
 // ─── DEBUG LOG ────────────────────────────────────────────────────
 // Errors that used to be swallowed silently land here. Saved on this device (last
 // 200) until the problem is fixed; also printed to the console. Always on.
-var _ERR_KEY="edge_err_log",_edgeErrs=[],_dbgReqFail=null;
+var _ERR_KEY="edge_err_log",_edgeErrs=[],_dbgReqFail=null,_dbgHeld=[];
 function _dbgRead(raw){try{var a=JSON.parse(raw||"[]");return Array.isArray(a)?a.filter(function(x){return x&&typeof x.m==="string";}):[];}catch(x){return [];}}
 try{_edgeErrs=_dbgRead(localStorage.getItem(_ERR_KEY));}catch(x){}
 function _dbgClean(u){return String(u).replace(/[?#].*$/,"");}
@@ -577,10 +577,14 @@ function _dbgSave(){try{localStorage.setItem(_ERR_KEY,JSON.stringify(_edgeErrs))
 // key names the thing that has to start working again; _dbgOk(key) removes the line when it does.
 // No key = a one-off Edge cannot re-check (a crash, a failed order): it stays until Clear is pressed.
 // Any line that has not happened again for 24 h gets a Clear button too.
-function _dbg(e,key){
+function _dbg(e,key,held){
   try{
     if(e&&(e.name==="AbortError"||e._edgeLogged)) return;
     var msg=(e&&(e.stack||e.message))||String(e);
+    // A cut-off download is what closing or reloading Edge looks like. Log it only if Edge is still here 8 s later.
+    if(!held&&/Unexpected end of JSON input|Unexpected end of input|Unexpected EOF|update: partial page/.test(String(e&&e.message||msg))){
+      var h={k:key||""};h.t=setTimeout(function(){_dbgHeld.splice(_dbgHeld.indexOf(h),1);_dbg(e,h.k,true);},8000);_dbgHeld.push(h);return;
+    }
     // Query strings can carry API keys — keep them out of the log.
     msg=msg.replace(/((?:https?|wss?):\/\/[^\s?#)]+)[?#][^\s)]*/g,"$1").slice(0,600); // saved on the device: keep it small
     // signed out: the sign-in screen is already asking, so there is nothing to record
@@ -602,7 +606,7 @@ function _dbg(e,key){
 }
 function _dbgEntry(key){for(var i=0;i<_edgeErrs.length;i++) if(_edgeErrs[i].k===key) return _edgeErrs[i];return null;}
 function _dbgOk(key){
-  if(key) _errOkElsewhere(key);
+  if(key){_errOkElsewhere(key);_dbgHeld=_dbgHeld.filter(function(h){if(h.k!==key) return true;clearTimeout(h.t);return false;});}
   if(!key||!_edgeErrs.length||!_dbgEntry(key)) return;
   _edgeErrs=_edgeErrs.filter(function(x){return x.k!==key;});_dbgSave();
 }
@@ -919,7 +923,7 @@ function _dbgLocal(url,method,msg,key){
     function failed(){if(key&&!_dbgQuiet(url,method)) _dbgReqFail={k:key,t:Date.now()};}
     return real(input,init).then(function(r){
       // EdgeFeed answers 404 to /bars when it has no bars for that symbol (no chart open for it, or still loading): not an error
-      if(r.status===404&&url==="http://127.0.0.1:7881/bars") return r;
+      if(r.status===404&&url==="http://127.0.0.1:7881/bars"){_dbgOk(key);return r;}
       if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();_dbg("HTTP "+r.status+"  "+url+which,key);}
       else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);}
       return r;
@@ -941,10 +945,13 @@ function _dbgShow(){
   if(document.documentElement.classList.contains("edge-tb")) ov.style.top="32px"; // desktop app: start below the custom title bar
   var x=document.createElement("button");x.textContent="CLOSE";x.className="btn";x.style.cssText="position:sticky;top:0;float:right;";
   x.onclick=function(){ov.remove();};
+  var ca=document.createElement("button");ca.textContent="CLEAR ALL";ca.className="btn";ca.style.cssText="position:sticky;top:0;float:right;margin-right:8px;color:#ff4444;border-color:#ff4444;";
+  ca.onclick=function(){_edgeErrs=[];_dbgSave();_errClearRemote(_edgeRemote.slice());draw();};
   var list=document.createElement("div");list.style.cssText="font-size:11px;color:#e8f0ff;margin-top:36px;";
   function draw(){
     var all=_errAll().slice().sort(function(a,b){return b.at-a.at;});
     list.textContent=all.length?"":"No errors.";
+    ca.style.display=all.length?"":"none";
     all.forEach(function(er){
       var row=document.createElement("div");row.style.cssText="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:14px;";
       var t=document.createElement("div");t.style.cssText="white-space:pre-wrap;word-break:break-word;min-width:0;";
@@ -961,7 +968,7 @@ function _dbgShow(){
     });
   }
   draw();
-  ov.appendChild(x);ov.appendChild(list);document.body.appendChild(ov);
+  ov.appendChild(x);ov.appendChild(ca);ov.appendChild(list);document.body.appendChild(ov);
 }
 
 // ─── ONE-TIME MIGRATIONS ──────────────────────────────────────────
@@ -23156,7 +23163,7 @@ function place(buy,lim){
   }
   if(!lim){go(0);return;}
   // limit: at the last FUTURES price (this chart can be the CFD, so the price comes from EdgeFeed)
-  fetch(BASE+"/bars?sym="+s+"&n=1").then(function(r){if(!r.ok) throw new Error("b");return r.json();}).then(function(j){
+  fetch(BASE+"/bars?sym="+s+"&n=1").then(function(r){if(!r.ok){var x=new Error("b");x._edgeLogged=r.status===404;throw x;}return r.json();}).then(function(j){
     var b=j&&j.bars&&j.bars[0];if(!b||!(b[4]>0)){toast("No futures price yet",false);return;}go(b[4]);
   }).catch(function(__e){window._dbg&&_dbg(__e);toast("Limit orders need the futures price (EdgeFeed)",false);});
 }
