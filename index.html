@@ -1,6 +1,14 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<!--
+  STANDING RULE FROM MULA (the owner): EVERY CHANGE SYNCS ACROSS ALL DEVICES
+  (desktop app, browser, phone PWA) unless Mula says otherwise.
+  Any new setting, saved choice, list or status added to Edge must go to the cloud and come back,
+  not stay in localStorage only. Use the main cloud record (_uploadNow and the load code that reads
+  it back) or its own "<syncId>__name" row in edge_data (see the price alerts, rays and error log).
+  If something truly cannot sync (tied to one machine), tell Mula before building it.
+-->
 <script>window.addEventListener("keydown",function(e){var t=e.target;if(t&&t.tagName==="OPTION"&&t.parentNode&&t.parentNode.className==="cts") e.stopImmediatePropagation();},true);</script>
 <script>/* Ctrl+Q (desktop app): the same close as the title bar X on the main window, also when pressed in a popped-out window. */
 window.addEventListener("keydown",function(e){
@@ -561,11 +569,11 @@ function _dbgWhich(u){
 }
 function _dbgState(){
   try{
-    document.documentElement.classList.toggle("edge-haserr",_edgeErrs.length>0);
+    document.documentElement.classList.toggle("edge-haserr",_errAll().length>0);
     document.querySelectorAll("[data-errlog]").forEach(function(r){r._paint();});
   }catch(x){}
 }
-function _dbgSave(){try{localStorage.setItem(_ERR_KEY,JSON.stringify(_edgeErrs));}catch(x){}_dbgState();}
+function _dbgSave(){try{localStorage.setItem(_ERR_KEY,JSON.stringify(_edgeErrs));}catch(x){}_dbgState();_errSyncSoon();}
 // key names the thing that has to start working again; _dbgOk(key) removes the line when it does.
 // No key = a one-off Edge cannot re-check (a crash, a failed order): it stays until Clear is pressed.
 // Any line that has not happened again for 24 h gets a Clear button too.
@@ -579,7 +587,8 @@ function _dbg(e,key){
     if(/HTTP 401\b|sign-in required/.test(msg.split("\n")[0])&&typeof _edgeSessGet==="function"&&!_edgeSessGet()) return;
     // An error thrown right after a request failed is its knock-on effect: it clears with that request.
     var tie=false;
-    if(key===undefined&&_dbgReqFail&&Date.now()-_dbgReqFail.t<3000&&!(e&&/^(TypeError|ReferenceError|SyntaxError|RangeError)$/.test(e.name))){key=_dbgReqFail.k;tie=true;}
+    if(msg.indexOf("__errlog")>-1) return; // the log's own sync must not feed the log
+    if(key===undefined&&_dbgReqFail&&_dbgReqFail.k.indexOf("__errlog")<0&&Date.now()-_dbgReqFail.t<3000&&!(e&&/^(TypeError|ReferenceError|SyntaxError|RangeError)$/.test(e.name))){key=_dbgReqFail.k;tie=true;}
     var k=key||"",old=null;
     for(var i=_edgeErrs.length-1;i>=0;i--){
       var x=_edgeErrs[i];
@@ -593,12 +602,98 @@ function _dbg(e,key){
 }
 function _dbgEntry(key){for(var i=0;i<_edgeErrs.length;i++) if(_edgeErrs[i].k===key) return _edgeErrs[i];return null;}
 function _dbgOk(key){
+  if(key) _errOkElsewhere(key);
   if(!key||!_edgeErrs.length||!_dbgEntry(key)) return;
   _edgeErrs=_edgeErrs.filter(function(x){return x.k!==key;});_dbgSave();
 }
 // other Edge windows share the list
 window.addEventListener("storage",function(ev){if(ev.key===_ERR_KEY){_edgeErrs=_dbgRead(ev.newValue);_dbgState();}});
 document.addEventListener("DOMContentLoaded",_dbgState);
+// ── The error log on every device ──
+// Cloud row "<syncId>__errlog": each device publishes its own lines and shows everyone else's.
+// A line goes away everywhere when its device sees the thing work again, or when Clear is pressed on any device.
+var _ERR_REM="edge_err_remote",_ERR_PEND="edge_err_cleared",_edgeRemote=[],_errSyncT=null,_errBusy=false,_errAgain=false;
+try{_edgeRemote=_dbgRead(localStorage.getItem(_ERR_REM));}catch(x){}
+function _errId(x){return x.k+"|"+(x.tie?1:0)+"|"+(x.k&&!x.tie?"":x.m);}
+function _errAll(){
+  var seen={};_edgeErrs.forEach(function(x){seen[_errId(x)]=1;});
+  return _edgeErrs.concat(_edgeRemote.filter(function(x){var id=_errId(x);if(seen[id]) return false;seen[id]=1;return true;}));
+}
+function _errPend(){try{return JSON.parse(localStorage.getItem(_ERR_PEND)||"{}")||{};}catch(x){return {};}}
+function _errRemSave(){try{localStorage.setItem(_ERR_REM,JSON.stringify(_edgeRemote));}catch(x){}_dbgState();}
+// clear another device's lines: the mark carries that line's own time, so a repeat after it still shows
+function _errClearRemote(list){
+  if(!list.length) return;
+  var p=_errPend();
+  list.forEach(function(x){(p[x.dev]=p[x.dev]||{})[_errId(x)]=x.at;});
+  try{localStorage.setItem(_ERR_PEND,JSON.stringify(p));}catch(x){}
+  _edgeRemote=_edgeRemote.filter(function(x){return list.indexOf(x)<0;});
+  _errRemSave();_errSyncSoon();
+}
+// shared sources (old data, GitHub jobs, news, schedule, data files): one device seeing them work is enough
+function _errOkElsewhere(key){
+  if(_edgeRemote.length&&/^(age|gh|news|ms|data):/.test(key)) _errClearRemote(_edgeRemote.filter(function(x){return x.k===key;}));
+}
+function _errDev(){
+  var id=localStorage.getItem("edge_err_dev");
+  if(!id){id=Math.random().toString(36).slice(2,10);localStorage.setItem("edge_err_dev",id);}
+  return id;
+}
+function _errDevName(){return window._edgeDesktop?"Desktop app":(localStorage.getItem("edge_mobile_mode")==="1"?"Phone":"Browser");}
+function _errSyncSoon(){if(!_errSyncT) _errSyncT=setTimeout(function(){_errSyncT=null;_errSync();},5000);}
+function _errSync(){
+  if(window._edgeDetached||location.protocol==="file:"||navigator.onLine===false||typeof supaFetch!=="function"||!_edgeSessGet()) return;
+  if(_errBusy){_errAgain=true;return;}
+  _errBusy=true;
+  var row=getSyncId()+"__errlog",me=_errDev();
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(row)+"&select=settings").then(function(r){
+    if(!r.ok) throw new Error("__errlog read "+r.status);
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows)) throw new Error("__errlog bad read"); // never write over the cloud copy after a failed read
+    var cs=(rows.length&&rows[0].settings)||{},dev=cs.dev||{},cleared=cs.cleared||{},was=JSON.stringify(cleared),pend=_errPend();
+    var sig=function(a){return (a||[]).map(function(x){return _errId(x)+"@"+x.at;}).sort().join("\n");};
+    Object.keys(pend).forEach(function(d){
+      cleared[d]=cleared[d]||{};
+      Object.keys(pend[d]).forEach(function(id){cleared[d][id]=Math.max(cleared[d][id]||0,pend[d][id]);});
+    });
+    // lines of mine that were cleared on another device
+    var mark=cleared[me]||{},left=_edgeErrs.filter(function(x){var t=mark[_errId(x)];return !(t&&x.at<=t);});
+    if(left.length!==_edgeErrs.length){_edgeErrs=left;try{localStorage.setItem(_ERR_KEY,JSON.stringify(_edgeErrs));}catch(x){}}
+    var changed=sig((dev[me]||{}).errs)!==sig(_edgeErrs);
+    if(_edgeErrs.length) dev[me]={name:_errDevName(),at:Date.now(),errs:_edgeErrs};else delete dev[me];
+    // forget marks that have done their job
+    Object.keys(cleared).forEach(function(d){
+      var have={};((dev[d]||{}).errs||[]).forEach(function(x){have[_errId(x)]=x.at;});
+      Object.keys(cleared[d]).forEach(function(id){if(!(id in have)||have[id]>cleared[d][id]) delete cleared[d][id];});
+      if(!Object.keys(cleared[d]).length) delete cleared[d];
+    });
+    var rem=[];
+    Object.keys(dev).forEach(function(d){
+      if(d===me) return;
+      _dbgRead(JSON.stringify(dev[d].errs)).forEach(function(x){
+        var t=(cleared[d]||{})[_errId(x)];
+        if(!(t&&x.at<=t)){x.dev=d;x.name=dev[d].name;rem.push(x);}
+      });
+    });
+    _edgeRemote=rem;_errRemSave();
+    var done=function(){
+      var p=_errPend();
+      Object.keys(pend).forEach(function(d){
+        Object.keys(pend[d]).forEach(function(id){if(p[d]&&p[d][id]===pend[d][id]) delete p[d][id];});
+        if(p[d]&&!Object.keys(p[d]).length) delete p[d];
+      });
+      try{localStorage.setItem(_ERR_PEND,JSON.stringify(p));}catch(x){}
+    };
+    if(!changed&&JSON.stringify(cleared)===was){done();return;}
+    return supaFetch("POST","edge_data",{user_id:row,trades:[],levels:[],week_levels:[],settings:{dev:dev,cleared:cleared},updated_at:new Date().toISOString()}).then(function(r){if(r.ok) done();});
+  }).catch(function(){}).then(function(){_errBusy=false;if(_errAgain){_errAgain=false;_errSyncSoon();}});
+}
+window.addEventListener("storage",function(ev){if(ev.key===_ERR_REM){_edgeRemote=_dbgRead(ev.newValue);_dbgState();}});
+setTimeout(_errSync,6000);
+setInterval(function(){if(!document.hidden) _errSync();},60000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden) _errSync();});
+window.addEventListener("pageshow",function(){_errSyncSoon();}); // iOS home-screen PWAs often skip visibilitychange
 // Catch-alls: crashes, unhandled promises, files that fail to load, and every
 // failed fetch — including the ones a fallback then covers for.
 window.addEventListener("error",function(ev){
@@ -749,7 +844,7 @@ function _dbgCheckJobs(){
     }).catch(function(e){_dbg(e);return null;}).then(function(j){
       var jobs={};
       ((j&&j.workflow_runs)||[]).forEach(function(w){jobs["gh:"+w.workflow_id+":"+w.name]=1;});
-      _edgeErrs.forEach(function(x){if(x.k.indexOf("gh:")===0) jobs[x.k]=1;});
+      _errAll().forEach(function(x){if(x.k.indexOf("gh:")===0) jobs[x.k]=1;});
       Object.keys(jobs).forEach(function(key){
         var p=key.split(":"),name=p.slice(2).join(":");
         // A later good run means it recovered: only report it if the newest finished run failed.
@@ -793,7 +888,7 @@ function _dbgLocal(url,method,msg,key){
         this.addEventListener("close",function(ev){
           if(!this._edgeClosed&&ev.code!==1000) _dbgLocal(String(u),"GET","Live stream dropped  "+String(u).split("?")[0]+"  (code "+ev.code+")","ws:"+_dbgClean(u));
         });
-        this.addEventListener("message",function(){if(_edgeErrs.length) _dbgOk("ws:"+_dbgClean(u));});
+        this.addEventListener("message",function(){if(_errAll().length) _dbgOk("ws:"+_dbgClean(u));});
       }
       close(c,r){this._edgeClosed=true;if(c===undefined) super.close();else super.close(c,r);}
     };
@@ -844,15 +939,18 @@ function _dbgShow(){
   x.onclick=function(){ov.remove();};
   var list=document.createElement("div");list.style.cssText="font-size:11px;color:#e8f0ff;margin-top:36px;";
   function draw(){
-    list.textContent=_edgeErrs.length?"":"No errors.";
-    _edgeErrs.slice().reverse().forEach(function(er){
+    var all=_errAll().slice().sort(function(a,b){return b.at-a.at;});
+    list.textContent=all.length?"":"No errors.";
+    all.forEach(function(er){
       var row=document.createElement("div");row.style.cssText="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:14px;";
       var t=document.createElement("div");t.style.cssText="white-space:pre-wrap;word-break:break-word;min-width:0;";
-      t.textContent=new Date(er.at).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})+"  "+er.m+(er.n>1?"  (x"+er.n+")":"");
+      t.textContent=new Date(er.at).toLocaleString("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})+"  "+(er.dev?"["+er.name+"]  ":"")+er.m+(er.n>1?"  (x"+er.n+")":"");
       row.appendChild(t);
-      if(!er.k||Date.now()-er.at>=864e5){ // nothing to re-check, or quiet for 24 h: you can clear it
+      if(er.dev||!er.k||Date.now()-er.at>=864e5){ // nothing to re-check, or quiet for 24 h: you can clear it
         var c=document.createElement("button");c.textContent="CLEAR";c.className="btn";c.style.cssText="flex-shrink:0;font-size:10px;padding:4px 8px;";
-        c.onclick=function(){var i=_edgeErrs.indexOf(er);if(i>-1){_edgeErrs.splice(i,1);_dbgSave();}draw();};
+        c.onclick=function(){
+          if(er.dev) _errClearRemote(_edgeRemote.filter(function(x){return _errId(x)===_errId(er);}));else{var i=_edgeErrs.indexOf(er);if(i>-1){_edgeErrs.splice(i,1);_dbgSave();}_errClearRemote(_edgeRemote.filter(function(x){return _errId(x)===_errId(er);}));}
+          draw();};
         row.appendChild(c);
       }
       list.appendChild(row);
@@ -1573,15 +1671,25 @@ function _setActiveLocal(id,at){
   State.activeAccount=id;
   try{localStorage.setItem("edge_activeAccount",JSON.stringify(id));localStorage.setItem("edge_activeAccountAt",JSON.stringify(at));}catch(e){_dbg(e);}
 }
+var _activeChain=Promise.resolve(),_activeQueued=0;
 function syncActiveAccountToCloud(){
-  _activePushing=true;
-  var at=ls("activeAccountAt",0)||0;
-  var payload={user_id:getActiveSyncId(),trades:[],levels:[],week_levels:[],
-    settings:{activeAccount:State.activeAccount,activeAccountAt:at},updated_at:new Date().toISOString()};
-  return supaFetch("POST","edge_data",payload).catch(_dbg).then(function(){_activePushing=false;});
+  _activePushing=true;_activeQueued++;
+  _activeChain=_activeChain.then(function(){
+    // read first: this device may not have seen a newer account or group pick made elsewhere
+    return supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getActiveSyncId())+"&select=settings")
+    .then(function(r){if(!r.ok) throw new Error("active account read "+r.status);return r.json();})
+    .then(function(rows){
+      var c=(Array.isArray(rows)&&rows.length&&rows[0].settings)||{};
+      var st={activeAccount:State.activeAccount,activeAccountAt:ls("activeAccountAt",0)||0,activeGroup:State.activeGroup||null,activeGroupAt:ls("activeGroupAt",0)||0};
+      if(c.activeAccount&&(c.activeAccountAt||0)>st.activeAccountAt){st.activeAccount=c.activeAccount;st.activeAccountAt=c.activeAccountAt;}
+      if((c.activeGroupAt||0)>st.activeGroupAt){st.activeGroup=c.activeGroup||null;st.activeGroupAt=c.activeGroupAt;}
+      return supaFetch("POST","edge_data",{user_id:getActiveSyncId(),trades:[],levels:[],week_levels:[],settings:st,updated_at:new Date().toISOString()});
+    });
+  }).catch(_dbg).then(function(){if(!--_activeQueued) _activePushing=false;});
+  return _activeChain;
 }
 function setActiveAccount(id){
-  if(State.activeGroup) setActiveGroup(null);
+  if(State.activeGroup) setActiveGroup(null,true); // the push below carries it
   _setActiveLocal(id,Date.now());
   syncActiveAccountToCloud();
 }
@@ -1593,20 +1701,27 @@ function pullActiveAccount(cb){
     if(_activePushing){if(cb)cb(false);return;}
     var s=Array.isArray(rows)&&rows.length?rows[0].settings:null;
     var lAt=ls("activeAccountAt",0)||0;
+    // account group filter: newest pick wins, same as the account
+    var lg=ls("activeGroupAt",0)||0,cg=(s&&s.activeGroupAt)||0,grp=false;
+    if(!lg&&State.activeGroup){lg=1;localStorage.setItem("edge_activeGroupAt","1");}
+    if(cg>lg){
+      grp=(s.activeGroup||null)!==(State.activeGroup||null);
+      if(grp) setActiveGroup(s.activeGroup,true,cg);else localStorage.setItem("edge_activeGroupAt",JSON.stringify(cg));
+    }
     if(!s||!s.activeAccount){
       // no cloud value yet: seed it from this device
       if(State.activeAccount){if(!lAt) localStorage.setItem("edge_activeAccountAt",JSON.stringify(lAt=Date.now()));syncActiveAccountToCloud();}
-      if(cb)cb(false);return;
+      else if(lg>cg) syncActiveAccountToCloud();
+      if(cb)cb(grp);return;
     }
     var cAt=s.activeAccountAt||0;
     if(cAt>lAt){
       var ok=!State.accounts||!State.accounts.length||State.accounts.some(function(x){return x.id===s.activeAccount;});
-      if(ok&&s.activeAccount!==State.activeAccount){_setActiveLocal(s.activeAccount,cAt);if(cb)cb(true);return;}
+      if(ok&&s.activeAccount!==State.activeAccount){_setActiveLocal(s.activeAccount,cAt);if(lg>cg) syncActiveAccountToCloud();if(cb)cb(true);return;}
       localStorage.setItem("edge_activeAccountAt",JSON.stringify(cAt));
-    } else if(lAt>cAt){
-      syncActiveAccountToCloud(); // local is newer — re-push
     }
-    if(cb)cb(false);
+    if(lAt>cAt||lg>cg) syncActiveAccountToCloud(); // local is newer — re-push
+    if(cb)cb(grp);
   })
   .catch(function(__e){window._dbg&&_dbg(__e);if(cb)cb(false);});
 }
@@ -2344,9 +2459,11 @@ function activeGroupObj(){
   var g=(State.cg.groups||[]).find(function(x){return x.id===id;});
   return g&&groupMembers(g).length?g:null;
 }
-function setActiveGroup(id){
+function setActiveGroup(id,noPush,at){
+  try{localStorage.setItem("edge_activeGroupAt",JSON.stringify(at||Date.now()));}catch(e){_dbg(e);}
   State.activeGroup=id||null;State.logPage=0;State.expanded=null;State.logSelMode=false;State.logSel={};
   try{if(id) localStorage.setItem("edge_activeGroup",JSON.stringify(id));else localStorage.removeItem("edge_activeGroup");}catch(e){_dbg(e);}
+  if(!noPush) syncActiveAccountToCloud();
 }
 function groupMembers(g){
   var out=[];
@@ -5334,6 +5451,34 @@ function _ntSel(){
   for(var k=0;k<names.length;k++) if(_ntBal[names[k]]) return names[k];
   return names[0]||"";
 }
+// ── NinjaTrader picks on every computer (row "<syncId>__nt"). The newest pick wins. Phones have no NinjaTrader. ──
+var _ntPickBusy=false,_ntPickAgain=false,_ntPickT=null;
+function _ntPickSoon(){clearTimeout(_ntPickT);_ntPickT=setTimeout(_ntPickSync,1500);}
+function _ntPickSync(){
+  if(location.protocol==="file:"||navigator.onLine===false||isMobile()||!_edgeSessGet()) return;
+  if(_ntPickBusy){_ntPickAgain=true;return;}
+  _ntPickBusy=true;
+  var row=getSyncId()+"__nt";
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(row)+"&select=settings").then(function(r){
+    if(!r.ok) throw new Error("NinjaTrader picks read "+r.status);
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows)) throw new Error("bad NinjaTrader picks read"); // never write over the cloud copy after a failed read
+    var cs=(rows.length&&rows[0].settings)||{},out={chip:cs.chip||"",chipAt:cs.chipAt||0,panel:cs.panel||null},push=false;
+    var chip=localStorage.getItem("edge_nt_acct")||"",at=Number(localStorage.getItem("edge_nt_acct_at"))||(chip?1:0);
+    if(out.chipAt>at){localStorage.setItem("edge_nt_acct",out.chip);localStorage.setItem("edge_nt_acct_at",String(out.chipAt));renderAcctChip();}
+    else if(at>out.chipAt){out.chip=chip;out.chipAt=at;push=true;}
+    var tp=window.edgeTradePicks,mine=tp&&tp.get(),theirs=out.panel;
+    if(tp){
+      if(theirs&&theirs.ts>mine.ts) tp.set(theirs);
+      else if(mine.ts&&(!theirs||mine.ts>theirs.ts)){out.panel=mine;push=true;}
+    }
+    if(push) return supaFetch("POST","edge_data",{user_id:row,trades:[],levels:[],week_levels:[],settings:out,updated_at:new Date().toISOString()});
+  }).catch(_dbg).then(function(){_ntPickBusy=false;if(_ntPickAgain){_ntPickAgain=false;_ntPickSoon();}});
+}
+setTimeout(_ntPickSync,5000);
+setInterval(function(){if(!document.hidden) _ntPickSync();},15000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden) _ntPickSync();});
 function renderAcctChip(){
   var el=document.getElementById("topbar-acct");if(!el) return;
   if(el.querySelector(".ac-menu")) return; // dropdown open: don't rebuild it under the cursor
@@ -5351,7 +5496,7 @@ function renderAcctChip(){
       var r=document.createElement("div");
       r.className="ac-row"+(k===sel?" on":"");
       r.innerHTML=_acctEsc(_ntName[k]||k)+'<span>'+_acctFmt(_ntBal[k])+'</span>';
-      r.onclick=function(ev){ev.stopPropagation();try{localStorage.setItem("edge_nt_acct",k);}catch(x){window._dbg&&_dbg(x);}m.remove();renderAcctChip();};
+      r.onclick=function(ev){ev.stopPropagation();try{localStorage.setItem("edge_nt_acct",k);localStorage.setItem("edge_nt_acct_at",String(Date.now()));}catch(x){window._dbg&&_dbg(x);}m.remove();renderAcctChip();_ntPickSoon();};
       m.appendChild(r);
     });
     el.appendChild(m);
@@ -5494,7 +5639,7 @@ function settingsUI(host,onClose){
     var row=actionRow("Error log","Errors stay here until fixed","VIEW","var(--accent)",_dbgShow);
     var lbl=row.firstChild.firstChild,btn=row.lastChild;
     function paint(){
-      var n=_edgeErrs.length,red="#ff4444";
+      var n=_errAll().length,red="#ff4444";
       lbl.textContent="Error log";lbl.style.color=red;
       btn.style.color=n?red:"var(--accent)";btn.style.borderColor=n?red:"var(--accent)";
       btn.onmouseover=function(){btn.style.background=n?red+"22":"var(--accent)22";};
@@ -5535,7 +5680,6 @@ function settingsUI(host,onClose){
 
   // ── SYNC ──
   body.appendChild(sectionLabel("Sync"));
-  body.appendChild(toggleRow("Auto-Sync to Cloud","Push data to Supabase automatically","edge_autosync",true));
 
 }},
     {id:"disp",ic:"\u25a4",name:"Display & risk",desc:"Trade cards, session labels, max daily loss",build:function(body){
@@ -15310,7 +15454,6 @@ function expiryEvents(sym){
         chartDiv.appendChild(bar);
         // ROLL: show / hide the contract roll + expiry lines (only on symbols that have a futures contract). Remembered.
         if(["ES","NQ","DXY","CL","GC","NG","BTC","US10Y"].indexOf(sym)>-1) (function(){
-          try{window._rollOff=localStorage.getItem("edge_roll_off")==="1";}catch(e){window._dbg&&_dbg(e);window._rollOff=false;}
           var rb=h("button",{className:"btn",title:"Show / hide the contract roll and expiry lines","aria-label":"Roll lines"});
           rb.textContent=mob?"R":"ROLL";
           rb.classList.add("roll-btn");
@@ -15319,7 +15462,7 @@ function expiryEvents(sym){
             var off=!!window._rollOff;
             rb.style.background=off?"#040d1acc":"#1c0f16";rb.style.borderColor=off?"var(--border2)":"#ff4d4d";rb.style.color=off?"#5b6b85":"#ff8a8a";rb.style.textDecoration=off?"line-through":"none";
           }
-          function flipRb(){window._rollOff=!window._rollOff;try{localStorage.setItem("edge_roll_off",window._rollOff?"1":"0");}catch(e){window._dbg&&_dbg(e);}paintRb();}
+          function flipRb(){window._rollOff=!window._rollOff;paintRb();}
           rb.addEventListener("click",function(e){e.stopPropagation();flipRb();});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){rb.addEventListener(ev,function(e){e.stopPropagation();});});
           paintRb();chartDiv.appendChild(rb);
@@ -22708,7 +22851,14 @@ try{var sv=JSON.parse(localStorage.getItem(LS)||"null");if(sv){for(var k in cfg)
 function save(){try{localStorage.setItem(LS,JSON.stringify(cfg));}catch(e){window._dbg&&_dbg(e);}}
 // Desktop: account, ATM, quantity and contract are shared with the GPU chart (127.0.0.1:7882). The newest pick wins.
 var linking=false,linkAgain=false,linkDown=0;
-function touched(){cfg.ts=Date.now();save();link();}
+function touched(){cfg.ts=Date.now();save();link();window._ntPickSoon&&_ntPickSoon();}
+window.edgeTradePicks={
+  get:function(){if(!cfg.ts&&cfg.acct){cfg.ts=2;save();}return {ts:cfg.ts,acct:cfg.acct,atm:cfg.atm,qty:cfg.qty,ct:cfg.ct};},
+  set:function(g){
+    if(!accts.length||(g.acct&&accts.indexOf(g.acct)<0)||(g.atm&&g.atm!=="<none>"&&!find(g.atm))) return; // NinjaTrader not listed yet, or not on this computer
+    if(document.activeElement===qty||tkBox) return; // typing a quantity or an order ticket is open: try again next round
+    cfg.ts=g.ts;cfg.acct=g.acct;cfg.atm=g.atm;cfg.qty=g.qty;cfg.ct=g.ct;save();try{lists();layout();refreshUi();}catch(e){window._dbg&&_dbg(e);}link();}
+};
 function link(){
   if(!window._edgeDesktop) return;
   if(linking){linkAgain=true;return;}
@@ -22916,7 +23066,7 @@ function lists(){
     clearTimeout(tmo);up=true;
     atms=(rs[0]&&rs[0].atms)||[];accts=((rs[1]&&rs[1].accts)||[]).map(function(a){return a[0];});
     var sig=JSON.stringify([atms,accts,cfg.acct,cfg.atm]);
-    if(sig!==listSig){listSig=sig;if(box){fill(selA,accts,cfg.acct,"pick account");fill(selM,["<none>"].concat(atms.map(function(a){return a.n;})),cfg.atm,"pick ATM");refreshUi();}}
+    if(sig!==listSig){var first=!listSig;listSig=sig;if(box){fill(selA,accts,cfg.acct,"pick account");fill(selM,["<none>"].concat(atms.map(function(a){return a.n;})),cfg.atm,"pick ATM");refreshUi();}if(first) window._ntPickSoon&&_ntPickSoon();}
   }).catch(function(__e){window._dbg&&_dbg(__e);clearTimeout(tmo);up=false;}).then(function(){busy=false;});
 }
 
