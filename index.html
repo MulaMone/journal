@@ -5496,6 +5496,35 @@ function sessionHoliday(n,y,mo,d,mins){ // mo: 0-11
   if(n==="PRE-MKT"&&msStockHol(y)[mo+"-"+d]) return "";
   return n;
 }
+// Countdown line on holidays. Returns null on days where the normal countdown is right.
+function holidayCountdown(etNow,nowSecs){
+  if(!msHolC) return null; // unset only until the calendar code has run
+  var t=new Date(Date.UTC(etNow.getFullYear(),etNow.getMonth(),etNow.getDate())),sun=t.getUTCDay()===0;
+  if(sun) t.setUTCDate(t.getUTCDate()+1); // Sunday looks ahead to Monday
+  var y=t.getUTCFullYear(),mo=t.getUTCMonth(),d=t.getUTCDate(),h=getMarketHoliday(mo,d,y);
+  if(!h) return null;
+  var futOnly=!!msStockHol(y)[mo+"-"+d],closed=h.type==="closed",left,label;
+  // Futures reopen 6 PM Monday-Thursday holidays, so stop saying closed or halted and count to the next open.
+  var nx=new Date(Date.UTC(y,mo,d+1)),nh=getMarketHoliday(nx.getUTCMonth(),nx.getUTCDate(),nx.getUTCFullYear());
+  if(!sun&&(closed||futOnly)&&t.getUTCDay()<5&&nowSecs>=18*3600&&!(nh&&nh.type==="closed")){
+    left=86400-nowSecs+9*3600+30*60;
+    return {text:"RTH OPENS IN "+Math.floor(left/3600)+"h "+String(Math.floor(left%3600/60)).padStart(2,"0")+":"+String(left%60).padStart(2,"0"),color:"#00d4d4"};
+  }
+  // Evening before a futures-only holiday (July 3 before July 4): the holiday session opens at 6 PM, so count to its halt.
+  if(!sun&&!closed&&!futOnly&&t.getUTCDay()<5&&nowSecs>=18*3600&&nh&&msStockHol(nx.getUTCFullYear())[nx.getUTCMonth()+"-"+nx.getUTCDate()]&&nh.type!=="closed"){
+    left=86400-nowSecs+(nh.t==="1:15PM"?13*60+15:13*60)*60;
+    return {text:"HALT IN "+Math.floor(left/3600)+"h "+String(Math.floor(left%3600/60)).padStart(2,"0")+":"+String(left%60).padStart(2,"0"),color:"#ff4444"};
+  }
+  var nameLine={text:"CLOSED · "+h.name.toUpperCase(),color:"#8fadd4"};
+  if(closed) return nameLine;
+  var end=h.t==="1:15PM"?"1:15 PM":"1:00 PM",endSecs=(h.t==="1:15PM"?13*60+15:13*60)*60;
+  if(sun){ if(!futOnly||nowSecs<18*3600) return null; left=86400-nowSecs+endSecs; label="HALT IN "; }
+  else if(nowSecs>=endSecs) return h.name==="Thanksgiving"?nameLine:{text:(futOnly?"FUTURES HALTED ":"MARKET CLOSED ")+end,color:"#8fadd4"};
+  else if(!futOnly&&nowSecs<9*3600+30*60) return null;
+  else { left=endSecs-nowSecs; label=futOnly?"HALT IN ":"CLOSE IN "; }
+  var ch=Math.floor(left/3600),cm=Math.floor((left%3600)/60),cs=left%60;
+  return {text:label+(ch>0?ch+"h ":"")+(cm<10?"0":"")+cm+":"+(cs<10?"0":"")+cs,color:"#ff4444"};
+}
 // Phone: a short badge next to EDGE takes the place of the plain dot while a session is on.
 function paintPhoneSession(n){
   var logo=document.querySelector("#topbar .logo");if(!logo) return;
@@ -5593,6 +5622,8 @@ function startClock(){
     } else {
       cdEl.style.color="#8fadd4";cdEl.textContent="MARKET CLOSED 4:15 PM";
     }
+    var hc=holidayCountdown(etNow,nowSecs);
+    if(hc){cdEl.style.color=hc.color;cdEl.textContent=hc.text;}
     var nc=(dayNum>=1&&dayNum<=5)?newsCountdown(nowSecs):null;
     if(nc){cdEl.style.color=nc.color;cdEl.textContent=nc.text;}
   }
