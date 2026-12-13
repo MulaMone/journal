@@ -94,6 +94,39 @@ fn nt_link(app: tauri::AppHandle) {
     }
 }
 
+/// Is NinjaTrader running (whether or not EdgeFeed has connected)?
+#[cfg(windows)]
+fn nt_running() -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq NinjaTrader.exe", "/NH"])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .map_or(false, |o| String::from_utf8_lossy(&o.stdout).contains("NinjaTrader.exe"))
+}
+#[cfg(not(windows))]
+fn nt_running() -> bool {
+    false
+}
+
+/// Is a GPU chart started by this app still running?
+fn gpu_running() -> bool {
+    CHARTS.lock().map_or(false, |mut v| v.iter_mut().any(|c| matches!(c.try_wait(), Ok(None))))
+}
+
+/// Tells the page every 5 s how long NinjaTrader and the GPU chart have been running (-1 = closed), so its error log
+/// only reports them while they are open.
+fn proc_watch(app: tauri::AppHandle) {
+    let (mut nt, mut gpu): (Option<Instant>, Option<Instant>) = (None, None);
+    let secs = |t: Option<Instant>| t.map_or(-1, |t| t.elapsed().as_secs() as i64);
+    loop {
+        nt = if nt_running() { nt.or_else(|| Some(Instant::now())) } else { None };
+        gpu = if gpu_running() { gpu.or_else(|| Some(Instant::now())) } else { None };
+        push_to_page(&app, format!("window.__edgeProc={{nt:{},gpu:{}}};", secs(nt), secs(gpu)));
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+
 /// Where the NinjaTrader "NQ Bar History" indicator writes its export. EDGE_NT_EXPORT overrides the path.
 fn nt_export_path() -> Option<std::path::PathBuf> {
     if let Ok(p) = std::env::var("EDGE_NT_EXPORT") {
@@ -302,6 +335,10 @@ fn main() {
             {
                 let h = app.handle().clone();
                 std::thread::spawn(move || nt_bars_watch(h));
+            }
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || proc_watch(h));
             }
             let cfg = app.config().app.windows[0].clone();
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?

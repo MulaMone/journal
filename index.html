@@ -546,7 +546,7 @@ var _edgeErrs=[];
 function _dbg(e){
   try{
     var on=false;try{on=localStorage.getItem("edge_debug")==="1";}catch(x){}
-    if(!on||(e&&e.name==="AbortError")) return;
+    if(!on||(e&&(e.name==="AbortError"||e._edgeLogged))) return;
     var msg=(e&&(e.stack||e.message))||String(e);
     // Query strings can carry API keys — keep them out of the log.
     msg=msg.replace(/((?:https?|wss?):\/\/[^\s?#)]+)[?#][^\s)]*/g,"$1").slice(0,2000);
@@ -582,7 +582,7 @@ function _dbgCheckData(url,r){
       // Liquidity is judged by its newest print, everything else by when it was fetched.
       var when=key==="liquidity"?(j.rows&&j.rows.length&&j.rows[j.rows.length-1].d):(j.fetchedAt||j.generatedAt||j.updated);
       var ms=typeof when==="number"?when:Date.parse(when);
-      if(ms&&Date.now()-ms>_STALE_MAX[key]*864e5) _dbg("Stale data  "+key+"  last updated "+new Date(ms).toISOString().slice(0,10));
+      if(ms&&Date.now()-ms>_STALE_MAX[key]*864e5) _dbg((/data\/(tnx|liquidity|yields)\.json$/.test(url)?"Old backup file (live source is separate)  ":"Stale data  ")+key+"  last updated "+new Date(ms).toISOString().slice(0,10));
       if(j.errors&&Object.keys(j.errors).length) _dbg(key+" job reported: "+JSON.stringify(j.errors).slice(0,500));
     }).catch(_dbg);
   }catch(x){_dbg(x);}
@@ -606,6 +606,20 @@ function _dbgCheckJobs(){
 }
 setTimeout(_dbgCheckJobs,8000);
 setInterval(_dbgCheckJobs,36e5);
+// NinjaTrader (7881) and the GPU chart (7882) only count as failing while they are running. The desktop app
+// sets window.__edgeProc = seconds each has been up, -1 when closed. Web and phone never get it, so they stay quiet.
+// A short wait lets them finish loading. Orders sent to NinjaTrader (POST 7881) always log.
+function _dbgQuiet(url,method){
+  var m=url.match(/^(?:https?|wss?):\/\/127\.0\.0\.1:(788[12])\//);
+  if(!m||(m[1]==="7881"&&String(method||"GET").toUpperCase()==="POST")) return false;
+  var p=window.__edgeProc,nt=m[1]==="7881";
+  return !p||!((nt?p.nt:p.gpu)>=(nt?60:15));
+}
+// A local app being closed takes a few seconds to show in __edgeProc, so wait, then check again before logging.
+function _dbgLocal(url,method,msg){
+  if(!/^(?:https?|wss?):\/\/127\.0\.0\.1:788[12]\//.test(url)) return _dbg(msg);
+  if(!_dbgQuiet(url,method)) setTimeout(function(){if(!_dbgQuiet(url,method)) _dbg(msg);},8000);
+}
 // Live streams that drop (closing one on purpose is not logged).
 (function(){
   if(window.WebSocket){
@@ -614,7 +628,7 @@ setInterval(_dbgCheckJobs,36e5);
       constructor(u,p){
         super(u,p);
         this.addEventListener("close",function(ev){
-          if(!this._edgeClosed&&ev.code!==1000) _dbg("Live stream dropped  "+String(u).split("?")[0]+"  (code "+ev.code+")");
+          if(!this._edgeClosed&&ev.code!==1000) _dbgLocal(String(u),"GET","Live stream dropped  "+String(u).split("?")[0]+"  (code "+ev.code+")");
         });
       }
       close(c,r){this._edgeClosed=true;if(c===undefined) super.close();else super.close(c,r);}
@@ -625,7 +639,7 @@ setInterval(_dbgCheckJobs,36e5);
     window.EventSource=class extends ES{
       constructor(u,o){
         super(u,o);
-        this.addEventListener("error",function(){_dbg("Live stream error  "+String(u).split("?")[0]);});
+        this.addEventListener("error",function(){_dbgLocal(String(u),"GET","Live stream error  "+String(u).split("?")[0]);});
       }
     };
   }
@@ -640,7 +654,12 @@ setInterval(_dbgCheckJobs,36e5);
       else if(r.ok) _dbgCheckData(url,r);
       return r;
     },function(err){
-      if(!err||err.name!=="AbortError") _dbg("Request failed  "+url+"  "+((err&&err.message)||err));
+      // A timeout on a local app that is running means it is not answering, so that one does log.
+      var local=/^http:\/\/127\.0\.0\.1:788[12]\//.test(url),abort=!!err&&err.name==="AbortError";
+      if(!abort||local){
+        _dbgLocal(url,(init&&init.method)||(input&&input.method),"Request failed  "+url+"  "+(abort?"no answer":(err&&err.message)||err));
+        try{err._edgeLogged=true;}catch(x){}
+      }
       throw err;
     });
   };
