@@ -5334,6 +5334,7 @@ function renderTabs(){
   el.style.cssText="display:flex;height:46px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0;overflow:hidden;position:fixed;top:52px;left:0;right:0;z-index:200;";
   var tabsWrap=div("row");tabsWrap.style.cssText="gap:1px;padding:0 6px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;";
   TABS.forEach(function(t){
+    if(t.id==="openanalysis") return; // desktop: reached from the OPENING button on Home
     var tab=div("tab"+(State.tab===t.id?" active":""));
     tab.innerHTML="<span>"+t.icon+"</span> "+t.label;
     tab.addEventListener("click",function(){switchTab(t.id);});
@@ -5345,6 +5346,9 @@ function renderTabs(){
   var clkTime=div();clkTime.id="clk-time";clkTime.style.cssText="font-size:15px;font-weight:700;color:#ffffff;letter-spacing:2px;";
   var clkCd=div();clkCd.id="clk-countdown";clkCd.style.cssText="font-size:11px;font-weight:700;color:#ff4444;letter-spacing:1px;";
   clkWrap.appendChild(clkTime);clkWrap.appendChild(clkCd);
+  var sess=span();sess.id="clk-sess";
+  sess.style.cssText="display:none;align-self:center;align-items:center;gap:6px;flex-shrink:0;margin-left:8px;border:1px solid;border-radius:3px;padding:2px 8px;font-size:11px;font-weight:700;letter-spacing:1px;white-space:nowrap;";
+  el.appendChild(sess);
   el.appendChild(clkWrap);
   startClock();
 }
@@ -5474,6 +5478,22 @@ function closeMoreDrawerOutside(e){
   }
 }
 
+// Header session badge, ET: ASIA 8pm-3am, LONDON 3am-8:30am, on trading days only. Badge only — chart lines and trade-log sessions have their own hours.
+function sessionBadge(day,mins){ // day: 0=Sun..6=Sat
+  if((mins>=1200&&day<=4)||(mins<180&&day>=1&&day<=5)) return "ASIA";
+  if(mins>=180&&mins<510&&day>=1&&day<=5) return "LONDON";
+  return "";
+}
+function paintSessionBadge(day,mins){
+  var el=document.getElementById("clk-sess");if(!el) return;
+  var n=sessionBadge(day,mins);
+  if(el.getAttribute("data-s")===n) return; // repaint only on change, so the dot's blink is not restarted every second
+  el.setAttribute("data-s",n);
+  if(!n){el.style.display="none";el.textContent="";return;}
+  var line=n==="ASIA"?"#3d6bff":"#f472b6";
+  el.style.display="inline-flex";el.style.borderColor=line;el.style.background=line+"26";el.style.color=n==="ASIA"?"#8fa9ff":line;
+  el.innerHTML='<span class="dot"></span>'+n;
+}
 var _clockInterval=null;
 function startClock(){
   if(_clockInterval) clearInterval(_clockInterval);
@@ -5501,6 +5521,7 @@ function startClock(){
 
     var etNow=new Date(new Date().toLocaleString("en-US",{timeZone:"America/New_York"}));
     var dayNum=etNow.getDay();
+    paintSessionBadge(dayNum,etNow.getHours()*60+etNow.getMinutes());
 
     if(dayNum===6){
       cdEl.style.color="#ff4444";cdEl.textContent="MARKET CLOSED";
@@ -6607,7 +6628,11 @@ function homeTab(){
   var msChecked=Object.keys(State.mindsetChecks).map(function(k){return State.mindsetChecks[k];}).filter(Boolean).length;
   var msChipVal=div();msChipVal.style.cssText="font-size:19px;font-weight:700;";
   msChipVal.innerHTML='<span class="'+(msChecked===3?"g":"m")+'">'+msChecked+'</span><span style="color:var(--border3);font-size:14px"> / 3</span>';
-  g4.appendChild(makeChip("MINDSET",msChipVal,"","checked"));
+  var _msChip=makeChip("MINDSET",msChipVal,"","checked");_msChip.style.position="relative";
+  var _ob=document.createElement("button");_ob.textContent="OPENING";_ob.setAttribute("aria-label","Open the Opening Analysis page");
+  _ob.style.cssText="position:absolute;top:8px;right:8px;font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;color:#00d4d4;background:#00d4d415;border:1px solid #00d4d4;border-radius:4px;padding:0 9px;height:28px;cursor:pointer;";
+  _ob.addEventListener("click",function(e){e.stopPropagation();switchTab("openanalysis");});
+  _msChip.appendChild(_ob);g4.appendChild(_msChip);
   el.appendChild(g4);
 
   // Equity + Levels
