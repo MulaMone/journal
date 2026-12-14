@@ -11719,7 +11719,7 @@ function rangeChartTab(){
     try{chart.timeScale().subscribeVisibleLogicalRangeChange(ovTags);}catch(e){window._dbg&&_dbg(e);}
     laneAttach();ovRounds(250,1500);k1Attach();
   }
-  // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, hidden when off screen
+  // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen; their price lines only while on screen
   var k1Base=null,k1Px=null,k1Sw={}; // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
   function k1Load(){rangeFetchBig().then(function(rows){if(gone()||!rows.length)return;rangeStoreBig(rows);k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
   function k1Calc(){
@@ -11751,7 +11751,7 @@ function rangeChartTab(){
   }
   function k1Attach(){
     function spots(H,h){ // y of each box: on its price, held inside the pane (above the timer strip), never on top of each other
-      var lo=h/2,hi=H-h/2-26,o=k1Px.map(function(k){var y=series.priceToCoordinate(k.p);return y==null||y<0||y>H?null:{k:k,y:Math.max(lo,Math.min(hi,y))};}).filter(Boolean).sort(function(a,b){return a.k.p-b.k.p;});
+      var lo=h/2,hi=H-h/2-26,o=k1Px.map(function(k){var y=series.priceToCoordinate(k.p);return y==null?null:{k:k,y:Math.max(lo,Math.min(hi,y))};}).filter(Boolean).sort(function(a,b){return a.k.p-b.k.p;});
       if(o.length===2&&o[0].y-o[1].y<h+1){if(o[1].y+h+1<=hi)o[0].y=o[1].y+h+1;else o[1].y=o[0].y-h-1;}
       return o;
     }
@@ -11767,6 +11767,13 @@ function rangeChartTab(){
         var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,h=17;
         ctx.save();ctx.font="12px "+chart.options().layout.fontFamily;ctx.textBaseline="middle";
         var at=spots(H,h);
+        var L=!axis&&RB.length?chart.timeScale().timeToCoordinate(RB[RB.length-1].time):null;
+        if(L!=null&&L<=W){ // price line: dashed, from the newest bar forward, like the 1k chart's
+          ctx.lineWidth=1;ctx.setLineDash([4,4]);
+          k1Px.forEach(function(k){var y=series.priceToCoordinate(k.p);if(y==null||y<0||y>H)return;
+            ctx.strokeStyle=k.c;ctx.beginPath();ctx.moveTo(Math.max(L,0),Math.round(y)+0.5);ctx.lineTo(W,Math.round(y)+0.5);ctx.stroke();});
+          ctx.setLineDash([]);
+        }
         // never hide and re-show a tag on a redraw: that restarts its animation (every mouse move redraws)
         if(!axis)for(var x=at.length;x<tags.length;x++)tags[x].style.display="none";
         at.forEach(function(s,n){
