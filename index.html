@@ -12423,7 +12423,7 @@ function chartTab(){
   }
   // Mobile: prev-level toggles (PQ / PM / PY / PW) sit in the "#" slot next to INTRADAY (left:100px) — that slot is empty outside NQ intraday mode.
   var prevWrap=div();prevWrap.style.cssText="position:absolute;left:100px;top:8px;z-index:6;display:flex;gap:4px;";
-  var addPrevBtn=function(b){(useWheels?prevWrap:fvgBox).appendChild(b);};
+  var addPrevBtn=function(b){if(useWheels)prevWrap.appendChild(b);else fvgBox.insertBefore(b,fvgBtn);}; // desktop: PQ / PM / PY / PW sit left of FVG, as on mobile
   // PQ toggle (daily only): show / hide the previous-quarter H / L / C lines. Series are collected in pqSeries by the PQ block below.
   var showPq=State.chart_show_pq!==false,pqSeries=[];
   if(tf==="1d"&&!eodOnly){
