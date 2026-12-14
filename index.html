@@ -10673,7 +10673,7 @@ function tmbLegendKey(chartDiv,btn){
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
     var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
     left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k</div>'
-      +row(ln("#ffffff"),"14","White","1k chart\'s 14 EMA")
+      +row(ln("#ffffff"),"13","White","1k chart\'s 13 EMA")
       +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA"));
     var pair='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#c4b5fd" opacity=".55"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#c4b5fd" opacity=".55"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
     var dash='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
@@ -11757,7 +11757,7 @@ function rangeChartTab(){
     var f=cloudRows[0].id;
     var src=ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),bars=rangeAgg(src,1000);
     k1Sw=k1Swings(src,bars);
-    k1Px=[[14,"#ffffff","#c4b5fd"],[50,"#7e22ce","#7e22ce"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1],l:e[2]};});
+    k1Px=[[13,"#ffffff","#c4b5fd"],[50,"#7e22ce","#7e22ce"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1],l:e[2]};});
   }
   // The 1k chart's swings (same rules as swing1k), each placed on the 400R bar that made it. Those are always 250 pt comets:
   // strength 1 (newest high and newest low only, unbroken, not yet strength 2) colours the tail, strength 2 colours tail and glow.
@@ -11951,7 +11951,7 @@ function rangeChartTab(){
   function ovRefresh(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
-    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#7e22ce",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
+    if(is1k){[["e14",13],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===13?"#ffffff":"#7e22ce",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
     k1Calc();
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
     for(i=0;i<n;i++){
