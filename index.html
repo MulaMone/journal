@@ -10652,10 +10652,16 @@ function tmbLegendKey(chartDiv,btn){
       +row(stop,"","Stop line","dashed, same color, also an entry level",true)
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
-    var ln=function(c){return '<svg width="18" height="20" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="8" x2="14" y2="8" stroke="'+c+'" stroke-width="2.5"/></svg>';};
-    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k EMA</div>'
+    var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
+    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k</div>'
       +row(ln("#ffffff"),"14","White","1k chart\'s 14 EMA")
-      +row(ln("#ff8c00"),"50","Orange","1k chart\'s 50 EMA",true));
+      +row(ln("#ff8c00"),"50","Orange","1k chart\'s 50 EMA"));
+    var comet='<svg width="64" height="20" viewBox="-10 0 64 20" style="flex:none"><polygon points="4,2 34,7 31,15" fill="#c4b5fd" opacity=".55"/><circle cx="33" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="33.0,5.0 34.5,9.0 38.7,9.1 35.4,11.8 36.5,15.9 33.0,13.5 29.5,15.9 30.6,11.8 27.3,9.1 31.5,9.0" fill="#ffc400"/></svg>';
+    var steps='<svg width="64" height="20" viewBox="-10 0 64 20" style="flex:none"><rect x="11" y="11" width="6" height="8" fill="#c4b5fd"/><rect x="19" y="6" width="6" height="13" fill="#c4b5fd"/><rect x="27" y="1" width="6" height="18" fill="#c4b5fd"/></svg>';
+    left.insertAdjacentHTML("beforeend",""
+      +row(comet,"S1","Lavender","tail = 1k swing, strength 1")
+      +row(steps,"S2","Stairs","1k swing, strength 2",true)
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Shows after the 1k bars close.</div>');
     card.appendChild(left);card.appendChild(tmbSwingsColumn());
     card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
@@ -11712,13 +11718,32 @@ function rangeChartTab(){
     laneAttach();ovRounds(250,1500);k1Attach();
   }
   // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen
-  var k1Base=null,k1Px=null;
+  var k1Base=null,k1Px=null,k1Sw={}; // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1) or 2 (1k strength 2)
   function k1Load(){rangeFetchBig().then(function(rows){if(gone()||!rows.length)return;rangeStoreBig(rows);k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
   function k1Calc(){
     if(!k1Base||!cloudRows.length)return;
     var f=cloudRows[0].id;
-    var bars=rangeAgg(ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),1000);
+    var src=ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),bars=rangeAgg(src,1000);
+    k1Sw=k1Swings(src,bars);
     k1Px=[[14,"#ffffff"],[50,"#ff8c00"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1]};});
+  }
+  // The 1k chart's swings (same rules as swing1k), each placed on the 400R bar that made it. Those are always 250 pt comets:
+  // strength 1 (newest high and newest low only, unbroken, not yet strength 2) colours the tail, strength 2 adds stairs.
+  function k1Swings(src,bars){
+    var ab=bars.map(function(c){return {high:c.h,low:c.l,done:c.done};}),one=ntSwing(ab,1,0.125),two=ntSwing(ab,2,0.125),at={},out={};
+    src.forEach(function(r,i){at[r.id]=i;});
+    function row(j){return j<bars.length?at[String(bars[j].id).slice(1).split("_")[0]]:src.length-1;} // source row where 1k bar j opened
+    function put(j,hi,s){
+      var v=hi?bars[j].h:bars[j].l,i=row(j),end=row(j+1);
+      for(;i<=end&&i<src.length;i++)if(Math.abs((hi?+src[i].h:+src[i].l)-v)<0.13){var k=idIdx[src[i].id];if(k!==undefined&&RB[k])out[RB[k].time+(hi?"h":"l")]=s;return;}
+    }
+    [[one.ph,two.ph,true],[one.pl,two.pl,false]].forEach(function(g){
+      g[1].forEach(function(j){put(j,g[2],2);});
+      var k=g[0][g[0].length-1],hi=g[2];if(k===undefined||g[1].indexOf(k)>=0)return;
+      var v=hi?bars[k].h:bars[k].l;for(var j=k+1;j<bars.length;j++)if(hi?bars[j].h>v+0.125:bars[j].l<v-0.125)return;
+      put(k,hi,1);
+    });
+    return out;
   }
   function k1Attach(){
     function spots(H,h){ // y of each box: on its price, held inside the pane (above the timer strip), never on top of each other
@@ -11946,15 +11971,16 @@ function rangeChartTab(){
         });
         cometTop.forEach(function(d){ // comets: streaks = possible 250 pt swing, long tail + white star = confirmed
           var x=ts.timeToCoordinate(d.t),y=series.priceToCoordinate(d.v);if(x==null||y==null||x<-20||x>W+80)return;
-          y+=d.hi?-18:18;var c=d.hi?"#ff2a2a":"#1fe05a",M=1.1,a=Math.atan2(d.hi?-0.5:0.5,-1),ux=Math.cos(a),uy=Math.sin(a);
+          var k1=k1Sw[d.t+(d.hi?"h":"l")],py=y;y+=d.hi?-18:18;var c=d.hi?"#ff2a2a":"#1fe05a",M=1.1,a=Math.atan2(d.hi?-0.5:0.5,-1),ux=Math.cos(a),uy=Math.sin(a);
           function at(l,s){return [x+(ux*l-uy*s)*M,y+(uy*l+ux*s)*M];}
           if(d.poss){
             [[-7,26,0.6],[0,40,1],[7,26,0.6]].forEach(function(s){var p=at(9,s[0]),e=at(s[1],s[0]);ctx.globalAlpha=s[2];ctx.strokeStyle=c;ctx.lineWidth=2*M;ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(e[0],e[1]);ctx.stroke();});ctx.globalAlpha=1;
           }else{
-            [[10,58,0.22],[6,40,0.4]].forEach(function(s){var p=at(0,s[0]),m=at(s[1],0),e=at(0,-s[0]);ctx.globalAlpha=s[2];ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(m[0],m[1]);ctx.lineTo(e[0],e[1]);ctx.closePath();ctx.fill();});ctx.globalAlpha=1;
+            [[10,58,0.22],[6,40,0.4]].forEach(function(s){var p=at(0,s[0]),m=at(s[1],0),e=at(0,-s[0]);ctx.globalAlpha=s[2];ctx.fillStyle=k1===1?"#c4b5fd":c;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(m[0],m[1]);ctx.lineTo(e[0],e[1]);ctx.closePath();ctx.fill();});ctx.globalAlpha=1;
           }
           disc(x,y,d.poss?15:15*M,c,0.2);disc(x,y,d.poss?10:11*M,c,0.35);star(x,y,d.poss?9:10*M,d.poss?c:d.kind===2?"#ffc400":"#ffffff");
           if(d.kind===1)ring(x,y,15,"#ffc400",2);
+          if(k1===2){var base=d.hi?py-34:py+52;ctx.fillStyle="#c4b5fd";[8,13,18].forEach(function(h,i){ctx.fillRect(x-11+i*8,base-h,6,h);});} // 1k strength 2 stairs
         });
         ctx.restore();
       });}};}}];}});
