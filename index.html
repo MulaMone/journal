@@ -11814,7 +11814,9 @@ function rangeChartTab(){
   function swing1k(){
     var n=RB.length,two=ntSwing(RB,2,0.125),one=ntSwing(RB,1,0.125),rc=[];
     function segs(h){return runsOf(h).map(function(r){return {a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v};});}
-    ovLanes(segs(two.hp),"#ff4444",OV.hi,2);ovLanes(segs(two.lp),"#00e676",OV.lo,2);
+    // EXTEND: every strength 2 line keeps running until price hits it (off: only the latest of each, as before)
+    function ran(ks,hi){return ks.map(function(k){var v=hi?RB[k].high:RB[k].low,e=n-1;for(var j=k+1;j<n;j++)if(hi?RB[j].high>=v:RB[j].low<=v){e=j;break;}return {a:k,b:e,v:v};});}
+    ovLanes(swingExt?ran(two.ph,true):segs(two.hp),"#ff4444",OV.hi,2);ovLanes(swingExt?ran(two.pl,false):segs(two.lp),"#00e676",OV.lo,2);
     [[one.ph,two.ph,true],[one.pl,two.pl,false]].forEach(function(g){
       var k=g[0][g[0].length-1],hi=g[2];if(k===undefined||g[1].indexOf(k)>=0)return;
       var v=hi?RB[k].high:RB[k].low;for(var j=k+1;j<n;j++)if(hi?RB[j].high>v+0.125:RB[j].low<v-0.125)return;
@@ -12018,7 +12020,7 @@ function rangeChartTab(){
     var nb=h("button",{className:"btn"});nb.textContent="#";nb.title=hideNums?"Show round numbers":"Hide round numbers";
     function sty3(){nb.style.cssText=bs+(hideNums?"border-color:var(--border2);color:var(--text3);background:#040d1acc;":"border-color:var(--accent);color:var(--accent);background:#040d1acc;");}
     sty3();nb.addEventListener("click",function(){hideNums=!hideNums;State.range_hide_nums=hideNums;sty3();nb.title=hideNums?"Show round numbers":"Hide round numbers";numLines.forEach(function(l){l.applyOptions({lineVisible:!hideNums,axisLabelVisible:!hideNums&&!l._big});});});
-    box.appendChild(nb);box.appendChild(fb);if(!is1k)box.appendChild(xb);
+    box.appendChild(nb);box.appendChild(fb);box.appendChild(xb);
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
