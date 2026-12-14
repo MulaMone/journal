@@ -12058,7 +12058,7 @@ function rangeChartTab(){
     [bB,bP,bC].forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
     function clkPaint(){var d=Math.max(0,Math.floor(Date.now()/1000)-lastRawT),L=RB[RB.length-1];clk.style.display=(!L||Date.now()-chgAt>600000)?"none":"flex";if(!L)return;
       var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bF.style.width=(tk*100/full)+"%";bP.textContent=pc+"%";
-      bC.textContent=is1k&&d>=86400?Math.floor(d/86400)+"d "+Math.floor(d%86400/3600)+"h":("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
+      bC.textContent=is1k&&d>=86400?Math.floor(d/86400)+"d "+Math.floor(d%86400/3600)+"h "+Math.floor(d%3600/60)+"m "+(d%60)+"s":("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
     // header label: green LIVE while bars come from NinjaTrader (directly, or through the cloud), blue LIVE from TradingView minutes, otherwise the delayed feed
     var liveAt=0;
     function livePaint(src){
