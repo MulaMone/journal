@@ -10651,6 +10651,17 @@ function edge1kBtn(b,on){
   [4,7,10].forEach(function(h,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+h+"px;background:"+c+";animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";e.appendChild(r);});
   b.appendChild(e);b.appendChild(document.createTextNode("1k"));
 }
+function vtxSprite(){ // tilted two-tone vortex, drawn once
+  var S=4,R=20,c=document.createElement("canvas");c.width=c.height=2*R*S;var g=c.getContext("2d");g.scale(S,S);g.translate(R,R);
+  var gl=g.createRadialGradient(0,0,0,0,0,R);gl.addColorStop(0,"rgba(150,110,255,0.55)");gl.addColorStop(0.55,"rgba(150,110,255,0.3)");gl.addColorStop(1,"rgba(150,110,255,0)");
+  g.fillStyle=gl;g.fillRect(-R,-R,2*R,2*R);
+  var ta=-28*Math.PI/180,cs=Math.cos(ta),sn=Math.sin(ta);
+  function arms(rmax,w0,w1,rgb){for(var k=0;k<2;k++)for(var i=0;i<40;i++){var f=i/39,t=f*4+k*Math.PI,r=2+f*(rmax-2),x=r*Math.cos(t),y=r*Math.sin(t)*0.45;
+    g.fillStyle="rgba("+rgb+","+(1-0.45*f)+")";g.beginPath();g.arc(x*cs-y*sn,x*sn+y*cs,w0+(w1-w0)*f,0,2*Math.PI);g.fill();}}
+  arms(19,2,0.6,"196,181,253");arms(12,0.9,0.4,"255,255,255");
+  g.fillStyle="#fff";g.beginPath();g.arc(0,0,3,0,2*Math.PI);g.fill();
+  return c;
+}
 function tmbLegendKey(chartDiv,btn){
   var card=null,block=null,chk=0;
   var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render
@@ -10674,7 +10685,8 @@ function tmbLegendKey(chartDiv,btn){
     var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
     left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k</div>'
       +row(ln("#ffffff"),"13","White","1k chart\'s 13 EMA")
-      +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA"));
+      +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA")
+      +row('<span style="width:64px;flex:none;display:flex;justify-content:center"><img alt="" src="'+vtxSprite().toDataURL()+'" width="27" height="27" style="margin:-4px 0"></span>',"S5","Galaxy","1k chart\'s strength 5 swing"));
     var pair='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#c4b5fd" opacity=".55"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#c4b5fd" opacity=".55"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
     var dash='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
     var whole='<svg width="64" height="20" viewBox="-10 0 64 20" style="flex:none"><polygon points="4,2 34,7 31,15" fill="#c4b5fd" opacity=".55"/><circle cx="33" cy="11" r="8" fill="#c4b5fd" opacity=".55"/><polygon points="33.0,5.0 34.5,9.0 38.7,9.1 35.4,11.8 36.5,15.9 33.0,13.5 29.5,15.9 30.6,11.8 27.3,9.1 31.5,9.0" fill="#ffc400"/></svg>';
@@ -11884,17 +11896,6 @@ function rangeChartTab(){
   }
   // Swing lines are painted by one layer. As a chart series each (hundreds with EXTEND on) every one re-indexed all the bars: seconds per tap.
   var lanePools=[],laneRepaint=null,vtxMarks=[],vtxImg=null; // vtx: 1k strength 5 swings
-  function vtxSprite(){ // tilted two-tone vortex, drawn once
-    var S=4,R=20,c=document.createElement("canvas");c.width=c.height=2*R*S;var g=c.getContext("2d");g.scale(S,S);g.translate(R,R);
-    var gl=g.createRadialGradient(0,0,0,0,0,R);gl.addColorStop(0,"rgba(150,110,255,0.55)");gl.addColorStop(0.55,"rgba(150,110,255,0.3)");gl.addColorStop(1,"rgba(150,110,255,0)");
-    g.fillStyle=gl;g.fillRect(-R,-R,2*R,2*R);
-    var ta=-28*Math.PI/180,cs=Math.cos(ta),sn=Math.sin(ta);
-    function arms(rmax,w0,w1,rgb){for(var k=0;k<2;k++)for(var i=0;i<40;i++){var f=i/39,t=f*4+k*Math.PI,r=2+f*(rmax-2),x=r*Math.cos(t),y=r*Math.sin(t)*0.45;
-      g.fillStyle="rgba("+rgb+","+(1-0.45*f)+")";g.beginPath();g.arc(x*cs-y*sn,x*sn+y*cs,w0+(w1-w0)*f,0,2*Math.PI);g.fill();}}
-    arms(19,2,0.6,"196,181,253");arms(12,0.9,0.4,"255,255,255");
-    g.fillStyle="#fff";g.beginPath();g.arc(0,0,3,0,2*Math.PI);g.fill();
-    return c;
-  }
   function ovLanes(segs,color,pool,w){
     if(lanePools.indexOf(pool)<0)lanePools.push(pool);
     pool.color=color;pool.w=w||2;pool.segs=segs.filter(function(g){return g.b>g.a;}).map(function(g){return {a:RB[g.a].time,b:RB[g.b].time,v:g.v};});
