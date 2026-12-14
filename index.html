@@ -703,7 +703,7 @@ window.addEventListener("pageshow",function(){_errSyncSoon();}); // iOS home-scr
 window.addEventListener("error",function(ev){
   var el=ev.target;
   if(el&&el!==window&&(el.src||el.href)) _dbg("Failed to load "+(el.src||el.href),"load:"+_dbgClean(el.src||el.href));
-  else if(ev.message) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
+  else if(ev.message&&ev.message.indexOf("ResizeObserver loop")!==0) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
 },true);
 document.addEventListener("load",function(ev){var el=ev.target,u=el&&(el.src||el.href);if(u&&_edgeErrs.length) _dbgOk("load:"+_dbgClean(u));},true);
 window.addEventListener("unhandledrejection",function(ev){_dbg(ev.reason||"Unhandled promise rejection");});
@@ -10326,7 +10326,7 @@ function oandaFeedOpen(){
           if(!ln) return;
           var m;try{m=JSON.parse(ln);}catch(e){window._dbg&&_dbg(e);return;}
           f.lastMsg=Date.now();f.fail=0;
-          if(_edgeErrs.length) _dbgOk("oanda:stream");
+          if(_edgeErrs.length){_dbgOk("oanda:stream");_edgeErrs.map(function(x){return x.k;}).forEach(function(k){if(/^req:GET \S+\/(oanda-stream|pricing\/stream)(\s|$)/.test(k)) _dbgOk(k);});} // either route working clears both
           if(!f.got){f.got=true;try{localStorage.setItem("edge_oanda_stream_mode",JSON.stringify(f.proxy?"proxy":"direct"));}catch(e){_dbg(e);}}
           if(m.type==="PRICE"&&m.tradeable!==false&&m.bids&&m.asks&&m.bids.length&&m.asks.length&&m.time)
             oandaCacheTick(m.instrument,(parseFloat(m.bids[0].price)+parseFloat(m.asks[0].price))/2,Date.parse(m.time.slice(0,19)+"Z"));
@@ -11431,7 +11431,7 @@ function rangeChartTab(){
     ntBusy=true;
     var ac=new AbortController(),to=setTimeout(function(){ac.abort();},3000);
     fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(ntOn&&ntGen!=null?ntRows[ntRows.length-1].t:0),{signal:ac.signal,cache:"no-store"})
-      .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
+      .then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();})
       .then(function(j){
         if(gone())return;
         if(!j.bars||!j.bars.length)return Promise.reject("empty");
