@@ -10602,6 +10602,15 @@ function tmbSwingsColumn(){
  return N;
 }
 // TMB legend: hover the 400R button (desktop) to see what T / M / B and the stop line mean. Card is fixed under the button and removed on leave or re-render.
+// 1k timeframe button: lavender outline; selected adds three rising range bars (no solid fill)
+function edge1kBtn(b,on){
+  var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="1k";if(!on)return;
+  if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}";document.head.appendChild(st);}
+  b.style.fontWeight="700";b.textContent="";
+  var e=document.createElement("span");e.style.cssText="display:inline-flex;align-items:flex-end;gap:1px;height:10px;margin-right:6px;";
+  [4,7,10].forEach(function(h,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+h+"px;background:"+c+";animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";e.appendChild(r);});
+  b.appendChild(e);b.appendChild(document.createTextNode("1k"));
+}
 function tmbLegendHover(btn){
   var card=null,chk=0;
   var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render while hovering
@@ -11092,10 +11101,11 @@ function rangeChartTab(){
   });
   var sp=h("span");sp.style.cssText="width:1px;background:var(--border);margin:0 6px;align-self:stretch;";if(!useWheels)ctrl.appendChild(sp);
   (useWheels?[]:["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"]).forEach(function(t){
-    var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t==="1000R"?"1000":t;
-    b.style.cssText=/R$/.test(t)?"border-color:#00e676;color:#00e676;padding:6px 10px;"+(t==="1000R"&&is1k?"background:#00e67622;font-weight:700;":""):"border-color:var(--red);color:var(--red);padding:6px 10px;";
+    var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t;
+    b.style.cssText=/R$/.test(t)?"border-color:#00e676;color:#00e676;padding:6px 10px;":"border-color:var(--red);color:var(--red);padding:6px 10px;";
+    if(t==="1000R")edge1kBtn(b,is1k);
     b.addEventListener("click",function(){_chartKeepView=null;if(["2m","5m","30m","1h"].indexOf(t)<0)setIntraday(false);State.chart_interval=t;render();});
-    if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";tmbLegendHover(b);}
+    if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";if(!is1k)tmbLegendHover(b);}
     ctrl.appendChild(b);
   });
   if(!useWheels){
@@ -11110,7 +11120,7 @@ function rangeChartTab(){
   var chartDiv=div();chartDiv.id="chart-canvas-anchor";
   chartDiv.style.cssText="width:100%;height:calc(100vh - 260px);min-height:"+(window.innerHeight<800?260:500)+"px;border:1px solid var(--border2);border-radius:4px;background:#040d1a;position:relative;box-shadow:0 0 0 1px #00000080,0 4px 16px #00000040;";
   el.appendChild(chartDiv);
-  var sym="NQ",tf=is1k?"1000R":"400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="1000R"?"1000":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
+  var sym="NQ",tf=is1k?"1000R":"400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="1000R"?"1k":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
   var SYMS=[{l:"ES",n:"E-mini S&P 500"},{l:"NQ",n:"E-mini Nasdaq"},{l:"DXY",n:"US Dollar Index"},{l:"CL",n:"Crude Oil"},{l:"GC",n:"Gold"},{l:"NG",n:"Natural Gas"},{l:"BTC",n:"Bitcoin"}];
   var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"];
   { // chart fills the screen below the header (no trades list on 400R): phone = down to the wheels, desktop = to the bottom edge
@@ -11193,9 +11203,9 @@ function rangeChartTab(){
           var diff=i-p,dist=Math.abs(diff),on=dist<0.5;
           d.style.opacity=Math.max(0.12,1-dist*0.55);
           d.style.transform="perspective(260px) rotateX("+(-diff*38)+"deg) scale("+Math.max(0.7,1-dist*0.14)+")";
-          d.style.color=on?col:"#8da0ba";
+          var k1=d.textContent==="1k";d.style.color=k1?"#c4b5fd":on?col:"#8da0ba";
           d.style.fontWeight=on?"700":"400";
-          d.style.textShadow=on?"0 0 8px "+col+"88":"none";
+          d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
         });
       }
       w.addEventListener("scroll",function(){
@@ -11311,9 +11321,9 @@ function rangeChartTab(){
       mir.rows.forEach(function(d,i){
         var dist=Math.abs(i-pos),on=dist<0.5;
         d.style.opacity=Math.max(0.15,1-dist*0.5);
-        d.style.color=on?col:"rgba(235,240,250,.5)";
+        var k1=d.textContent==="1k";d.style.color=k1?"#c4b5fd":on?col:"rgba(235,240,250,.5)";
         d.style.fontWeight=on?"600":"400";
-        d.style.textShadow=on?"0 0 8px "+col+"88":"none";
+        d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
       });
       mir.back.style.opacity="1";
       clearTimeout(mirHide);
@@ -11586,6 +11596,18 @@ function rangeChartTab(){
     }
     fvgD.sort(function(x,y){return x.end-y.end;});fvgD=fvgD.slice(-5);
   }
+  function emaFwdAttach(){ // 1000 pt EMA price lines: from the newest bar forward only
+    series.attachPrimitive({paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
+      if(!OV||!RB.length)return;
+      target.useMediaCoordinateSpace(function(sc){
+        var ctx=sc.context,W=sc.mediaSize.width,x=chart.timeScale().timeToCoordinate(RB[RB.length-1].time);if(x==null||x>W)return;
+        ctx.save();ctx.lineWidth=1;ctx.setLineDash([4,4]);
+        ["e14","e50"].forEach(function(k){var p=OV.pl[k];if(!p)return;var y=series.priceToCoordinate(p.options().price);if(y==null)return;
+          ctx.strokeStyle=p.options().color;ctx.beginPath();ctx.moveTo(Math.max(x,0),Math.round(y)+0.5);ctx.lineTo(W,Math.round(y)+0.5);ctx.stroke();});
+        ctx.restore();
+      });
+    }};}}];},updateAllViews:function(){}});
+  }
   function fvgAttach(){
     series.attachPrimitive({
       attached:function(param){fvgRepaint=param.requestUpdate;},detached:function(){fvgRepaint=null;},
@@ -11636,7 +11658,7 @@ function rangeChartTab(){
     });
   }
   function ovInit(){
-    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};fvgAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
+    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};fvgAttach();emaFwdAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
     fvgAttach();sessAttach();
     OV={e14:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
@@ -11733,7 +11755,7 @@ function rangeChartTab(){
     it.sort(function(a,b){return a.y-b.y;});var prev=-1e9;
     it.forEach(function(o){var y=Math.max(o.y,prev+14);prev=y;var w=o.d.offsetWidth,tx=Math.min(x+6,pw-w-2);var L2=Math.max(2,tx)+"px",T2=(y-7)+"px";if(o.d.style.left!==L2)o.d.style.left=L2;if(o.d.style.top!==T2)o.d.style.top=T2;});
   }
-  // 1000 pt swing lines: strength 2 (red highs, green lows, ended like the 400R ones), plus in blue the newest strength 1 while it is unbroken and not yet strength 2
+  // 1000 pt swing lines: strength 2 (red highs, green lows, ended like the 400R ones), plus in violet the newest strength 1 while it is unbroken and not yet strength 2
   function swing1k(){
     var n=RB.length,two=ntSwing(RB,2,0.125),one=ntSwing(RB,1,0.125),rc=[];
     function segs(h){return runsOf(h).map(function(r){return {a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v};});}
@@ -11743,12 +11765,12 @@ function rangeChartTab(){
       var v=hi?RB[k].high:RB[k].low;for(var j=k+1;j<n;j++)if(hi?RB[j].high>v+0.125:RB[j].low<v-0.125)return;
       rc.push({a:k,b:n-1,v:v});
     });
-    ovLanes(rc,"#4d8dff",OV.rc,2);
+    ovLanes(rc,"#8b5cf6",OV.rc,2);
   }
   function ovRefresh(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
-    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#ff8c00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
+    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#ff8c00",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
     for(i=0;i<n;i++){
       if(e14[i]!=null)d14.push({time:RB[i].time,value:e14[i]});
@@ -12070,7 +12092,8 @@ function rangeChartTab(){
     [bB,bP,bC].forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
     function clkPaint(){var d=Math.max(0,Math.floor(Date.now()/1000)-lastRawT),L=RB[RB.length-1];clk.style.display=(!L||Date.now()-chgAt>600000)?"none":"flex";if(!L)return;
       var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bF.style.width=(tk*100/full)+"%";bP.textContent=pc+"%";
-      bC.textContent=is1k&&d>=86400?Math.floor(d/86400)+"d "+Math.floor(d%86400/3600)+"h "+Math.floor(d%3600/60)+"m "+(d%60)+"s":("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
+      if(is1k&&d>=86400)bC.innerHTML='<span style="color:#fff">'+Math.floor(d/86400)+"d</span> "+Math.floor(d%86400/3600)+"h "+Math.floor(d%3600/60)+'m <span style="color:#fff">'+(d%60)+"s</span>";
+      else bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
     // header label: green LIVE while bars come from NinjaTrader (directly, or through the cloud), blue LIVE from TradingView minutes, otherwise the delayed feed
     var liveAt=0;
     function livePaint(src){
@@ -12317,7 +12340,7 @@ function chartTab(){
   var monthlyOk=eodOnly||sym==="CL"||sym==="DXY"||sym==="BTC"||sym==="NG"; // 1M / 1Y exist on US10Y, Oil, NG, DXY and BTC only
   if(!monthlyOk&&(tf==="1m"||tf==="1y")) tf="1d";
   if(sym==="BTC"&&tf==="1y") tf="1m"; // BTC has monthly but no yearly
-  var TF_LBL=function(t){return t==="1000R"?"1000":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;}; // day / week / month / year shown as a single capital letter
+  var TF_LBL=function(t){return t==="1000R"?"1k":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;}; // day / week / month / year shown as a single capital letter
   // Intraday mode: tight zoom on the latest candles + prev day/week/month level tags. Works on 2m/5m/30m/1h only (not 4h and up).
   var INTRA_TFS=["2m","5m","30m","1h"];
   if(State.chart_intraday&&(eodOnly||INTRA_TFS.indexOf(tf)<0)) State.chart_intraday=false;
@@ -12371,7 +12394,7 @@ function chartTab(){
       ? "border-color:#00e676;color:#00e676;padding:6px 10px;"
       : "border-color:"+tfBase+";color:"+tfBase+";padding:6px 10px;";
     b.textContent=TF_LBL(t);
-    if(t==="1000R"){b.style.borderColor="#00e676";b.style.color="#00e676";}
+    if(t==="1000R")edge1kBtn(b,tf===t);
     if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";}
     b.addEventListener("click",function(){
       // If the user zoomed/panned, carry that time range into the new timeframe.
@@ -12766,9 +12789,9 @@ function chartTab(){
           var diff=i-p,dist=Math.abs(diff),on=dist<0.5;
           d.style.opacity=Math.max(0.12,1-dist*0.55);
           d.style.transform="perspective(260px) rotateX("+(-diff*38)+"deg) scale("+Math.max(0.7,1-dist*0.14)+")";
-          d.style.color=on?col:"#8da0ba";
+          var k1=d.textContent==="1k";d.style.color=k1?"#c4b5fd":on?col:"#8da0ba";
           d.style.fontWeight=on?"700":"400";
-          d.style.textShadow=on?"0 0 8px "+col+"88":"none";
+          d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
         });
       }
       w.addEventListener("scroll",function(){
@@ -12884,9 +12907,9 @@ function chartTab(){
       mir.rows.forEach(function(d,i){
         var dist=Math.abs(i-pos),on=dist<0.5;
         d.style.opacity=Math.max(0.15,1-dist*0.5);
-        d.style.color=on?col:"rgba(235,240,250,.5)";
+        var k1=d.textContent==="1k";d.style.color=k1?"#c4b5fd":on?col:"rgba(235,240,250,.5)";
         d.style.fontWeight=on?"600":"400";
-        d.style.textShadow=on?"0 0 8px "+col+"88":"none";
+        d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
       });
       mir.back.style.opacity="1";
       clearTimeout(mirHide);
