@@ -10656,15 +10656,12 @@ function edge1kBtn(b,on){
   var w=document.createElement("i");w.style.cssText="position:absolute;left:50%;top:50%;width:100px;height:100px;margin:-50px 0 0 -50px;background:conic-gradient(transparent 0 65%,"+c+");animation:edge1korbit 1.8s linear "+(-(Date.now()%1800)/1000)+"s infinite;";
   o.appendChild(w);b.appendChild(o);
 }
-// Phone drum + popup: the galaxy stands in for the "1k" text; the rising bars show only on the selected row (edge1kRow).
+// Phone drum + popup: the galaxy stands in for the "1k" text.
 function edge1kLbl(d,px){
-  if(d.textContent!=="1k")return;edge1kCss();d.textContent="";d.dataset.k1="1";d.setAttribute("aria-label","1k");
-  var e=document.createElement("span");e.style.cssText="display:none;align-items:flex-end;gap:1px;height:10px;margin-right:4px;";
-  [4,7,10].forEach(function(h,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+h+"px;background:#c4b5fd;animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";e.appendChild(r);});
+  if(d.textContent!=="1k")return;d.textContent="";d.dataset.k1="1";d.setAttribute("aria-label","1k");
   var g=document.createElement("img");g.alt="";g.src=edge1kCss.g||(edge1kCss.g=vtxSprite().toDataURL());g.width=g.height=px;g.style.cssText="margin:-8px 0;pointer-events:none;";
-  d.appendChild(e);d.appendChild(g);
+  d.appendChild(g);
 }
-function edge1kRow(d,on){if(d.dataset.k1)d.firstChild.style.display=on?"inline-flex":"none";}
 function vtxSprite(){ // tilted two-tone vortex, drawn once
   var S=4,R=20,c=document.createElement("canvas");c.width=c.height=2*R*S;var g=c.getContext("2d");g.scale(S,S);g.translate(R,R);
   var gl=g.createRadialGradient(0,0,0,0,0,R);gl.addColorStop(0,"rgba(150,110,255,0.55)");gl.addColorStop(0.55,"rgba(150,110,255,0.3)");gl.addColorStop(1,"rgba(150,110,255,0)");
@@ -11331,7 +11328,7 @@ function rangeChartTab(){
           var diff=i-p,dist=Math.abs(diff),on=dist<0.5;
           d.style.opacity=Math.max(0.12,1-dist*0.55);
           d.style.transform="perspective(260px) rotateX("+(-diff*38)+"deg) scale("+Math.max(0.7,1-dist*0.14)+")";
-          var k1=!!d.dataset.k1;edge1kRow(d,on);d.style.color=k1?"#c4b5fd":on?col:"#8da0ba";
+          var k1=!!d.dataset.k1;d.style.color=k1?"#c4b5fd":on?col:"#8da0ba";
           d.style.fontWeight=on?"700":"400";
           d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
         });
@@ -11450,7 +11447,7 @@ function rangeChartTab(){
       mir.rows.forEach(function(d,i){
         var dist=Math.abs(i-pos),on=dist<0.5;
         d.style.opacity=Math.max(0.15,1-dist*0.5);
-        var k1=!!d.dataset.k1;edge1kRow(d,on);d.style.color=k1?"#c4b5fd":on?col:"rgba(235,240,250,.5)";
+        var k1=!!d.dataset.k1;d.style.color=k1?"#c4b5fd":on?col:"rgba(235,240,250,.5)";
         d.style.fontWeight=on?"600":"400";
         d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
       });
@@ -13029,7 +13026,7 @@ function chartTab(){
           var diff=i-p,dist=Math.abs(diff),on=dist<0.5;
           d.style.opacity=Math.max(0.12,1-dist*0.55);
           d.style.transform="perspective(260px) rotateX("+(-diff*38)+"deg) scale("+Math.max(0.7,1-dist*0.14)+")";
-          var k1=!!d.dataset.k1;edge1kRow(d,on);d.style.color=k1?"#c4b5fd":on?col:"#8da0ba";
+          var k1=!!d.dataset.k1;d.style.color=k1?"#c4b5fd":on?col:"#8da0ba";
           d.style.fontWeight=on?"700":"400";
           d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
         });
@@ -13148,7 +13145,7 @@ function chartTab(){
       mir.rows.forEach(function(d,i){
         var dist=Math.abs(i-pos),on=dist<0.5;
         d.style.opacity=Math.max(0.15,1-dist*0.5);
-        var k1=!!d.dataset.k1;edge1kRow(d,on);d.style.color=k1?"#c4b5fd":on?col:"rgba(235,240,250,.5)";
+        var k1=!!d.dataset.k1;d.style.color=k1?"#c4b5fd":on?col:"rgba(235,240,250,.5)";
         d.style.fontWeight=on?"600":"400";
         d.style.textShadow=on?"0 0 8px "+(k1?"#c4b5fd":col)+"88":"none";
       });
