@@ -1578,6 +1578,7 @@ struct Ray {
     dash: String, // "" solid, "7 5" dashed, "2 4" dotted
     w: i64,
     ext: bool,
+    lk: bool, // locked: cannot be dragged, nudged or re-priced
     u: i64,
     // p is the futures price. c = CFD price, set only when the ray was placed on a CFD chart (then c is the real one and p follows from it).
     // g = gap (CFD minus futures) on the ray's own anchor candle, valid while gt == Some(t). gt == Some(0): waiting. All None: a ray from before this.
@@ -1641,6 +1642,20 @@ static RAY_FILE: Mutex<()> = Mutex::new(());
 fn ray_path() -> PathBuf {
     cache_dir().join("chart-rays.json")
 }
+/// Small padlock, shackle closed when locked.
+fn padlock(p: &egui::Painter, c: Pos2, col: Color32, locked: bool) {
+    p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 5.0, c.y - 0.5), Vec2::new(10.0, 7.0)), 1.5, col);
+    let top = c.y - 3.0;
+    let mut pts: Vec<Pos2> = vec![Pos2::new(c.x - 3.0, c.y)];
+    pts.extend((0..=8).map(|i| {
+        let a = std::f32::consts::PI * (1.0 + i as f32 / 8.0);
+        Pos2::new(c.x + 3.0 * a.cos(), top + 3.0 * a.sin())
+    }));
+    if locked {
+        pts.push(Pos2::new(c.x + 3.0, c.y));
+    }
+    p.add(egui::Shape::line(pts, Stroke::new(1.5, col)));
+}
 fn ray_col(s: &str) -> Color32 {
     let s = s.trim_start_matches('#');
     u32::from_str_radix(s, 16).ok().filter(|_| s.len() == 6).map(rgb).unwrap_or(rgb(0x2f80ff))
@@ -1666,6 +1681,7 @@ fn ray_parse(v: &serde_json::Value) -> Option<Ray> {
         dash: v["dash"].as_str().unwrap_or("").to_string(),
         w: num("w").unwrap_or(2).clamp(1, 4),
         ext: v["ext"].as_bool() == Some(true),
+        lk: v["lk"].as_bool() == Some(true),
         u: num("u").unwrap_or(0),
         c: v["c"].as_f64(),
         g: v["g"].as_f64(),
@@ -1705,6 +1721,9 @@ fn ray_db_json(db: &RayDb) -> serde_json::Value {
             .iter()
             .map(|r| {
                 let mut j = serde_json::json!({"id": r.id, "t": r.t, "p": r.p, "col": r.col, "txt": r.txt, "ta": r.ta, "dash": r.dash, "w": r.w, "ext": r.ext, "u": r.u});
+                if r.lk {
+                    j["lk"] = true.into();
+                }
                 if let Some(c) = r.c {
                     j["c"] = c.into();
                 }
@@ -4060,6 +4079,9 @@ impl App {
         // the selected ray wins when rays sit close together
         self.ray_geo.iter().filter(near).find(|g| self.ray_sel.as_deref() == Some(g.0.as_str())).or_else(|| self.ray_geo.iter().rev().find(near)).map(|g| g.0.clone())
     }
+    fn ray_locked(&self, id: &str) -> bool {
+        self.rays.map.get(&self.sym).map_or(false, |l| l.iter().any(|r| r.id == id && r.lk))
+    }
     fn ray_touch(&mut self, id: &str) {
         let now = now_ms();
         if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == id)) {
@@ -4070,7 +4092,7 @@ impl App {
     fn ray_new(&mut self, t: i64, p: f64) {
         let now = now_ms();
         let id = format!("g{:x}{:x}", now, (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) & 0xfff));
-        let mut r = Ray { id, t, p: 0.0, col: RAY_COLS[0].to_string(), txt: String::new(), ta: "r".to_string(), dash: String::new(), w: 2, ext: false, u: now, c: None, g: None, gt: Some(0) };
+        let mut r = Ray { id, t, p: 0.0, col: RAY_COLS[0].to_string(), txt: String::new(), ta: "r".to_string(), dash: String::new(), w: 2, ext: false, lk: false, u: now, c: None, g: None, gt: Some(0) };
         ray_set(&mut r, p, self.ray_cfd, self.ray_bas);
         self.rays.map.entry(self.sym.clone()).or_default().push(r);
         self.rays_save();
@@ -4150,7 +4172,7 @@ impl App {
                         u.label(egui::RichText::new("PRICE").size(10.0).color(grey));
                         let pid = egui::Id::new("ray_px");
                         // Up/Down in the box: one tick, the ray follows (taken before the box sees them)
-                        let n = if u.memory(|f| f.has_focus(pid)) {
+                        let n = if !nr.lk && u.memory(|f| f.has_focus(pid)) {
                             u.input_mut(|i| {
                                 if !i.modifiers.is_none() {
                                     return 0;
@@ -4171,7 +4193,7 @@ impl App {
                             m.px = fmt_price(ray_shown(&nr, cfd, bas), step);
                             m.px0 = m.px.clone();
                         }
-                        let pe = u.add(egui::TextEdit::singleline(&mut m.px).id(pid).char_limit(12).desired_width(f32::INFINITY));
+                        let pe = u.add(egui::TextEdit::singleline(&mut m.px).id(pid).interactive(!nr.lk).char_limit(12).desired_width(f32::INFINITY));
                         if pe.gained_focus() {
                             m.p0 = Some(r0.clone());
                         }
@@ -4209,14 +4231,25 @@ impl App {
                 u.add_space(4.0);
                 u.checkbox(&mut nr.ext, "Extend left");
                 u.add_space(4.0);
-                let dl = egui::Button::new(egui::RichText::new(if m.armed { "Click again to confirm" } else { "Delete ray" }).color(rgb(0xff8f9b))).fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x5a2a33))).min_size(Vec2::new(u.available_width(), 26.0));
-                if u.add(dl).clicked() {
-                    if m.armed {
-                        del = true;
-                    } else {
-                        m.armed = true;
+                u.horizontal(|u| {
+                    u.spacing_mut().item_spacing.x = 6.0;
+                    let dl = egui::Button::new(egui::RichText::new(if m.armed { "Click again to confirm" } else { "Delete ray" }).color(rgb(0xff8f9b))).fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x5a2a33))).min_size(Vec2::new(u.available_width() - 40.0, 26.0));
+                    if u.add(dl).clicked() {
+                        if m.armed {
+                            del = true;
+                        } else {
+                            m.armed = true;
+                        }
                     }
-                }
+                    let (rc, rs) = u.allocate_exact_size(Vec2::new(34.0, 26.0), Sense::click());
+                    let ink = if nr.lk { rgb(0x22d3ee) } else { rgb(0x9fb3d6) };
+                    u.painter().rect_filled(rc, 8.0, if nr.lk { rgb(0x0e3550) } else { rgb(0x0a1424) });
+                    u.painter().rect_stroke(rc, 8.0, Stroke::new(1.0, if nr.lk { ink } else { rgb(0x2a3d63) }), egui::StrokeKind::Inside);
+                    padlock(u.painter(), rc.center(), ink, nr.lk);
+                    if rs.on_hover_text(if nr.lk { "Unlock ray" } else { "Lock ray" }).clicked() {
+                        nr.lk = !nr.lk;
+                    }
+                });
             });
         });
         let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p) || ctx.layer_id_at(p).map_or(false, |l| l != area.response.layer_id && l.order == egui::Order::Foreground));
@@ -4225,11 +4258,11 @@ impl App {
         }
         // a typed price applies on Enter or when the box / menu is left; Esc drops it
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if let Some(o) = m.p0.as_ref().filter(|_| px_in) {
+            if let Some(o) = m.p0.as_ref().filter(|_| px_in && !r0.lk) {
                 (nr.p, nr.c, nr.g, nr.gt) = (o.p, o.c, o.g, o.gt);
             }
             m.px = m.px0.clone();
-        } else if (px_done || !keep) && m.px != m.px0 {
+        } else if (px_done || !keep) && !r0.lk && m.px != m.px0 {
             if let Some(v) = m.px.trim().replace(',', "").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0) {
                 // a typed CFD price is kept exact, a futures price goes to the tick
                 ray_set(&mut nr, if cfd { v } else { (v / step).round() * step }, cfd, bas);
@@ -4782,7 +4815,7 @@ impl eframe::App for App {
             if resp.drag_started() {
                 let o = ctx.input(|i| i.pointer.press_origin());
                 let shift = ctx.input(|i| i.modifiers.shift);
-                let on_ray = o.and_then(|p| self.ray_hit_geo(p, plot)).filter(|id| self.ray_sel.as_ref() == Some(id)); // an unselected ray pans the chart
+                let on_ray = o.and_then(|p| self.ray_hit_geo(p, plot)).filter(|id| self.ray_sel.as_ref() == Some(id) && !self.ray_locked(id)); // an unselected or locked ray pans the chart
                 self.drag_mode = if o.map_or(false, |p| p.x > plot.right()) { 2 } else if on_ray.is_some() { 4 } else if shift { 3 } else { 1 };
                 self.ray_grab = match (&on_ray, o) {
                     (Some(id), Some(p)) => self.ray_geo.iter().find(|g| &g.0 == id).map_or(0.0, |g| p.x - g.1),
@@ -4858,7 +4891,7 @@ impl eframe::App for App {
                     let step = tick_size(&self.sym);
                     let sel = self.ray_sel.clone();
                     let mut moved: Option<String> = None;
-                    if let Some(ray) = self.rays.map.get_mut(&self.sym).and_then(|list| list.iter_mut().find(|x| sel.as_deref() == Some(x.id.as_str()))) {
+                    if let Some(ray) = self.rays.map.get_mut(&self.sym).and_then(|list| list.iter_mut().find(|x| !x.lk && sel.as_deref() == Some(x.id.as_str()))) {
                         if u != d {
                             let v = ray_shown(ray, self.ray_cfd, self.ray_bas) + if u { step } else { -step };
                             ray_set(ray, v, self.ray_cfd, self.ray_bas);
@@ -6332,7 +6365,7 @@ impl eframe::App for App {
                     resp.hover_pos().filter(|p| plot.contains(*p) && ctx.layer_id_at(*p).map_or(true, |l| l.order == egui::Order::Background)).and_then(|p| self.ray_hit_geo(p, plot))
                 };
                 if hov.is_some() {
-                    ctx.set_cursor_icon(if hov == self.ray_sel { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
+                    ctx.set_cursor_icon(if hov == self.ray_sel && !hov.as_deref().map_or(false, |id| self.ray_locked(id)) { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
                 }
                 let mut geo: Vec<(String, f32, f32)> = Vec::new();
                 for r in self.rays.map.get(&self.sym).map(|l| l.as_slice()).unwrap_or(&[]) {
@@ -6371,10 +6404,17 @@ impl eframe::App for App {
                         }
                         if plot.right() - xs >= 56.0 {
                             let gx = (xs + plot.right()) * 0.5;
-                            clip.rect_filled(Rect::from_center_size(Pos2::new(gx, ys), Vec2::new(38.0, 16.0)), 8.0, col);
-                            clip.rect_filled(Rect::from_center_size(Pos2::new(gx, ys), Vec2::new(34.0, 12.0)), 6.0, BG);
-                            for d in [-6.0f32, 0.0, 6.0] {
-                                clip.vline(gx + d, (ys - 4.0)..=(ys + 4.0), Stroke::new(1.5, col));
+                            if r.lk {
+                                // padlock in place of the grip
+                                clip.circle_filled(Pos2::new(gx, ys), 11.0, BG);
+                                clip.circle_stroke(Pos2::new(gx, ys), 11.0, Stroke::new(2.0, col));
+                                padlock(&clip, Pos2::new(gx, ys), col, true);
+                            } else {
+                                clip.rect_filled(Rect::from_center_size(Pos2::new(gx, ys), Vec2::new(38.0, 16.0)), 8.0, col);
+                                clip.rect_filled(Rect::from_center_size(Pos2::new(gx, ys), Vec2::new(34.0, 12.0)), 6.0, BG);
+                                for d in [-6.0f32, 0.0, 6.0] {
+                                    clip.vline(gx + d, (ys - 4.0)..=(ys + 4.0), Stroke::new(1.5, col));
+                                }
                             }
                         }
                     }
