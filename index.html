@@ -10644,12 +10644,12 @@ function tmbSwingsColumn(){
 // 1k timeframe button: lavender outline; selected adds three rising range bars and a light orbiting the border (no solid fill)
 function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}@keyframes edge1korbit{to{transform:rotate(360deg)}}";document.head.appendChild(st);}}
 function edge1kBtn(b,on){
-  var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="1k";if(!on)return;
+  var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="";b.title="1k";b.setAttribute("aria-label","1k");var g=document.createElement("img");g.alt="";g.src=edge1kCss.g||(edge1kCss.g=vtxSprite().toDataURL());g.width=g.height=27;g.style.cssText="display:inline-block;vertical-align:middle;margin:-7px 0;pointer-events:none;";if(!on){b.appendChild(g);return;}
   edge1kCss();
-  b.style.fontWeight="700";b.textContent="";
+  b.style.fontWeight="700";
   var e=document.createElement("span");e.style.cssText="display:inline-flex;align-items:flex-end;gap:1px;height:10px;margin-right:6px;";
   [4,7,10].forEach(function(h,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+h+"px;background:"+c+";animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";e.appendChild(r);});
-  b.appendChild(e);b.appendChild(document.createTextNode("1k"));
+  b.appendChild(e);b.appendChild(g);
   // orbit: a spinning sweep seen only through a 1.5px ring over the border; the delay keeps its phase across re-renders
   b.style.borderColor="transparent";b.style.position="relative";
   var o=document.createElement("span");o.style.cssText="position:absolute;inset:-1px;padding:1.5px;border-radius:3px;overflow:hidden;pointer-events:none;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;";
