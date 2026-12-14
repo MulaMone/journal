@@ -703,7 +703,7 @@ window.addEventListener("pageshow",function(){_errSyncSoon();}); // iOS home-scr
 window.addEventListener("error",function(ev){
   var el=ev.target;
   if(el&&el!==window&&(el.src||el.href)) _dbg("Failed to load "+(el.src||el.href),"load:"+_dbgClean(el.src||el.href));
-  else if(ev.message&&ev.message.indexOf("ResizeObserver loop")!==0) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
+  else if(ev.message) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
 },true);
 document.addEventListener("load",function(ev){var el=ev.target,u=el&&(el.src||el.href);if(u&&_edgeErrs.length) _dbgOk("load:"+_dbgClean(u));},true);
 window.addEventListener("unhandledrejection",function(ev){_dbg(ev.reason||"Unhandled promise rejection");});
@@ -10326,7 +10326,7 @@ function oandaFeedOpen(){
           if(!ln) return;
           var m;try{m=JSON.parse(ln);}catch(e){window._dbg&&_dbg(e);return;}
           f.lastMsg=Date.now();f.fail=0;
-          if(_edgeErrs.length){_dbgOk("oanda:stream");_edgeErrs.map(function(x){return x.k;}).forEach(function(k){if(/^req:GET \S+\/(oanda-stream|pricing\/stream)(\s|$)/.test(k)) _dbgOk(k);});} // either route working clears both
+          if(_edgeErrs.length) _dbgOk("oanda:stream");
           if(!f.got){f.got=true;try{localStorage.setItem("edge_oanda_stream_mode",JSON.stringify(f.proxy?"proxy":"direct"));}catch(e){_dbg(e);}}
           if(m.type==="PRICE"&&m.tradeable!==false&&m.bids&&m.asks&&m.bids.length&&m.asks.length&&m.time)
             oandaCacheTick(m.instrument,(parseFloat(m.bids[0].price)+parseFloat(m.asks[0].price))/2,Date.parse(m.time.slice(0,19)+"Z"));
@@ -10654,7 +10654,7 @@ function tmbLegendKey(chartDiv,btn){
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
     var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
     left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k</div>'
-      +row(ln("#c4b5fd"),"14","Lavender","1k chart\'s 14 EMA")
+      +row(ln("#ffffff"),"14","White","1k chart\'s 14 EMA")
       +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA"));
     var pair='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#c4b5fd" opacity=".55"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#c4b5fd" opacity=".55"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
     var dash='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
@@ -11431,7 +11431,7 @@ function rangeChartTab(){
     ntBusy=true;
     var ac=new AbortController(),to=setTimeout(function(){ac.abort();},3000);
     fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(ntOn&&ntGen!=null?ntRows[ntRows.length-1].t:0),{signal:ac.signal,cache:"no-store"})
-      .then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();})
+      .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
       .then(function(j){
         if(gone())return;
         if(!j.bars||!j.bars.length)return Promise.reject("empty");
@@ -11727,7 +11727,7 @@ function rangeChartTab(){
     var f=cloudRows[0].id;
     var src=ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),bars=rangeAgg(src,1000);
     k1Sw=k1Swings(src,bars);
-    k1Px=[[14,"#c4b5fd"],[50,"#7e22ce"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1]};});
+    k1Px=[[14,"#ffffff","#c4b5fd"],[50,"#7e22ce","#7e22ce"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1],l:e[2]};});
   }
   // The 1k chart's swings (same rules as swing1k), each placed on the 400R bar that made it. Those are always 250 pt comets:
   // strength 1 (newest high and newest low only, unbroken, not yet strength 2) colours the tail, strength 2 colours tail and glow.
@@ -11771,7 +11771,7 @@ function rangeChartTab(){
         if(L!=null&&L<=W){ // price line: dashed, from the newest bar forward, like the 1k chart's
           ctx.lineWidth=1;ctx.setLineDash([4,4]);
           k1Px.forEach(function(k){var y=series.priceToCoordinate(k.p);if(y==null||y<0||y>H)return;
-            ctx.strokeStyle=k.c;ctx.beginPath();ctx.moveTo(Math.max(L,0),Math.round(y)+0.5);ctx.lineTo(W,Math.round(y)+0.5);ctx.stroke();});
+            ctx.strokeStyle=k.l;ctx.beginPath();ctx.moveTo(Math.max(L,0),Math.round(y)+0.5);ctx.lineTo(W,Math.round(y)+0.5);ctx.stroke();});
           ctx.setLineDash([]);
         }
         // never hide and re-show a tag on a redraw: that restarts its animation (every mouse move redraws)
