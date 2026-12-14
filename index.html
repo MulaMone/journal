@@ -11755,7 +11755,7 @@ function rangeChartTab(){
     it.sort(function(a,b){return a.y-b.y;});var prev=-1e9;
     it.forEach(function(o){var y=Math.max(o.y,prev+14);prev=y;var w=o.d.offsetWidth,tx=Math.min(x+6,pw-w-2);var L2=Math.max(2,tx)+"px",T2=(y-7)+"px";if(o.d.style.left!==L2)o.d.style.left=L2;if(o.d.style.top!==T2)o.d.style.top=T2;});
   }
-  // 1000 pt swing lines: strength 2 (red highs, green lows, ended like the 400R ones), plus in violet the newest strength 1 while it is unbroken and not yet strength 2
+  // 1000 pt swing lines: strength 2 (red highs, green lows, ended like the 400R ones), plus in lavender the newest strength 1 while it is unbroken and not yet strength 2
   function swing1k(){
     var n=RB.length,two=ntSwing(RB,2,0.125),one=ntSwing(RB,1,0.125),rc=[];
     function segs(h){return runsOf(h).map(function(r){return {a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v};});}
@@ -11765,7 +11765,7 @@ function rangeChartTab(){
       var v=hi?RB[k].high:RB[k].low;for(var j=k+1;j<n;j++)if(hi?RB[j].high>v+0.125:RB[j].low<v-0.125)return;
       rc.push({a:k,b:n-1,v:v});
     });
-    ovLanes(rc,"#8b5cf6",OV.rc,2);
+    ovLanes(rc,"#c4b5fd",OV.rc,2);
   }
   function ovRefresh(){
     if(!chart||!RB.length)return;
@@ -12118,13 +12118,15 @@ function rangeChartTab(){
     if(is1k)rows=rangeAgg(rows,1000);
     rows.forEach(barOf);dropGhosts();var bars=RB;
     chgAt=Date.now(); // the tick count / timer strip shows from the first paint (it was hidden until the forming bar next changed); it still hides after 10 min without a change
+    if(typeof fitH==="function")fitH(); // full height before the first paint (a cached open builds before the deferred fit)
     chart=LightweightCharts.createChart(chartDiv,{
       width:chartDiv.clientWidth,height:chartDiv.clientHeight,
       layout:{background:{color:"#040d1a"},textColor:"#e8f0ff"},
       grid:{vertLines:{visible:false},horzLines:{visible:false}},
       watermark:{visible:true,text:"NQ",fontSize:isMobile()?60:110,fontFamily:"Courier New,monospace",color:"rgba(255,255,255,0.07)",horzAlign:"center",vertAlign:"center"},
       crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
-      rightPriceScale:{borderColor:"#1a3260",minimumWidth:52},
+      rightPriceScale:{borderColor:"#1a3260",minimumWidth:82}, // as wide as its labels get, so the chart does not slide left after it draws
+
       trackingMode:{exitMode:LightweightCharts.TrackingModeExitMode.OnTouchEnd},
       timeScale:{borderColor:"#1a3260",rightOffset:8,timeVisible:true,secondsVisible:false},
       handleScale:{axisDoubleClickReset:{time:false,price:false}},
