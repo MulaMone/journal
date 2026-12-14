@@ -10612,13 +10612,11 @@ function tmbSwingsColumn(){
  const star=(x,y,Rr,c)=>st(x,y,Rr,c),dot=(x,c)=>`<circle cx="${x}" cy="10" r="9" fill="${c}" opacity=".2"/><circle cx="${x}" cy="10" r="6.5" fill="${c}" opacity=".35"/>`;
  const poss=(x,c)=>[[-3.5,11,.6],[0,14,1],[3.5,11,.6]].map(a=>`<line x1="${x-5}" y1="${10+a[0]-1.5}" x2="${x-a[1]}" y2="${10+a[0]-1.5-(a[1]-5)*.3}" stroke="${c}" stroke-width="1.6" opacity="${a[2]}"/>`).join("")+dot(x,c)+star(x,10,6,c);
  const conf=(x,c)=>`<polygon points="${x+2},${3} ${x-14},${1} ${x-3},${15}" fill="${c}" opacity=".45"/>`+dot(x,c)+star(x,10,6,"#fff");
- const rg=(x,c,s)=>star(x,10,4.5,s||c)+`<ellipse cx="${x}" cy="10" rx="9" ry="3.2" transform="rotate(-20 ${x} 10)" fill="none" stroke="${c}" stroke-width="1.3"/>`;
+ const rg=(x,c)=>star(x,10,4.5,c)+`<ellipse cx="${x}" cy="10" rx="9" ry="3.2" transform="rotate(-20 ${x} 10)" fill="none" stroke="${c}" stroke-width="1.3"/>`;
  rows.push(["Possible",sv(poss(15,R)+poss(36,G)),"Glow star that may be a 250 pt swing.<br>Shows 5 candles later. About half confirm."],
   ["Confirmed",sv(conf(15,R)+conf(36,G)),"A 250 pt swing. EXTEND keeps its<br>line bright and fades the others."],
   ["Gold",sv(dot(11,R)+star(11,10,5,"#fff")+`<circle cx="11" cy="10" r="8.5" fill="none" stroke="#ffc400" stroke-width="1.4"/>`+dot(33,G)+star(33,10,7,"#ffc400")),"Gold ring: can still reach strength 5.<br>Gold star: it did."],
-  ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"250 line still unbroken (EXTEND on).<br>Gold star = strength 5. NQ only."],
-  ["1k ring",sv(rg(11,"#c4b5fd","#ffc400")+rg(33,"#c4b5fd",G)),"Lavender ring: 1k strength 1.<br>The star keeps its color."],
-  ["1k line",sv(ln(10,"#c4b5fd",2,"",0,26)+rg(33,"#c4b5fd")),"Lavender line, ring and star:<br>1k strength 2."]);
+  ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"250 line still unbroken (EXTEND on).<br>Gold star = strength 5. NQ only."]);
  const N=document.createElement("div");N.style.cssText="border-left:1px solid #1a3260;padding-left:12px";
  N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:84px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+r[2]+'</span></div>').join("")
  +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">Behind = candles in a row before it with lower<br>highs (higher lows for a low).<br>Formed = next candle closes past its other end.<br><span style="color:#ffaaaa">Pink</span> / <span style="color:#ff2a2a">red</span> = high. <span style="color:#96ffbe">Mint</span> / <span style="color:#1fe05a">green</span> = low.</div>';
@@ -10666,6 +10664,11 @@ function tmbLegendKey(chartDiv,btn){
       +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
       +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>');
+    var rg=function(x,c,sc){var p=[];for(var i=0;i<10;i++){var a=-Math.PI/2+i*Math.PI/5,q=i%2?2:4.5;p.push((x+q*Math.cos(a))+","+(10+q*Math.sin(a)));}return '<polygon points="'+p.join(" ")+'" fill="'+sc+'"/><ellipse cx="'+x+'" cy="10" rx="9" ry="3.2" transform="rotate(-20 '+x+' 10)" fill="none" stroke="'+c+'" stroke-width="1.3"/>';},rsv=function(x){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none">'+x+'</svg>';};
+    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 0"></div>'
+      +row(rsv(rg(16,"#c4b5fd","#ffc400")+rg(46,"#c4b5fd","#1fe05a")),"S1","Ring","lavender ring = 1k swing, strength 1")
+      +row(rsv('<line x1="1" y1="10" x2="38" y2="10" stroke="#c4b5fd" stroke-width="2"/>'+rg(48,"#c4b5fd","#c4b5fd")),"S2","Line","all lavender = 1k swing, strength 2",true)
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On 250 lines (EXTEND on).</div>');
     card.appendChild(left);card.appendChild(tmbSwingsColumn());
     card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
