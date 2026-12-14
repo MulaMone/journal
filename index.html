@@ -10612,11 +10612,13 @@ function tmbSwingsColumn(){
  const star=(x,y,Rr,c)=>st(x,y,Rr,c),dot=(x,c)=>`<circle cx="${x}" cy="10" r="9" fill="${c}" opacity=".2"/><circle cx="${x}" cy="10" r="6.5" fill="${c}" opacity=".35"/>`;
  const poss=(x,c)=>[[-3.5,11,.6],[0,14,1],[3.5,11,.6]].map(a=>`<line x1="${x-5}" y1="${10+a[0]-1.5}" x2="${x-a[1]}" y2="${10+a[0]-1.5-(a[1]-5)*.3}" stroke="${c}" stroke-width="1.6" opacity="${a[2]}"/>`).join("")+dot(x,c)+star(x,10,6,c);
  const conf=(x,c)=>`<polygon points="${x+2},${3} ${x-14},${1} ${x-3},${15}" fill="${c}" opacity=".45"/>`+dot(x,c)+star(x,10,6,"#fff");
- const rg=(x,c)=>star(x,10,4.5,c)+`<ellipse cx="${x}" cy="10" rx="9" ry="3.2" transform="rotate(-20 ${x} 10)" fill="none" stroke="${c}" stroke-width="1.3"/>`;
+ const rg=(x,c,s)=>star(x,10,4.5,s||c)+`<ellipse cx="${x}" cy="10" rx="9" ry="3.2" transform="rotate(-20 ${x} 10)" fill="none" stroke="${c}" stroke-width="1.3"/>`;
  rows.push(["Possible",sv(poss(15,R)+poss(36,G)),"Glow star that may be a 250 pt swing.<br>Shows 5 candles later. About half confirm."],
   ["Confirmed",sv(conf(15,R)+conf(36,G)),"A 250 pt swing. EXTEND keeps its<br>line bright and fades the others."],
   ["Gold",sv(dot(11,R)+star(11,10,5,"#fff")+`<circle cx="11" cy="10" r="8.5" fill="none" stroke="#ffc400" stroke-width="1.4"/>`+dot(33,G)+star(33,10,7,"#ffc400")),"Gold ring: can still reach strength 5.<br>Gold star: it did."],
-  ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"250 line still unbroken (EXTEND on).<br>Gold star = strength 5. NQ only."]);
+  ["Ring",sv(rg(11,"#ff4444")+rg(33,"#00e676")),"250 line still unbroken (EXTEND on).<br>Gold star = strength 5. NQ only."],
+  ["1k ring",sv(rg(11,"#c4b5fd","#ffc400")+rg(33,"#c4b5fd",G)),"Lavender ring: 1k strength 1.<br>The star keeps its color."],
+  ["1k line",sv(ln(10,"#c4b5fd",2,"",0,26)+rg(33,"#c4b5fd")),"Lavender line, ring and star:<br>1k strength 2."]);
  const N=document.createElement("div");N.style.cssText="border-left:1px solid #1a3260;padding-left:12px";
  N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:84px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+r[2]+'</span></div>').join("")
  +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">Behind = candles in a row before it with lower<br>highs (higher lows for a low).<br>Formed = next candle closes past its other end.<br><span style="color:#ffaaaa">Pink</span> / <span style="color:#ff2a2a">red</span> = high. <span style="color:#96ffbe">Mint</span> / <span style="color:#1fe05a">green</span> = low.</div>';
@@ -11955,6 +11957,7 @@ function rangeChartTab(){
       series.attachPrimitive({attached:function(p){dashRepaint=p.requestUpdate;},detached:function(){dashRepaint=null;},paneViews:function(){return [{zOrder:function(){return "bottom";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){ // 250 pt lines (EXTEND on)
         var ctx=sc.context,ts=chart.timeScale();ctx.save();
         line250.forEach(function(d){
+          if(k1Sw[d.a+(d.hi?"h":"l")]===2)return; // lavender, drawn by the top layer
           var x0=ts.timeToCoordinate(d.a),x1=ts.timeToCoordinate(d.b),y=series.priceToCoordinate(d.v);if(x0==null||x1==null||y==null)return;
           ctx.strokeStyle=d.hi?"#ff4444":"#00e676";ctx.lineWidth=2;ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(d.run?x1+14:x1,y);ctx.stroke();
         });
@@ -11966,6 +11969,11 @@ function rangeChartTab(){
         function disc(x,y,r,c,a){ctx.globalAlpha=a;ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,6.2832);ctx.fill();ctx.globalAlpha=1;}
         function star(x,y,R,c){ctx.fillStyle=c;ctx.beginPath();for(var i=0;i<10;i++){var a=-Math.PI/2+i*Math.PI/5,q=i%2?R*0.45:R;ctx[i?"lineTo":"moveTo"](x+q*Math.cos(a),y+q*Math.sin(a));}ctx.closePath();ctx.fill();}
         ctx.save();
+        line250.forEach(function(d){ // 1k strength 2: lavender line
+          if(k1Sw[d.a+(d.hi?"h":"l")]!==2)return;
+          var x0=ts.timeToCoordinate(d.a),x1=ts.timeToCoordinate(d.b),y=series.priceToCoordinate(d.v);if(x0==null||x1==null||y==null)return;
+          line(x0,d.run?x1+14:x1,y,"#c4b5fd",3,[]); // 3 wide so none of the red/green under it shows at the edges
+        });
         dashTop.forEach(function(d){ // Nova (light, one circle) / Supernova (dark, two circles): thin dotted while forming, dashed once formed
           var cx=ts.timeToCoordinate(d.t),y=series.priceToCoordinate(d.v);if(y==null)return;y=Math.round(y)+0.5;
           line(cx==null?0:Math.max(0,cx),W,y,d.c,d.form?1:2,d.form?[2,4]:[6,4]);
@@ -11985,11 +11993,11 @@ function rangeChartTab(){
           else{star(x,y,6,c);ring(x,y,10,c,1.5);}
         });
         var ends=[],lastX=RB.length?ts.timeToCoordinate(RB[RB.length-1].time):null; // planet ring at the end of each running, confirmed 250 line
-        if(lastX!=null)line250.forEach(function(d){var y=series.priceToCoordinate(d.v);if(d.run&&!d.poss&&y!=null)ends.push({y:y,c:d.hi?"#ff4444":"#00e676",gold:d.gold});});
+        if(lastX!=null)line250.forEach(function(d){var y=series.priceToCoordinate(d.v);if(d.run&&!d.poss&&y!=null)ends.push({y:y,c:d.hi?"#ff4444":"#00e676",gold:d.gold,k1:k1Sw[d.a+(d.hi?"h":"l")]});});
         var py=-1e9,slot=0;ends.sort(function(a,b){return a.y-b.y;}).forEach(function(o){
           slot=o.y-py<20?slot+1:0;py=o.y;var x=lastX+16-slot*28;
-          disc(x,o.y,8,"#040d1a",1);star(x,o.y,o.gold?7.5:6,o.gold?"#ffc400":o.c);
-          ctx.strokeStyle=o.c;ctx.lineWidth=1.6;ctx.setLineDash([]);ctx.beginPath();ctx.ellipse(x,o.y,12,4.2,-0.35,0,6.2832);ctx.stroke();
+          disc(x,o.y,8,"#040d1a",1);star(x,o.y,o.gold?7.5:6,o.k1===2?"#c4b5fd":o.gold?"#ffc400":o.c);
+          ctx.strokeStyle=o.k1===1||o.k1===2?"#c4b5fd":o.c;ctx.lineWidth=1.6;ctx.setLineDash([]);ctx.beginPath();ctx.ellipse(x,o.y,12,4.2,-0.35,0,6.2832);ctx.stroke();
         });
         cometTop.forEach(function(d){ // comets: streaks = possible 250 pt swing, long tail + white star = confirmed
           var x=ts.timeToCoordinate(d.t),y=series.priceToCoordinate(d.v);if(x==null||y==null||x<-20||x>W+80)return;
