@@ -10641,8 +10641,8 @@ function tmbSwingsColumn(){
  return N;
 }
 // TMB legend: the KEY button on the 400R time axis (desktop) opens and closes it. Card is fixed under the 400R button; it stays open across re-renders until KEY is clicked again or 400R is left.
-// 1k timeframe button: lavender outline; selected adds three rising range bars (no solid fill)
-function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}";document.head.appendChild(st);}}
+// 1k timeframe button: lavender outline; selected adds three rising range bars and a light orbiting the border (no solid fill)
+function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}@keyframes edge1korbit{to{transform:rotate(360deg)}}";document.head.appendChild(st);}}
 function edge1kBtn(b,on){
   var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="1k";if(!on)return;
   edge1kCss();
@@ -10650,6 +10650,11 @@ function edge1kBtn(b,on){
   var e=document.createElement("span");e.style.cssText="display:inline-flex;align-items:flex-end;gap:1px;height:10px;margin-right:6px;";
   [4,7,10].forEach(function(h,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+h+"px;background:"+c+";animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";e.appendChild(r);});
   b.appendChild(e);b.appendChild(document.createTextNode("1k"));
+  // orbit: a spinning sweep seen only through a 1.5px ring over the border; the delay keeps its phase across re-renders
+  b.style.borderColor="transparent";b.style.position="relative";
+  var o=document.createElement("span");o.style.cssText="position:absolute;inset:-1px;padding:1.5px;border-radius:3px;overflow:hidden;pointer-events:none;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;";
+  var w=document.createElement("i");w.style.cssText="position:absolute;left:50%;top:50%;width:100px;height:100px;margin:-50px 0 0 -50px;background:conic-gradient(transparent 0 65%,"+c+");animation:edge1korbit 1.8s linear "+(-(Date.now()%1800)/1000)+"s infinite;";
+  o.appendChild(w);b.appendChild(o);
 }
 function vtxSprite(){ // tilted two-tone vortex, drawn once
   var S=4,R=20,c=document.createElement("canvas");c.width=c.height=2*R*S;var g=c.getContext("2d");g.scale(S,S);g.translate(R,R);
@@ -10678,7 +10683,7 @@ function tmbProcessStrip(cols){
     return '<div style="display:flex;flex-direction:column;flex:'+g[1].length+'"><div style="color:'+(k?"#c4b5fd":"#6f86ad")+';letter-spacing:1px;text-align:center;border-bottom:1px solid '+(k?"rgba(196,181,253,0.35)":"#1e3d73")+';margin:0 6px 4px">'+g[0]+'</div><div style="display:flex;justify-content:space-around">'
       +g[1].map(function(x,i){return (i?sep(x[3]):"")+'<div style="display:flex;flex-direction:column;align-items:center;white-space:nowrap"><div style="height:30px;display:flex;align-items:center;transform:scale(.85)">'+x[1]+'</div><div style="color:#e8f0ff;font-weight:700">'+x[0]+'</div><div style="color:#c9a84c;font-size:11px">'+x[2]+'</div></div>';}).join("")+'</div></div>';
   }).join(sep());
-  var s=document.createElement("div");s.style.cssText="display:flex;gap:2px;border-bottom:1px solid #1a3260;padding-bottom:8px;margin-bottom:8px;";s.innerHTML=html;
+  var s=document.createElement("div");s.style.cssText="display:flex;gap:2px;border-bottom:1px solid var(--ca,#ff8c00);padding-bottom:8px;margin-bottom:8px;";s.innerHTML=html;
   return s;
 }
 function tmbLegendKey(chartDiv,btn){
