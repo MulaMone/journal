@@ -703,7 +703,7 @@ window.addEventListener("pageshow",function(){_errSyncSoon();}); // iOS home-scr
 window.addEventListener("error",function(ev){
   var el=ev.target;
   if(el&&el!==window&&(el.src||el.href)) _dbg("Failed to load "+(el.src||el.href),"load:"+_dbgClean(el.src||el.href));
-  else if(ev.message) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
+  else if(ev.message&&ev.message.indexOf("ResizeObserver loop")!==0) _dbg(ev.error||(ev.message+" (line "+ev.lineno+")"));
 },true);
 document.addEventListener("load",function(ev){var el=ev.target,u=el&&(el.src||el.href);if(u&&_edgeErrs.length) _dbgOk("load:"+_dbgClean(u));},true);
 window.addEventListener("unhandledrejection",function(ev){_dbg(ev.reason||"Unhandled promise rejection");});
@@ -10326,7 +10326,7 @@ function oandaFeedOpen(){
           if(!ln) return;
           var m;try{m=JSON.parse(ln);}catch(e){window._dbg&&_dbg(e);return;}
           f.lastMsg=Date.now();f.fail=0;
-          if(_edgeErrs.length) _dbgOk("oanda:stream");
+          if(_edgeErrs.length){_dbgOk("oanda:stream");_edgeErrs.map(function(x){return x.k;}).forEach(function(k){if(/^req:GET \S+\/(oanda-stream|pricing\/stream)(\s|$)/.test(k)) _dbgOk(k);});} // either route working clears both
           if(!f.got){f.got=true;try{localStorage.setItem("edge_oanda_stream_mode",JSON.stringify(f.proxy?"proxy":"direct"));}catch(e){_dbg(e);}}
           if(m.type==="PRICE"&&m.tradeable!==false&&m.bids&&m.asks&&m.bids.length&&m.asks.length&&m.time)
             oandaCacheTick(m.instrument,(parseFloat(m.bids[0].price)+parseFloat(m.asks[0].price))/2,Date.parse(m.time.slice(0,19)+"Z"));
@@ -11164,6 +11164,17 @@ function rangeChartTab(){
   }
   if((window._edgeDesktop||window._edgeDetached)&&!useWheels){var lkR=edgeLinkButton();ctrl.appendChild(lkR);setTimeout(edgeLinkVis,0);}
   if(!useWheels)hrow.appendChild(ctrl);el.appendChild(hrow);
+  // 400R / 1k H and L readout: the bar under the crosshair, else the newest bar
+  var hlEl=span(),hlT=null;
+  hlEl.style.cssText="font-family:'Courier New',monospace;font-weight:700;white-space:nowrap;"+(useWheels?"margin-left:auto;margin-right:8px;text-align:right;font-size:10px;line-height:14px;min-height:28px;":"display:flex;gap:8px;border-right:1px solid #2a3d57;padding-right:8px;");
+  if(useWheels)hrow.appendChild(hlEl);
+  function hlPaint(){
+    var b=null;if(hlT!==null)for(var i=RB.length-1;i>=0;i--){if(RB[i].time===hlT){b=RB[i];break;}}
+    b=b||RB[RB.length-1];if(!b)return;
+    var f=function(t,c,v){return '<span><span style="color:'+c+'">'+t+'</span> <span style="color:var(--accent)">'+v.toFixed(2)+"</span></span>";};
+    var html=f("H","#00e676",b.high)+(useWheels?"<br>":"")+f("L","#ff5252",b.low);
+    if(hlEl._h!==html){hlEl._h=html;hlEl.innerHTML=html;}
+  }
   var info=div("xs m");info.style.cssText="margin-bottom:8px;color:var(--text3);font-family:'Courier New',monospace;";info.style.display="none";el.appendChild(info);
   var chartDiv=div();chartDiv.id="chart-canvas-anchor";
   chartDiv.style.cssText="width:100%;height:calc(100vh - 260px);min-height:"+(window.innerHeight<800?260:500)+"px;border:1px solid var(--border2);border-radius:4px;background:#040d1a;position:relative;box-shadow:0 0 0 1px #00000080,0 4px 16px #00000040;";
@@ -11431,7 +11442,7 @@ function rangeChartTab(){
     ntBusy=true;
     var ac=new AbortController(),to=setTimeout(function(){ac.abort();},3000);
     fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(ntOn&&ntGen!=null?ntRows[ntRows.length-1].t:0),{signal:ac.signal,cache:"no-store"})
-      .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
+      .then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();})
       .then(function(j){
         if(gone())return;
         if(!j.bars||!j.bars.length)return Promise.reject("empty");
@@ -12226,9 +12237,10 @@ function rangeChartTab(){
     var narrow=chartDiv.clientWidth<420,bT=span(),bB=span(),bF=span(),bP=span(),bC=span();
     bT.style.color="#c9d6e6";bB.style.cssText="display:block;height:8px;background:#12233a;width:"+(narrow?40:90)+"px;";bF.style.cssText="display:block;height:8px;width:0;background:#3b82f6;";bB.appendChild(bF);
     bP.style.color="#00e676";bC.style.cssText="color:#00e5ff;font-weight:700;font-size:14px;border-left:1px solid #2a3d57;padding-left:8px;";
-    [bB,bP,bC].forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
+    (useWheels?[bB,bP,bC]:[hlEl,bB,bP,bC]).forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
+    chart.subscribeCrosshairMove(function(pm){var t=pm&&pm.time!=null?pm.time:null;if(t!==hlT){hlT=t;hlPaint();}});
     // the bar timer counts open-market time only: it freezes (and stays up) over the 5-6 PM break, weekends and holidays
-    function clkPaint(){var now=Math.floor(Date.now()/1000),mk=mktTime(lastRawT,now),d=mk.secs,L=RB[RB.length-1];clk.style.display=(!L||(mk.open&&Date.now()-chgAt>600000))?"none":"flex";if(!L)return;
+    function clkPaint(){var now=Math.floor(Date.now()/1000),mk=mktTime(lastRawT,now),d=mk.secs,L=RB[RB.length-1];clk.style.display=(!L||(mk.open&&Date.now()-chgAt>600000))?"none":"flex";if(!L)return;hlPaint();
       var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bF.style.width=(tk*100/full)+"%";bP.textContent=pc+"%";
       if(is1k&&d>=86400)bC.innerHTML='<span style="color:#fff">'+Math.floor(d/86400)+"d</span> "+Math.floor(d%86400/3600)+"h "+Math.floor(d%3600/60)+'m <span style="color:#fff">'+(d%60)+"s</span>";
       else bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
