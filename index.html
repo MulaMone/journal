@@ -11636,7 +11636,7 @@ function rangeChartTab(){
     });
   }
   function ovInit(){
-    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),tg:{},last:{},pl:{}};fvgAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
+    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};fvgAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
     fvgAttach();sessAttach();
     OV={e14:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
@@ -11733,10 +11733,22 @@ function rangeChartTab(){
     it.sort(function(a,b){return a.y-b.y;});var prev=-1e9;
     it.forEach(function(o){var y=Math.max(o.y,prev+14);prev=y;var w=o.d.offsetWidth,tx=Math.min(x+6,pw-w-2);var L2=Math.max(2,tx)+"px",T2=(y-7)+"px";if(o.d.style.left!==L2)o.d.style.left=L2;if(o.d.style.top!==T2)o.d.style.top=T2;});
   }
+  // 1000 pt swing lines: strength 2 (red highs, green lows, ended like the 400R ones), plus in blue the newest strength 1 while it is unbroken and not yet strength 2
+  function swing1k(){
+    var n=RB.length,two=ntSwing(RB,2,0.125),one=ntSwing(RB,1,0.125),rc=[];
+    function segs(h){return runsOf(h).map(function(r){return {a:r.a,b:(r.b+1>=n-1)?n-1:r.b,v:r.v};});}
+    ovLanes(segs(two.hp),"#ff4444",OV.hi,2);ovLanes(segs(two.lp),"#00e676",OV.lo,2);
+    [[one.ph,two.ph,true],[one.pl,two.pl,false]].forEach(function(g){
+      var k=g[0][g[0].length-1],hi=g[2];if(k===undefined||g[1].indexOf(k)>=0)return;
+      var v=hi?RB[k].high:RB[k].low;for(var j=k+1;j<n;j++)if(hi?RB[j].high>v+0.125:RB[j].low<v-0.125)return;
+      rc.push({a:k,b:n-1,v:v});
+    });
+    ovLanes(rc,"#4d8dff",OV.rc,2);
+  }
   function ovRefresh(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
-    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#ff8c00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:""});});fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
+    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#ff8c00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
     for(i=0;i<n;i++){
       if(e14[i]!=null)d14.push({time:RB[i].time,value:e14[i]});
