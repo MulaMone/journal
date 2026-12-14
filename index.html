@@ -4129,7 +4129,7 @@ function edgeRaysAttach(o){
   function onMove(e){
     if(dead) return;
     var q=rel(e);
-    if(rTap&&Math.abs(q[0]-rTap.x)+Math.abs(q[1]-rTap.y)>8) rTap=null;
+    if(rTap&&Math.abs(q[0]-rTap.x)+Math.abs(q[1]-rTap.y)>8){rTap=null;if(e.pointerType&&e.pointerType!=="mouse") rSel=null;} // a finger swipe off the selected ray unselects it
     if(rDrag){
       if(!rDrag.moved&&Math.abs(q[0]-rDrag.x)+Math.abs(q[1]-rDrag.y)<4) return;
       rDrag.moved=true;var p=null;try{p=series.coordinateToPrice(edgeAboveEntry(chart,chartDiv,q[1]));}catch(er){window._dbg&&_dbg(er);}
@@ -4150,6 +4150,7 @@ function edgeRaysAttach(o){
     rayFlag=false;chartDiv.style.touchAction="";
     if(rTap){
       var tp=rTap;rTap=null;
+      if(e.type==="pointercancel"&&e.pointerType!=="mouse") rSel=null; // the browser took the swipe over as a scroll
       if(e.type==="pointerup"&&!dead&&Date.now()-tp.at<500){if(tp.r){rSel=tp.r.id;raySwallow=Date.now();}else rSel=null;}
       return;
     }
