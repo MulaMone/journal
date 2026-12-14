@@ -11692,15 +11692,17 @@ function rangeChartTab(){
     }
     function view(axis){return {zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
       if(!k1Px)return;
-      if(!axis)tags.forEach(function(t){t.style.display="none";});
       target.useMediaCoordinateSpace(function(sc){
         var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,h=17;
         ctx.save();ctx.font="12px "+chart.options().layout.fontFamily;ctx.textBaseline="middle";
-        spots(H,h).forEach(function(s,n){
+        var at=spots(H,h);
+        // never hide and re-show a tag on a redraw: that restarts its animation (every mouse move redraws)
+        if(!axis)for(var x=at.length;x<tags.length;x++)tags[x].style.display="none";
+        at.forEach(function(s,n){
           if(axis){var txt=series.priceFormatter().format(s.k.p),w=Math.ceil(ctx.measureText(txt).width)+16;
             ctx.fillStyle=s.k.c;ctx.fillRect(0,Math.round(s.y-h/2),Math.min(w,W),h);
             ctx.fillStyle=s.k.c==="#ff8c00"?"#fff":"#000";ctx.textAlign="left";ctx.fillText(txt,11,Math.round(s.y)+1);return;}
-          var t=tags[n]||(tags[n]=mkTag());t.style.display="flex";t.style.left=(W-34)+"px";t.style.top=Math.round(s.y-h/2)+"px";
+          var t=tags[n]||(tags[n]=mkTag()),l=(W-34)+"px",tp=Math.round(s.y-h/2)+"px";if(t.style.display!=="flex")t.style.display="flex";if(t.style.left!==l)t.style.left=l;if(t.style.top!==tp)t.style.top=tp;
         });
         ctx.restore();
       });
