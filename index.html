@@ -10652,6 +10652,10 @@ function tmbLegendKey(chartDiv,btn){
       +row(stop,"","Stop line","dashed, same color, also an entry level",true)
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
+    var ln=function(c){return '<svg width="18" height="20" viewBox="0 0 14 16" style="flex:none"><line x1="0" y1="8" x2="14" y2="8" stroke="'+c+'" stroke-width="2.5"/></svg>';};
+    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k EMA</div>'
+      +row(ln("#ffffff"),"14","White","1k chart\'s 14 EMA")
+      +row(ln("#ff8c00"),"50","Orange","1k chart\'s 50 EMA",true));
     card.appendChild(left);card.appendChild(tmbSwingsColumn());
     card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
