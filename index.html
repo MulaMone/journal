@@ -10634,11 +10634,12 @@ function edge1kBtn(b,on){
   b.appendChild(e);b.appendChild(document.createTextNode("1k"));
 }
 function tmbLegendKey(chartDiv,btn){
-  var card=null,chk=0;
-  var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render while hovering
+  var card=null,block=null,chk=0;
+  var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render
+  var oldB=document.getElementById("tmb-legend-block");if(oldB&&oldB.parentNode)oldB.parentNode.removeChild(oldB);
   function arrow(c){return '<svg width="18" height="20" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
   function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:18px">'+k+'</span><span style="color:#e8f0ff;width:107px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c">'+d+'</span></div>';}
-  function hide(){if(chk){clearInterval(chk);chk=0;}window.removeEventListener("resize",place);if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;paintKey();}
+  function hide(){if(chk){clearInterval(chk);chk=0;}window.removeEventListener("resize",place);if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;if(block&&block.parentNode)block.parentNode.removeChild(block);block=null;paintKey();}
   function show(){
     if(card||!btn.isConnected)return;
     card=document.createElement("div");
@@ -10652,21 +10653,26 @@ function tmbLegendKey(chartDiv,btn){
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
     card.appendChild(left);card.appendChild(tmbSwingsColumn());
-    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9999;pointer-events:none;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
+    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
+    // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
+    block=document.createElement("div");block.id="tmb-legend-block";block.style.cssText="position:fixed;z-index:9100;";
+    [block,card].forEach(function(x){x.addEventListener("contextmenu",function(e){e.preventDefault();});});
+    document.body.appendChild(block);
     document.body.appendChild(card);
     place();window.addEventListener("resize",place);paintKey();
-    chk=setInterval(function(){if(State.tab!=="chart"||State.chart_interval!=="400R")window._tmbKeyOpen=false;if(!btn.isConnected||!key.isConnected||!window._tmbKeyOpen)hide();},400); // chart left or rebuilt
+    chk=setInterval(function(){if(State.tab!=="chart"||State.chart_interval!=="400R")window._tmbKeyOpen=false;if(!btn.isConnected||!key.isConnected||!window._tmbKeyOpen)hide();else place();},400); // chart left or rebuilt
   }
   // stays under the 400R button so it never covers the timeframe buttons: shrink if the room below or the width is too small
   function place(){
     if(!card||!btn.isConnected)return;
+    var c=chartDiv.getBoundingClientRect();block.style.left=c.left+"px";block.style.top=c.top+"px";block.style.width=c.width+"px";block.style.height=c.height+"px";
     var r=btn.getBoundingClientRect(),top=Math.round(r.bottom+6),w=card.offsetWidth,ht=card.offsetHeight,k=Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(window.innerHeight-top-8)/ht));
     card.style.transform="scale("+k+")";
     card.style.left=Math.round(Math.max(8,Math.min(r.right-w*k,window.innerWidth-8-w*k)))+"px";
     card.style.top=top+"px";
   }
   var key=document.createElement("button");key.textContent="\u24d8 KEY";
-  function paintKey(){key.style.cssText="position:absolute;left:8px;bottom:3px;z-index:7;font:bold 13px 'Courier New',monospace;padding:2px 10px;cursor:pointer;border:1px solid #00e67699;border-radius:3px;color:#00e676;background:"+(card?"#00e67633":"transparent")+";";}
+  function paintKey(){key.style.cssText="position:absolute;left:8px;bottom:3px;z-index:"+(card?9102:7)+";font:bold 13px 'Courier New',monospace;padding:2px 10px;cursor:pointer;border:1px solid #00e67699;border-radius:3px;color:#00e676;background:"+(card?"#0a2f24":"#040d1a")+";";}
   paintKey();
   ["pointerdown","mousedown","dblclick","contextmenu"].forEach(function(t){key.addEventListener(t,function(e){e.stopPropagation();});}); // not a chart click
   key.addEventListener("click",function(e){e.stopPropagation();window._tmbKeyOpen=!card;if(card)hide();else show();});
