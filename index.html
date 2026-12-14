@@ -14491,6 +14491,26 @@ function expiryEvents(sym){
 
             var evs=expiryEvents(sym),cvX=document.createElement("canvas"),sigX="";
             function rebuild(){evs=expiryEvents(sym);sigX="";}
+            // the lines are painted inside the chart, under the candles; the date tags stay on the overlay canvas on top
+            var reqX=null;
+            series.attachPrimitive({
+              attached:function(param){reqX=param.requestUpdate;},
+              detached:function(){reqX=null;},
+              updateAllViews:function(){},
+              paneViews:function(){return [{zOrder:function(){return "bottom";},renderer:function(){return {draw:function(){},drawBackground:function(target){
+                if(window._rollOff) return;
+                target.useMediaCoordinateSpace(function(scope){
+                  var cx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height;
+                  cx.save();
+                  evs.forEach(function(e){
+                    var x=xFor(e.s);if(x==null||x<0||x>W) return;
+                    var c=e.c||"#ff4d4d",red=c==="#ff4d4d";
+                    cx.strokeStyle=c;cx.lineWidth=red?1.5:1;cx.setLineDash(red?[6,4]:[2,4]);cx.beginPath();cx.moveTo(Math.round(x)+0.5,0);cx.lineTo(Math.round(x)+0.5,H);cx.stroke();
+                  });
+                  cx.restore();
+                });
+              }};}}];}
+            });
             window.addEventListener("edge-market-schedule",function(){if(!cvX.isConnected) return;rebuild();});
 
             cvX.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:4;";
@@ -14522,6 +14542,7 @@ function expiryEvents(sym){
                 if(!window._rollOff) evs.forEach(function(e){var x=xFor(e.s);if(x!=null&&x>=0&&x<=W){xs.push({x:x,l:e.l,c:e.c||"#ff4d4d"});sg+="|"+Math.round(x);}});
                 if(sg!==sigX){
                   sigX=sg;
+                  if(reqX) reqX(); // ROLL toggle / new schedule: repaint the lines too
                   if(cvX.width!==Math.round(W*dpr)||cvX.height!==Math.round(H*dpr)){cvX.width=Math.round(W*dpr);cvX.height=Math.round(H*dpr);}
                   var cx=cvX.getContext("2d");cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
                   var ph=28;try{ph=chart.timeScale().height()||28;}catch(e2){window._dbg&&_dbg(e2);}
@@ -14529,7 +14550,6 @@ function expiryEvents(sym){
                   cx.font="500 12px monospace";cx.textBaseline="middle";
                   var lastR=-1e9;
                   xs.sort(function(a,b){return a.x-b.x;}).forEach(function(p){
-                    cx.strokeStyle=p.c;cx.lineWidth=p.c==="#ff4d4d"?1.5:1;cx.setLineDash(p.c==="#ff4d4d"?[6,4]:[2,4]);cx.beginPath();cx.moveTo(Math.round(p.x)+0.5,0);cx.lineTo(Math.round(p.x)+0.5,H-ph);cx.stroke();cx.setLineDash([]);
                     var tw=Math.ceil(cx.measureText(p.l).width)+16,bx=p.x+6;
                     if(bx+tw>W-4) bx=p.x-6-tw;
                     if(bx>lastR+4||bx+tw<p.x){
