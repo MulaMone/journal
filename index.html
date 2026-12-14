@@ -10603,9 +10603,10 @@ function tmbSwingsColumn(){
 }
 // TMB legend: hover the 400R button (desktop) to see what T / M / B and the stop line mean. Card is fixed under the button and removed on leave or re-render.
 // 1k timeframe button: lavender outline; selected adds three rising range bars (no solid fill)
+function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}";document.head.appendChild(st);}}
 function edge1kBtn(b,on){
   var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="1k";if(!on)return;
-  if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}";document.head.appendChild(st);}
+  edge1kCss();
   b.style.fontWeight="700";b.textContent="";
   var e=document.createElement("span");e.style.cssText="display:inline-flex;align-items:flex-end;gap:1px;height:10px;margin-right:6px;";
   [4,7,10].forEach(function(h,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+h+"px;background:"+c+";animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";e.appendChild(r);});
@@ -11666,7 +11667,46 @@ function rangeChartTab(){
         hi:[],lo:[],lv:[],tg:{},last:{}};
     [["e50","\uD83D\uDCB8\uD83D\uDCB2\uD83D\uDCB0\uD83D\uDEEB"]].forEach(function(t){var d=document.createElement("div");d.textContent=t[1];d.style.cssText="position:absolute;z-index:5;pointer-events:none;padding:0;background:none;font:10px 'Courier New',monospace;line-height:12px;white-space:nowrap;display:none;";chartDiv.appendChild(d);OV.tg[t[0]]=d;});
     try{chart.timeScale().subscribeVisibleLogicalRangeChange(ovTags);}catch(e){window._dbg&&_dbg(e);}
-    ovRounds(250,1500);
+    ovRounds(250,1500);k1Attach();
+  }
+  // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen
+  var k1Base=null,k1Px=null;
+  function k1Load(){rangeFetchBig().then(function(rows){if(gone()||!rows.length)return;rangeStoreBig(rows);k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
+  function k1Calc(){
+    if(!k1Base||!cloudRows.length)return;
+    var f=cloudRows[0].id;
+    var bars=rangeAgg(ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),1000);
+    k1Px=[[14,"#ffffff"],[50,"#ff8c00"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1]};});
+  }
+  function k1Attach(){
+    function spots(H,h){ // y of each box: on its price, held inside the pane (above the timer strip), never on top of each other
+      var lo=h/2,hi=H-h/2-26,o=k1Px.map(function(k){var y=series.priceToCoordinate(k.p);return y==null?null:{k:k,y:Math.max(lo,Math.min(hi,y))};}).filter(Boolean).sort(function(a,b){return a.k.p-b.k.p;});
+      if(o.length===2&&o[0].y-o[1].y<h+1){if(o[1].y+h+1<=hi)o[0].y=o[1].y+h+1;else o[1].y=o[0].y-h-1;}
+      return o;
+    }
+    var tags=[];
+    function mkTag(){ // DOM, so the stairs step like the 1k button's without repainting the chart
+      edge1kCss();var d=document.createElement("div");d.style.cssText="position:absolute;z-index:3;width:34px;height:17px;box-sizing:border-box;border:1px solid #c4b5fd;background:#040d1a;align-items:flex-end;justify-content:center;gap:2px;padding-bottom:2px;pointer-events:none;";
+      [4,7,11].forEach(function(bh,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+bh+"px;background:#c4b5fd;animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";d.appendChild(r);});
+      chartDiv.appendChild(d);return d;
+    }
+    function view(axis){return {zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
+      if(!k1Px)return;
+      if(!axis)tags.forEach(function(t){t.style.display="none";});
+      target.useMediaCoordinateSpace(function(sc){
+        var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,h=17;
+        ctx.save();ctx.font="12px "+chart.options().layout.fontFamily;ctx.textBaseline="middle";
+        spots(H,h).forEach(function(s,n){
+          if(axis){var txt=series.priceFormatter().format(s.k.p),w=Math.ceil(ctx.measureText(txt).width)+16;
+            ctx.fillStyle=s.k.c;ctx.fillRect(0,Math.round(s.y-h/2),Math.min(w,W),h);
+            ctx.fillStyle=s.k.c==="#ff8c00"?"#fff":"#000";ctx.textAlign="left";ctx.fillText(txt,11,Math.round(s.y)+1);return;}
+          var t=tags[n]||(tags[n]=mkTag());t.style.display="flex";t.style.left=(W-34)+"px";t.style.top=Math.round(s.y-h/2)+"px";
+        });
+        ctx.restore();
+      });
+    }};}};}
+    var pv=[view(false)],av=[view(true)];
+    series.attachPrimitive({paneViews:function(){return pv;},priceAxisPaneViews:function(){return av;},updateAllViews:function(){}});
   }
   function ovRounds(step,pad){
     var lo=Infinity,hi=-Infinity;RB.forEach(function(c){if(c.low<lo)lo=c.low;if(c.high>hi)hi=c.high;});
@@ -11771,6 +11811,7 @@ function rangeChartTab(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
     if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#ff8c00",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
+    k1Calc();
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
     for(i=0;i<n;i++){
       if(e14[i]!=null)d14.push({time:RB[i].time,value:e14[i]});
@@ -12187,6 +12228,7 @@ function rangeChartTab(){
       }
       if(rows[0].id!==lastId||(k!==undefined&&RB[k].raw!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
       rangeCacheMerge(rows);
+      cloudRows=cloudRows.filter(function(r){return r.id<rows[0].id;}).concat(rows);
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
       if(dropGhosts())try{series.setData(RB);}catch(e){_dbg(e);}
       try{ovRefresh();}catch(e){_dbg(e);}
@@ -12224,6 +12266,7 @@ function rangeChartTab(){
       if(!rows.length){failed=true;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
       failed=false;
       if(series)apply(rows);else build(rows);
+      if(!is1k)k1Load();
       clearInterval(timer);timer=setInterval(poll,3000);
     }).catch(function(e){
       _dbg(e);failed=true;if(gone()) return;
