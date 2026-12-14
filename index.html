@@ -11883,14 +11883,25 @@ function rangeChartTab(){
         });}catch(e){_dbg(e);}
   }
   // Swing lines are painted by one layer. As a chart series each (hundreds with EXTEND on) every one re-indexed all the bars: seconds per tap.
-  var lanePools=[],laneRepaint=null;
+  var lanePools=[],laneRepaint=null,vtxMarks=[],vtxImg=null; // vtx: 1k strength 5 swings
+  function vtxSprite(){ // tilted two-tone vortex, drawn once
+    var S=4,R=20,c=document.createElement("canvas");c.width=c.height=2*R*S;var g=c.getContext("2d");g.scale(S,S);g.translate(R,R);
+    var gl=g.createRadialGradient(0,0,0,0,0,R);gl.addColorStop(0,"rgba(150,110,255,0.55)");gl.addColorStop(0.55,"rgba(150,110,255,0.3)");gl.addColorStop(1,"rgba(150,110,255,0)");
+    g.fillStyle=gl;g.fillRect(-R,-R,2*R,2*R);
+    var ta=-28*Math.PI/180,cs=Math.cos(ta),sn=Math.sin(ta);
+    function arms(rmax,w0,w1,rgb){for(var k=0;k<2;k++)for(var i=0;i<40;i++){var f=i/39,t=f*4+k*Math.PI,r=2+f*(rmax-2),x=r*Math.cos(t),y=r*Math.sin(t)*0.45;
+      g.fillStyle="rgba("+rgb+","+(1-0.45*f)+")";g.beginPath();g.arc(x*cs-y*sn,x*sn+y*cs,w0+(w1-w0)*f,0,2*Math.PI);g.fill();}}
+    arms(19,2,0.6,"196,181,253");arms(12,0.9,0.4,"255,255,255");
+    g.fillStyle="#fff";g.beginPath();g.arc(0,0,3,0,2*Math.PI);g.fill();
+    return c;
+  }
   function ovLanes(segs,color,pool,w){
     if(lanePools.indexOf(pool)<0)lanePools.push(pool);
     pool.color=color;pool.w=w||2;pool.segs=segs.filter(function(g){return g.b>g.a;}).map(function(g){return {a:RB[g.a].time,b:RB[g.b].time,v:g.v};});
     if(laneRepaint)laneRepaint();
   }
   function laneAttach(){
-    lanePools=[];
+    lanePools=[];vtxMarks=[];
     var view=[{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){
       var ctx=sc.context,W=sc.mediaSize.width,ts=chart.timeScale();ctx.save();ctx.setLineDash([]);
       lanePools.forEach(function(p){
@@ -11901,6 +11912,9 @@ function rangeChartTab(){
         });
         ctx.stroke();
       });
+      if(vtxMarks.length){if(!vtxImg)vtxImg=vtxSprite();
+        vtxMarks.forEach(function(m){var x=ts.timeToCoordinate(m.t),y=series.priceToCoordinate(m.v);if(x==null||y==null||x<-14||x>W+14)return;
+          ctx.drawImage(vtxImg,x-13.5,y+(m.hi?-13.5:13.5)-13.5,27,27);});}
       ctx.restore();
     });}};}}];
     series.attachPrimitive({attached:function(p){laneRepaint=p.requestUpdate;},detached:function(){laneRepaint=null;},paneViews:function(){return view;},updateAllViews:function(){}});
@@ -11930,6 +11944,8 @@ function rangeChartTab(){
       var v=hi?RB[k].high:RB[k].low;for(var j=k+1;j<n;j++)if(hi?RB[j].high>v+0.125:RB[j].low<v-0.125)return;
       rc.push({a:k,b:n-1,v:v});
     });
+    var five=ntSwing(RB,5,0.125); // strength 5: a vortex above the high / below the low, once 5 bars have closed after it
+    vtxMarks=five.ph.map(function(k){return {t:RB[k].time,v:RB[k].high,hi:true};}).concat(five.pl.map(function(k){return {t:RB[k].time,v:RB[k].low,hi:false};}));
     ovLanes(rc,"#c4b5fd",OV.rc,2);
   }
   function ovRefresh(){
