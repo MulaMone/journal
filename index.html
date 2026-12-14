@@ -10501,7 +10501,7 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS,key){
       if(!p||!p.sourceEvent||!p.point||!alive()||!linkOn()||window._xhairOff) return;
       hover=true;lastLocal=Date.now();
       if(_chartLive&&_chartLive.xhHide&&_chartLive.chart===chart) _chartLive.xhHide(); // this chart is being hovered itself: drop the linked overlay
-      var pt=p.time;if(pt==null&&typeof p.logical==="number") pt=(key==="400R"&&p.logical>0)?Math.floor(Date.now()/1000)-etOffsetHoursAt(Date.now())*3600:lt(p.logical); // empty space right of the last candle has no bar time: extrapolate, except on range bars where it just means "now"
+      var pt=p.time;if(pt==null&&typeof p.logical==="number") pt=(/R$/.test(key)&&p.logical>0)?Math.floor(Date.now()/1000)-etOffsetHoursAt(Date.now())*3600:lt(p.logical); // empty space right of the last candle has no bar time: extrapolate, except on range bars where it just means "now"
       if(pt==null) return;
       var S=getS&&getS(),pr=null,ep=chartDiv.querySelector("canvas.entry-pane");try{if(S&&!(ep&&p.point.y>ep.offsetTop))pr=S.coordinateToPrice(p.point.y);}catch(e){window._dbg&&_dbg(e);}
       xhPend={time:pt,price:pr};
@@ -10518,7 +10518,7 @@ function edgeChartLink(chart,chartDiv,per,getC,sym,getS,key){
         if(Date.now()-lastLocal<120||!getS||typeof m.time!=="number") return;
         var c2=getC();if(!c2.length||!_chartLive||!_chartLive.xhLink) return;
         var tm2=m.time;
-        if((m.k==="400R")!==(key==="400R")&&tm2>=c2[0].time){var a2=0,b2=c2.length;while(b2-a2>1){var m2=(a2+b2)>>1;if(c2[m2].time<=tm2)a2=m2;else b2=m2;}tm2=c2[a2].time;} // 400R <-> timeframe: sit on the candle that was trading then
+        if(m.k!==key&&(/R$/.test(m.k)||/R$/.test(key))&&tm2>=c2[0].time){var a2=0,b2=c2.length;while(b2-a2>1){var m2=(a2+b2)>>1;if(c2[m2].time<=tm2)a2=m2;else b2=m2;}tm2=c2[a2].time;} // 400R <-> timeframe: sit on the candle that was trading then
         var lg2=tl(tm2);if(lg2==null) return;
         _chartLive.xhLink(tm2,lg2,(typeof m.price==="number")?m.price:null);
         return;
@@ -11034,13 +11034,49 @@ function rangePrefetch(){
   _rangePre=rangeFetchAll().then(function(rows){if(rows.length)rangeStore(rows);}).catch(function(e){_dbg(e);}).then(function(){_rangePre=null;});
   return _rangePre;
 }
+// ── NQ 1000 pt range view: built from the stored 400R bars. Its own history store, not capped at 6000, so the first bar (and so every later one) stays put.
+var _bigCache=null,RANGE_BIG_KEY="range|NQ|400|all";
+function rangeStoreBig(rows){_bigCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_BIG_KEY,_bigCache);}
+// Every saved 400R row, oldest first. With a saved copy only the newer rows are asked for. A failed page rejects: a partial history would shift every bar.
+function rangeFetchBig(){
+  var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
+  function get(q){return fetch(Q+q+"&limit=1000",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});}
+  function all(acc){return get("&order=id.desc"+(acc.length?"&id=lt."+acc[acc.length-1].id:"")).then(function(p){acc=acc.concat(p);return p.length===1000?all(acc):acc.reverse();});}
+  function newer(base){var last=base[base.length-1];return get("&order=id.asc&id=gte."+last.id).then(function(p){
+    if(!p.length||p[0].id!==last.id||+p[0].t!==+last.t) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
+    var out=base.slice(0,-1).concat(p);return p.length===1000?newer(out):out;});}
+  return (_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)).then(function(c){return c&&c.rows&&c.rows.length?newer(c.rows):all([]);});
+}
+// Range bars of R points from smaller range bars: same rules as a NinjaTrader range chart (close at the far end, next bar opens one tick beyond), running on across sessions.
+function rangeAgg(rows,R){
+  var T=0.25,out=[],cur=null,row=null,k=0;
+  function nu(p){return {id:"b"+row.id+"_"+(k++),t:row.t,o:p,h:p,l:p,c:p,done:false};}
+  function feed(p){
+    if(!cur)cur=nu(p);
+    for(;;){
+      if(p>cur.l+R){var t=cur.l+R;if(t>cur.h)cur.h=t;cur.c=t;cur.done=true;out.push(cur);cur=nu(t+T);continue;}
+      if(p<cur.h-R){var b=cur.h-R;if(b<cur.l)cur.l=b;cur.c=b;cur.done=true;out.push(cur);cur=nu(b-T);continue;}
+      break;
+    }
+    if(p>cur.h)cur.h=p;if(p<cur.l)cur.l=p;cur.c=p;
+  }
+  for(var i=0;i<rows.length;i++){
+    row=rows[i];k=0;
+    var o=+row.o,h=+row.h,l=+row.l,c=+row.c;
+    if(!row.done&&i+1<rows.length&&+rows[i+1].o===o) continue; // half-made row left by the collector
+    (c>=o?[o,l,h,c]:[o,h,l,c]).forEach(feed);
+  }
+  if(cur)out.push(cur);
+  return out;
+}
 function rangeChartTab(){
+  var is1k=State.chart_interval==="1000R"; // 1000 pt view: same screen, bars stacked from the 400R ones, 50 EMA only
   var el=div();el.style.padding="16px 16px 8px";
   var myTok=++_chartLoadToken;
   var hrow=div("rjb mb12");hrow.style.flexWrap="wrap";
   var sh=div("sh nobar");sh.style.marginBottom="0";sh.style.display="flex";sh.style.alignItems="center";sh.style.gap="10px";
   var shT=span(),ic=chartSymHTML("NQ");
-  if(ic){shT.innerHTML=ic;shT.appendChild(document.createTextNode(" — 400R"));}else shT.textContent="NQ — 400R";
+  if(ic){shT.innerHTML=ic;shT.appendChild(document.createTextNode(is1k?" — 1000 PT":" — 400R"));}else shT.textContent=is1k?"NQ — 1000 PT":"NQ — 400R";
   sh.appendChild(shT);
   var tag=span("xs");tag.style.cssText="color:#ffbf00;letter-spacing:1px;";tag.textContent="DELAYED ~10 MIN";sh.appendChild(tag);
   if(_rangeLive.on&&Date.now()-_rangeLive.t<180000){tag.textContent="\u25cf LIVE";tag.style.color=_rangeLive.col||"#00e676";}
@@ -11051,13 +11087,13 @@ function rangeChartTab(){
   (useWheels?[]:SY).forEach(function(s){
     var b=h("button",{className:"btn"});b.textContent=s[0];
     b.style.cssText=s[0]==="NQ"?"--caglow:#ffffff25;border-color:#ffffff;color:#ffffff;font-weight:700;":"--ca:"+s[1]+";--caglow:"+s[1]+"25;";
-    b.addEventListener("click",function(){_chartKeepView=null;State.chart_symbol=s[0];if(s[0]!=="NQ"&&State.chart_interval==="400R")State.chart_interval="1h";render();});
+    b.addEventListener("click",function(){_chartKeepView=null;State.chart_symbol=s[0];if(s[0]!=="NQ"&&/R$/.test(State.chart_interval))State.chart_interval="1h";render();});
     ctrl.appendChild(b);
   });
   var sp=h("span");sp.style.cssText="width:1px;background:var(--border);margin:0 6px;align-self:stretch;";if(!useWheels)ctrl.appendChild(sp);
-  (useWheels?[]:["2m","5m","30m","1h","4h","8h","1d","1w","400R"]).forEach(function(t){
-    var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t;
-    b.style.cssText=t==="400R"?"border-color:#00e676;color:#00e676;padding:6px 10px;":"border-color:var(--red);color:var(--red);padding:6px 10px;";
+  (useWheels?[]:["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"]).forEach(function(t){
+    var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t==="1000R"?"1000":t;
+    b.style.cssText=/R$/.test(t)?"border-color:#00e676;color:#00e676;padding:6px 10px;"+(t==="1000R"&&is1k?"background:#00e67622;font-weight:700;":""):"border-color:var(--red);color:var(--red);padding:6px 10px;";
     b.addEventListener("click",function(){_chartKeepView=null;if(["2m","5m","30m","1h"].indexOf(t)<0)setIntraday(false);State.chart_interval=t;render();});
     if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";tmbLegendHover(b);}
     ctrl.appendChild(b);
@@ -11074,9 +11110,9 @@ function rangeChartTab(){
   var chartDiv=div();chartDiv.id="chart-canvas-anchor";
   chartDiv.style.cssText="width:100%;height:calc(100vh - 260px);min-height:"+(window.innerHeight<800?260:500)+"px;border:1px solid var(--border2);border-radius:4px;background:#040d1a;position:relative;box-shadow:0 0 0 1px #00000080,0 4px 16px #00000040;";
   el.appendChild(chartDiv);
-  var sym="NQ",tf="400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
+  var sym="NQ",tf=is1k?"1000R":"400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="1000R"?"1000":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
   var SYMS=[{l:"ES",n:"E-mini S&P 500"},{l:"NQ",n:"E-mini Nasdaq"},{l:"DXY",n:"US Dollar Index"},{l:"CL",n:"Crude Oil"},{l:"GC",n:"Gold"},{l:"NG",n:"Natural Gas"},{l:"BTC",n:"Bitcoin"}];
-  var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R"];
+  var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"];
   { // chart fills the screen below the header (no trades list on 400R): phone = down to the wheels, desktop = to the bottom edge
     var fitH=function(tries){
       if(!chartDiv.isConnected){if((tries||0)<30)requestAnimationFrame(function(){fitH((tries||0)+1);});return;}
@@ -11324,6 +11360,7 @@ function rangeChartTab(){
       else if(r.t>last.t){ntRows.push(r);changed.push(r);grew=true;}
     }
     if(!changed.length)return;
+    if(is1k){bigLive();return;}
     changed.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}});
     ntOvDue=true;if(grew)ntOv=0; // lines and averages: at once on a new bar, else once a second
     status(ntRows[ntRows.length-1],RB.length);
@@ -11353,6 +11390,14 @@ function rangeChartTab(){
         ntFail=0;ntNext=Date.now()+10000;if(!gone())ntOff();})
       .then(function(){clearTimeout(to);ntBusy=false;});
   }
+  // 1000 pt view: restack after new 400R data. Same bar still forming = update it; anything else redraws with the view kept.
+  function bigLive(){
+    var rows=rangeAgg(ntMerge(cloudRows),1000),r=rows[rows.length-1],last=RB[RB.length-1];
+    if(!r)return;
+    if(rows.length!==RB.length||!last||last.id!==r.id){apply(cloudRows);return;}
+    try{series.update(barOf(r));}catch(e){_dbg(e);}
+    ntOvDue=true;status(r,RB.length);
+  }
   var livePaintFn=null,liveCheckFn=null;
   function barOf(r){
     var tm=tmap[r.id];
@@ -11368,10 +11413,11 @@ function rangeChartTab(){
     RB=keep;idIdx={};RB.forEach(function(b,i){idIdx[b.id]=i;});return true;
   }
   function status(r,n){
+    if(is1k&&r&&n<50){info.style.display="";info.textContent=n+" bars in the saved history. The 50 EMA starts at bar 50.";if(typeof fitH==="function")fitH();return;}
     if(r){info.style.display="none";if(typeof fitH==="function")fitH();return;}
     if(!r){info.style.display="";info.textContent=n?"":"No 400R bars yet — deploy the range-collector function and run supabase/range_bars.sql (see the notes), bars build from the moment it runs.";return;}
     var rg=Math.round((parseFloat(r.h)-parseFloat(r.l))*100)/100;
-    info.textContent=(r.done?"CLOSED ":"FORMING ")+parseFloat(r.c).toFixed(2)+"  ·  "+rg.toFixed(2)+" / 100 pts  ·  bar opened "+new Date(etSec(+r.t)*1000).toISOString().slice(11,19)+" ET  ·  "+n+" bars";
+    info.textContent=(r.done?"CLOSED ":"FORMING ")+parseFloat(r.c).toFixed(2)+"  ·  "+rg.toFixed(2)+" / "+(is1k?1000:100)+" pts  ·  bar opened "+new Date(etSec(+r.t)*1000).toISOString().slice(11,19)+" ET  ·  "+n+" bars";
   }
   function gone(){return myTok!==_chartLoadToken||State.tab!=="chart"||!chartDiv.isConnected;}
 
@@ -11591,6 +11637,7 @@ function rangeChartTab(){
     });
   }
   function ovInit(){
+    if(is1k){OV={e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),tg:{},last:{}};return;}
     fvgAttach();sessAttach();
     OV={e14:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
@@ -11686,6 +11733,7 @@ function rangeChartTab(){
   function ovRefresh(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
+    if(is1k){var a50=emaOf(RB.map(function(c){return c.close;}),50);OV.e50.setData(RB.map(function(c,i){return a50[i]==null?{time:c.time}:{time:c.time,value:a50[i]};}));return;}
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
     for(i=0;i<n;i++){
       if(e14[i]!=null)d14.push({time:RB[i].time,value:e14[i]});
@@ -11877,7 +11925,7 @@ function rangeChartTab(){
     var nb=h("button",{className:"btn"});nb.textContent="#";nb.title=hideNums?"Show round numbers":"Hide round numbers";
     function sty3(){nb.style.cssText=bs+(hideNums?"border-color:var(--border2);color:var(--text3);background:#040d1acc;":"border-color:var(--accent);color:var(--accent);background:#040d1acc;");}
     sty3();nb.addEventListener("click",function(){hideNums=!hideNums;State.range_hide_nums=hideNums;sty3();nb.title=hideNums?"Show round numbers":"Hide round numbers";numLines.forEach(function(l){l.applyOptions({lineVisible:!hideNums,axisLabelVisible:!hideNums&&!l._big});});});
-    box.appendChild(nb);box.appendChild(fb);box.appendChild(xb);
+    if(!is1k){box.appendChild(nb);box.appendChild(fb);box.appendChild(xb);}
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
@@ -11928,7 +11976,7 @@ function rangeChartTab(){
                 lbl.textContent=fmtP(pr);var w=chart.priceScale("right").width();if(w)lbl.style.width=w+"px";lbl.style.top=y+"px";lbl.style.display="";}
             }catch(e){_dbg(e);}
           }};
-        edgeChartLink(chart,chartDiv,300,function(){return RB;},"NQ",function(){return series;},"400R");
+        edgeChartLink(chart,chartDiv,300,function(){return RB;},"NQ",function(){return series;},tf);
       }
       chart.subscribeCrosshairMove(function(pm){
         if(window._xhairOff||!pm||!pm.point||pm.point.y==null){lbl.style.display="none";return;}
@@ -12006,7 +12054,7 @@ function rangeChartTab(){
     bP.style.color="#00e676";bC.style.cssText="color:#00e5ff;font-weight:700;font-size:14px;border-left:1px solid #2a3d57;padding-left:8px;";
     [bB,bP,bC].forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
     function clkPaint(){var d=Math.max(0,Math.floor(Date.now()/1000)-lastRawT),L=RB[RB.length-1];clk.style.display=(!L||Date.now()-chgAt>600000)?"none":"flex";if(!L)return;
-      var tk=Math.max(0,Math.min(400,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk/4);bT.textContent=tk+"/400";bF.style.width=(tk/4)+"%";bP.textContent=pc+"%";
+      var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bF.style.width=(tk*100/full)+"%";bP.textContent=pc+"%";
       bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
     // header label: green LIVE while bars come from NinjaTrader (directly, or through the cloud), blue LIVE from TradingView minutes, otherwise the delayed feed
     var liveAt=0;
@@ -12028,7 +12076,8 @@ function rangeChartTab(){
     clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){window._dbg&&_dbg(e);}clkPaint();if(Date.now()-liveAt>15000)liveCheck();},500);
   }
   function build(rows){
-    cloudRows=rows;
+    cloudRows=rows;var rawLast=rows.length?rows[rows.length-1].id:0;
+    if(is1k)rows=rangeAgg(rows,1000);
     rows.forEach(barOf);dropGhosts();var bars=RB;
     chgAt=Date.now(); // the tick count / timer strip shows from the first paint (it was hidden until the forming bar next changed); it still hides after 10 min without a change
     chart=LightweightCharts.createChart(chartDiv,{
@@ -12061,7 +12110,7 @@ function rangeChartTab(){
     var n=bars.length;try{chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-(isMobile()?35:60)),to:n+8});}catch(e){_dbg(e);}
     try{new ResizeObserver(function(){chart.applyOptions({width:chartDiv.clientWidth,height:chartDiv.clientHeight});}).observe(chartDiv);}catch(e){_dbg(e);}
     // GPU chart button (desktop app): opens this NQ 400R chart in the native GPU chart window - same corner button as the other charts
-    if(window._edgeDesktop&&!window._edgeDetached&&!isMobile()) (function(){
+    if(!is1k&&window._edgeDesktop&&!window._edgeDetached&&!isMobile()) (function(){
       var gb=h("button",{className:"btn",title:"Open this chart in the native GPU chart window","aria-label":"Native GPU chart"});
       gb.textContent="GPU";
       gb.style.cssText="position:absolute;right:1px;bottom:1px;z-index:6;padding:0;font-size:10px;font-weight:700;letter-spacing:1px;line-height:1;background:#040d1a;border-color:var(--border2);color:var(--text);touch-action:manipulation;";
@@ -12078,7 +12127,7 @@ function rangeChartTab(){
       [150,600,1500].forEach(function(ms){setTimeout(function(){if(gb.isConnected)fit();},ms);});
       try{new ResizeObserver(fit).observe(chartDiv);}catch(e){window._dbg&&_dbg(e);}
     })();
-    lastId=rows.length?rows[rows.length-1].id:0;
+    lastId=rawLast;
     status(rows[rows.length-1],n);
     if(!isMobile())ntT=setInterval(ntTick,250);
   }
@@ -12090,6 +12139,12 @@ function rangeChartTab(){
       if(!rows.length){if(lastId){clearInterval(timer);loadFresh();}return;}
       // the row we were following is gone or now holds another bar: the stored bars were rewritten (NinjaTrader's own bars came in, or a contract roll), so load them all again
       var k=idIdx[lastId];
+      if(is1k){
+        var had=cloudRows.filter(function(r){return r.id===lastId;})[0];
+        if(rows[0].id!==lastId||(had&&+had.t!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
+        cloudRows=cloudRows.filter(function(r){return r.id<rows[0].id;}).concat(rows);lastId=rows[rows.length-1].id;
+        bigLive();try{ovRefresh();}catch(e){_dbg(e);}failN=0;return;
+      }
       if(rows[0].id!==lastId||(k!==undefined&&RB[k].raw!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
       rangeCacheMerge(rows);
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
@@ -12101,7 +12156,8 @@ function rangeChartTab(){
   // Saved bars paint at once. Fresh ones go under them silently: the chart is only redrawn if something differs, and the view stays put.
   var failed=false;
   function apply(rows){
-    cloudRows=rows;rows=ntMerge(rows);
+    cloudRows=rows;rows=ntMerge(rows);var rawLast=rows[rows.length-1].id;
+    if(is1k)rows=rangeAgg(rows,1000);
     var old=RB,n0=old.length,ts=chart.timeScale(),vr=ts.getVisibleLogicalRange();
     tmap={};idIdx={};RB=[];lastTime=0;
     rows.forEach(barOf);dropGhosts();
@@ -12115,15 +12171,15 @@ function rangeChartTab(){
         ts.setVisibleLogicalRange({from:vr.from+shift,to:vr.to+shift});
       }
     }
-    lastId=rows[rows.length-1].id;status(rows[rows.length-1],RB.length);
+    lastId=rawLast;status(rows[rows.length-1],RB.length);
   }
   function loadFresh(){
-    rangeFetchAll(function(newest){ // newest page first, laid over the saved bars when they overlap (never leaving a hole)
+    (is1k?rangeFetchBig():rangeFetchAll(function(newest){ // newest page first, laid over the saved bars when they overlap (never leaving a hole)
       if(gone()||!series||!_rangeCache) return;
       var f=newest[0].id,old=_rangeCache.rows;
       if(old.length&&old[old.length-1].id>=f) apply(old.filter(function(r){return r.id<f;}).concat(newest).slice(-6000));
-    }).then(function(rows){
-      if(rows.length)rangeStore(rows);
+    })).then(function(rows){
+      if(rows.length){if(is1k)rangeStoreBig(rows);else rangeStore(rows);}
       if(gone()) return;
       if(!rows.length){failed=true;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
       failed=false;
@@ -12136,9 +12192,9 @@ function rangeChartTab(){
       else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
   }
-  (_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY)).then(function(c){
+  (is1k?(_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)):(_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY))).then(function(c){
     setTimeout(function(){ // after the tab is on the page, so the chart has a size
-      if(!series&&!gone()&&c&&c.rows&&c.rows.length&&Date.now()-c.t<=CHART_CACHE_TTL){_rangeCache=c;try{build(c.rows);}catch(e){_dbg(e);}}
+      if(!series&&!gone()&&c&&c.rows&&c.rows.length&&Date.now()-c.t<=CHART_CACHE_TTL){if(is1k)_bigCache=c;else _rangeCache=c;try{build(c.rows);}catch(e){_dbg(e);}}
       if(!gone())loadFresh();
     },0);
   });
@@ -12239,14 +12295,14 @@ function chartTab(){
 
   var sym=State.chart_symbol||"ES";
   var tf=State.chart_interval||"1h";
-  if(tf==="400R"&&sym!=="NQ") tf="1h"; // 400R exists on NQ only
-  if(sym==="NQ"&&tf==="400R")return rangeChartTab();
+  if(/R$/.test(tf)&&sym!=="NQ") tf="1h"; // range views (400R, 1000 pt) exist on NQ only
+  if(sym==="NQ"&&/R$/.test(tf))return rangeChartTab();
   var eodOnly=(sym==="US10Y"); // EOD yield chart (opened from Analyst 10Y card): daily only
   if(eodOnly&&["1d","1w","1m","1y"].indexOf(tf)<0) tf="1d";
   var monthlyOk=eodOnly||sym==="CL"||sym==="DXY"||sym==="BTC"||sym==="NG"; // 1M / 1Y exist on US10Y, Oil, NG, DXY and BTC only
   if(!monthlyOk&&(tf==="1m"||tf==="1y")) tf="1d";
   if(sym==="BTC"&&tf==="1y") tf="1m"; // BTC has monthly but no yearly
-  var TF_LBL=function(t){return t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;}; // day / week / month / year shown as a single capital letter
+  var TF_LBL=function(t){return t==="1000R"?"1000":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;}; // day / week / month / year shown as a single capital letter
   // Intraday mode: tight zoom on the latest candles + prev day/week/month level tags. Works on 2m/5m/30m/1h only (not 4h and up).
   var INTRA_TFS=["2m","5m","30m","1h"];
   if(State.chart_intraday&&(eodOnly||INTRA_TFS.indexOf(tf)<0)) State.chart_intraday=false;
@@ -12292,7 +12348,7 @@ function chartTab(){
   var sp=h("span");sp.style.cssText="width:1px;background:var(--border);margin:0 6px;align-self:stretch;";if(!useWheels)ctrlRow.appendChild(sp);
 
   var TFS0=eodOnly?["1d","1w","1m","1y"]:(monthlyOk?(sym==="BTC"?["2m","5m","30m","1h","4h","8h","1d","1w","1m"]:["2m","5m","30m","1h","4h","8h","1d","1w","1m","1y"]):["2m","5m","30m","1h","4h","8h","1d","1w"]);
-  var TFS=(sym==="NQ"&&!eodOnly)?TFS0.concat(["400R"]):TFS0; // NQ only: 400R range bars (rangeChartTab)
+  var TFS=(sym==="NQ"&&!eodOnly)?TFS0.concat(["400R","1000R"]):TFS0; // NQ only: range bar views (rangeChartTab)
   (useWheels?[]:TFS).forEach(function(t){
     var b=h("button",{className:"btn"});
     var tfBase=((sym==="DXY"||sym==="CL"||sym==="NG"||sym==="BTC")&&(t==="1m"||t==="1y"))?"#a855f7":"var(--red)"; // DXY / Oil: monthly + yearly base color purple
@@ -12300,6 +12356,7 @@ function chartTab(){
       ? "border-color:#00e676;color:#00e676;padding:6px 10px;"
       : "border-color:"+tfBase+";color:"+tfBase+";padding:6px 10px;";
     b.textContent=TF_LBL(t);
+    if(t==="1000R"){b.style.borderColor="#00e676";b.style.color="#00e676";}
     if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";}
     b.addEventListener("click",function(){
       // If the user zoomed/panned, carry that time range into the new timeframe.
