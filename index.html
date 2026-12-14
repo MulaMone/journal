@@ -11636,7 +11636,7 @@ function rangeChartTab(){
     });
   }
   function ovInit(){
-    if(is1k){OV={e14:chart.addLineSeries({color:"#00e5ff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),tg:{},last:{}};fvgAttach();return;}
+    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),tg:{},last:{},pl:{}};fvgAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
     fvgAttach();sessAttach();
     OV={e14:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
@@ -11644,10 +11644,13 @@ function rangeChartTab(){
         hi:[],lo:[],lv:[],tg:{},last:{}};
     [["e50","\uD83D\uDCB8\uD83D\uDCB2\uD83D\uDCB0\uD83D\uDEEB"]].forEach(function(t){var d=document.createElement("div");d.textContent=t[1];d.style.cssText="position:absolute;z-index:5;pointer-events:none;padding:0;background:none;font:10px 'Courier New',monospace;line-height:12px;white-space:nowrap;display:none;";chartDiv.appendChild(d);OV.tg[t[0]]=d;});
     try{chart.timeScale().subscribeVisibleLogicalRangeChange(ovTags);}catch(e){window._dbg&&_dbg(e);}
+    ovRounds(250,1500);
+  }
+  function ovRounds(step,pad){
     var lo=Infinity,hi=-Infinity;RB.forEach(function(c){if(c.low<lo)lo=c.low;if(c.high>hi)hi=c.high;});
-    lo-=1500;hi+=1500;
+    lo-=pad;hi+=pad;
     var bigOutline=[];
-    for(var p=Math.ceil(lo/250)*250;p<=hi;p+=250){ // NQ round numbers, same look as the intraday chart (20000 / 22500 / 25000...: price box AND tag inverted + outlined)
+    for(var p=Math.ceil(lo/step)*step;p<=hi;p+=step){ // NQ round numbers, same look as the intraday chart (20000 / 22500 / 25000...: price box AND tag inverted + outlined)
       var m=((p%1000)+1000)%1000,big=(m===0),half=(m===500),bigLvl=(p%2500===0),lc=big?"#ffd24a":half?"#ff9f1a":"#22e5ff";
       bigOutline.push({price:p,color:lc,inv:bigLvl,title:(m<100?"0":"")+m});
       var pl=series.createPriceLine({price:p,color:lc,lineWidth:big?2:1,lineStyle:big?LightweightCharts.LineStyle.Solid:half?LightweightCharts.LineStyle.LargeDashed:LightweightCharts.LineStyle.Dotted,axisLabelVisible:false,lineVisible:!hideNums,title:""});
@@ -11688,7 +11691,8 @@ function rangeChartTab(){
             });
           }};}}]);},
           paneViews:function(){var me=this;return this._pv||(this._pv=[{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
-            if(hideNums) return;
+            if(hideNums||is1k) return; // 1000 pt: price boxes only, no 000 / 500 tags
+
             target.useBitmapCoordinateSpace(function(sc){
               var ctx=sc.context,hr=sc.horizontalPixelRatio,W=sc.bitmapSize.width;
               ctx.font=Math.round(12*hr)+"px "+chart.options().layout.fontFamily;
@@ -11732,7 +11736,7 @@ function rangeChartTab(){
   function ovRefresh(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
-    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));});fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
+    if(is1k){[["e14",14],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===14?"#ffffff":"#ff8c00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:""});});fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
     for(i=0;i<n;i++){
       if(e14[i]!=null)d14.push({time:RB[i].time,value:e14[i]});
@@ -11924,7 +11928,7 @@ function rangeChartTab(){
     var nb=h("button",{className:"btn"});nb.textContent="#";nb.title=hideNums?"Show round numbers":"Hide round numbers";
     function sty3(){nb.style.cssText=bs+(hideNums?"border-color:var(--border2);color:var(--text3);background:#040d1acc;":"border-color:var(--accent);color:var(--accent);background:#040d1acc;");}
     sty3();nb.addEventListener("click",function(){hideNums=!hideNums;State.range_hide_nums=hideNums;sty3();nb.title=hideNums?"Show round numbers":"Hide round numbers";numLines.forEach(function(l){l.applyOptions({lineVisible:!hideNums,axisLabelVisible:!hideNums&&!l._big});});});
-    if(is1k)box.appendChild(fb);else{box.appendChild(nb);box.appendChild(fb);box.appendChild(xb);}
+    box.appendChild(nb);box.appendChild(fb);if(!is1k)box.appendChild(xb);
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
