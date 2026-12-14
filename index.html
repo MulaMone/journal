@@ -5529,6 +5529,27 @@ function sessionBadge(day,mins){ // day: 0=Sun..6=Sat
   if(mins>=510&&mins<570&&day>=1&&day<=5) return "PRE-MKT";
   return "";
 }
+// Futures hours in ET: Sunday 6 PM to Friday 5 PM, shut 5-6 PM daily, early halts and full closes from the MARKET SCHEDULE calendar.
+// Returns the open-market seconds between two unix times, and whether the market is open at the second one.
+function mktTime(from,to){
+  function wall(u){return u-etOffsetHoursAt(u*1000)*3600;}
+  function hol(day){if(!msHolC) return null;var t=new Date(day*86400000);return getMarketHoliday(t.getUTCMonth(),t.getUTCDate(),t.getUTCFullYear());}
+  var a=wall(from),b=wall(to),secs=0,open=false;
+  for(var day=Math.max(Math.floor(a/86400),Math.floor(b/86400)-400);day<=Math.floor(b/86400);day++){
+    var w=(day+4)%7; // 0=Sun..6=Sat
+    if(w===6) continue;
+    var h=hol(day),next=hol(day+1),base=day*86400;
+    var end=w===0||(h&&h.type==="closed")?0:h?(h.t==="1:15PM"?13.25:13)*3600:17*3600;
+    var spans=[[0,end]];
+    if(w!==5&&!(next&&next.type==="closed")) spans.push([18*3600,86400]);
+    for(var i=0;i<spans.length;i++){
+      var x=base+spans[i][0],y=base+spans[i][1];
+      secs+=Math.max(0,Math.min(y,b)-Math.max(x,a));
+      if(b>=x&&b<y) open=true;
+    }
+  }
+  return {secs:secs,open:open};
+}
 // Holidays, from the MARKET SCHEDULE calendar. Full close: no badge, including the Asia evening leading into it.
 // Holidays when stocks are shut but futures trade: Asia and London stay, no PRE-MKT.
 function sessionHoliday(n,y,mo,d,mins){ // mo: 0-11
@@ -11402,12 +11423,14 @@ function rangeChartTab(){
       .then(function(){clearTimeout(to);ntBusy=false;});
   }
   // 1000 pt view: restack after new 400R data. Same bar still forming = update it; anything else redraws with the view kept.
+  // Returns true only when the forming bar really changed (the 400R row ids never match the stacked bars, so poll can't tell by itself).
   function bigLive(){
     var rows=rangeAgg(ntMerge(cloudRows),1000),r=rows[rows.length-1],last=RB[RB.length-1];
     if(!r)return;
-    if(rows.length!==RB.length||!last||last.id!==r.id){apply(cloudRows);return;}
+    if(rows.length!==RB.length||!last||last.id!==r.id){apply(cloudRows);return false;}
+    if(last.high===+r.h&&last.low===+r.l&&last.close===+r.c&&last.done===!!r.done)return false;
     try{series.update(barOf(r));}catch(e){_dbg(e);}
-    ntOvDue=true;status(r,RB.length);
+    ntOvDue=true;status(r,RB.length);return true;
   }
   var livePaintFn=null,liveCheckFn=null;
   function barOf(r){
@@ -12148,7 +12171,8 @@ function rangeChartTab(){
     bT.style.color="#c9d6e6";bB.style.cssText="display:block;height:8px;background:#12233a;width:"+(narrow?40:90)+"px;";bF.style.cssText="display:block;height:8px;width:0;background:#3b82f6;";bB.appendChild(bF);
     bP.style.color="#00e676";bC.style.cssText="color:#00e5ff;font-weight:700;font-size:14px;border-left:1px solid #2a3d57;padding-left:8px;";
     [bB,bP,bC].forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
-    function clkPaint(){var d=Math.max(0,Math.floor(Date.now()/1000)-lastRawT),L=RB[RB.length-1];clk.style.display=(!L||Date.now()-chgAt>600000)?"none":"flex";if(!L)return;
+    // the bar timer counts open-market time only: it freezes (and stays up) over the 5-6 PM break, weekends and holidays
+    function clkPaint(){var now=Math.floor(Date.now()/1000),mk=mktTime(lastRawT,now),d=mk.secs,L=RB[RB.length-1];clk.style.display=(!L||(mk.open&&Date.now()-chgAt>600000))?"none":"flex";if(!L)return;
       var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bF.style.width=(tk*100/full)+"%";bP.textContent=pc+"%";
       if(is1k&&d>=86400)bC.innerHTML='<span style="color:#fff">'+Math.floor(d/86400)+"d</span> "+Math.floor(d%86400/3600)+"h "+Math.floor(d%3600/60)+'m <span style="color:#fff">'+(d%60)+"s</span>";
       else bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
@@ -12243,7 +12267,7 @@ function rangeChartTab(){
         var had=cloudRows.filter(function(r){return r.id===lastId;})[0];
         if(rows[0].id!==lastId||(had&&+had.t!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
         cloudRows=cloudRows.filter(function(r){return r.id<rows[0].id;}).concat(rows);lastId=rows[rows.length-1].id;
-        bigLive();if(chg){try{ovRefresh();}catch(e){_dbg(e);}}failN=0;return;
+        if(bigLive()&&!ntT){try{ovRefresh();}catch(e){_dbg(e);}}failN=0;return; // on a PC ntTick picks it up
       }
       if(rows[0].id!==lastId||(k!==undefined&&RB[k].raw!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
       rangeCacheMerge(rows);
