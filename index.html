@@ -593,6 +593,7 @@ function _dbg(e,key,held){
     var tie=false;
     if(msg.indexOf("__errlog")>-1) return; // the log's own sync must not feed the log
     if(key===undefined&&_dbgReqFail&&_dbgReqFail.k.indexOf("__errlog")<0&&Date.now()-_dbgReqFail.t<3000&&!(e&&/^(TypeError|ReferenceError|SyntaxError|RangeError)$/.test(e.name))){key=_dbgReqFail.k;tie=true;}
+    if(tie&&_dbgHeld.some(function(h){return h.soft&&h.k===key;})) return;
     var k=key||"",old=null;
     for(var i=_edgeErrs.length-1;i>=0;i--){
       var x=_edgeErrs[i];
@@ -609,6 +610,21 @@ function _dbgOk(key){
   if(key){_errOkElsewhere(key);_dbgHeld=_dbgHeld.filter(function(h){if(h.k!==key) return true;clearTimeout(h.t);return false;});}
   if(!key||!_edgeErrs.length||!_dbgEntry(key)) return;
   _edgeErrs=_edgeErrs.filter(function(x){return x.k!==key;});_dbgSave();
+}
+// Blips stay out of the log: a failed read, a dropped stream or a busy server (429 / 5xx) is listed only if it is
+// still failing 2 minutes later. Orders, saves, sign-in errors and crashes list at once. _dbgOk(key) cancels the wait.
+var _NT_KEY="nt:http://127.0.0.1:7881/",_NT_REQ=/^(req:GET |es:|nt:)http:\/\/127\.0\.0\.1:7881\//;
+function _dbgSoft(msg,key){
+  if(!key||!/^(req:GET |ws:|es:|oanda:stream)/.test(key)) return _dbg(msg,key);
+  // every NinjaTrader read that gets no answer is the same outage: one line
+  if(_NT_REQ.test(key)&&!/^HTTP /.test(msg)){key=_NT_KEY;msg="NinjaTrader link down  (127.0.0.1:7881)";}
+  if(_dbgEntry(key)) return _dbg(msg,key);
+  if(_dbgHeld.some(function(h){return h.soft&&h.k===key;})) return;
+  var h={k:key,m:msg,soft:true};h.t=setTimeout(function(){_dbgHeld.splice(_dbgHeld.indexOf(h),1);_dbg(msg,key);},120000);_dbgHeld.push(h);
+}
+// The feed is back: drop its no-answer lines, listed or still waiting. HTTP errors stay until that same request works.
+function _dbgFeedBack(re){
+  _edgeErrs.concat(_dbgHeld).filter(function(x){return re.test(x.k)&&/^(Request failed|NinjaTrader link down|Live stream)/.test(x.m||"");}).forEach(function(x){_dbgOk(x.k);});
 }
 // other Edge windows share the list
 window.addEventListener("storage",function(ev){if(ev.key===_ERR_KEY){_edgeErrs=_dbgRead(ev.newValue);_dbgState();}});
@@ -881,8 +897,8 @@ function _dbgQuiet(url,method){
 // A local app being closed takes a few seconds to show in __edgeProc, so wait, then check again before logging.
 function _dbgLocal(url,method,msg,key){
   if(_dbgQuiet(url,method)) return;
-  if(!/^(?:https?|wss?):\/\/127\.0\.0\.1:788[12]\//.test(url)) return _dbg(msg,key);
-  if(!_dbgQuiet(url,method)) setTimeout(function(){if(!_dbgQuiet(url,method)) _dbg(msg,key);},8000);
+  if(!/^(?:https?|wss?):\/\/127\.0\.0\.1:788[12]\//.test(url)) return _dbgSoft(msg,key);
+  if(!_dbgQuiet(url,method)) setTimeout(function(){if(!_dbgQuiet(url,method)) _dbgSoft(msg,key);},8000);
 }
 // Live streams that drop (closing one on purpose is not logged).
 (function(){
@@ -894,7 +910,7 @@ function _dbgLocal(url,method,msg,key){
         this.addEventListener("close",function(ev){
           if(!this._edgeClosed&&ev.code!==1000) _dbgLocal(String(u),"GET","Live stream dropped  "+String(u).split("?")[0]+"  (code "+ev.code+")","ws:"+_dbgClean(u));
         });
-        this.addEventListener("message",function(){if(_errAll().length) _dbgOk("ws:"+_dbgClean(u));});
+        this.addEventListener("message",function(){if(_errAll().length||_dbgHeld.length) _dbgOk("ws:"+_dbgClean(u));});
       }
       close(c,r){this._edgeClosed=true;if(c===undefined) super.close();else super.close(c,r);}
     };
@@ -905,7 +921,7 @@ function _dbgLocal(url,method,msg,key){
       constructor(u,o){
         super(u,o);
         this.addEventListener("error",function(){_dbgLocal(String(u),"GET","Live stream error  "+String(u).split("?")[0],"es:"+_dbgClean(u));});
-        ["open","message"].forEach(function(n){this.addEventListener(n,function(){if(_edgeErrs.length) _dbgOk("es:"+_dbgClean(u));});},this);
+        ["open","message"].forEach(function(n){this.addEventListener(n,function(){if(_edgeErrs.length||_dbgHeld.length){_dbgOk("es:"+_dbgClean(u));if(String(u).indexOf("http://127.0.0.1:7881/")===0) _dbgFeedBack(_NT_REQ);}});},this);
       }
     };
   }
@@ -924,8 +940,8 @@ function _dbgLocal(url,method,msg,key){
     return real(input,init).then(function(r){
       // EdgeFeed answers 404 to /bars when it has no bars for that symbol (no chart open for it, or still loading): not an error
       if(r.status===404&&url==="http://127.0.0.1:7881/bars"){_dbgOk(key);return r;}
-      if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();_dbg("HTTP "+r.status+"  "+url+which,key);}
-      else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);}
+      if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();(r.status===429||r.status>=500?_dbgSoft:_dbg)("HTTP "+r.status+"  "+url+which,key);}
+      else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);if(method==="GET"&&url.indexOf("http://127.0.0.1:7881/")===0) _dbgFeedBack(_NT_REQ);}
       return r;
     },function(err){
       // A timeout on a local app that is running means it is not answering, so that one does log.
@@ -10225,7 +10241,7 @@ function btcFeedOpen(){
   if(!f.wd) f.wd=setInterval(function(){ // silent socket (sleep / wifi change): drop and reconnect
     if(f.ws&&Date.now()-f.lastMsg>20000){
       // log only a repeat (2 in 10 min) seen on screen: one is normal after sleep or a wifi change
-      if(!document.hidden&&navigator.onLine!==false){var n=Date.now();if(n-(f.quietAt||0)<6e5) _dbg("BTC live feed went silent: reconnected","ws:"+BTC_WS);f.quietAt=n;}
+      if(!document.hidden&&navigator.onLine!==false){var n=Date.now();if(n-(f.quietAt||0)<6e5) _dbgSoft("BTC live feed went silent: reconnected","ws:"+BTC_WS);f.quietAt=n;}
       var w=f.ws;f.ws=null;try{w.close();}catch(e){_dbg(e);}btcFeedOpen();}
   },10000);
   if(f.ws) return;
@@ -10326,7 +10342,7 @@ function oandaFeedOpen(){
           if(!ln) return;
           var m;try{m=JSON.parse(ln);}catch(e){window._dbg&&_dbg(e);return;}
           f.lastMsg=Date.now();f.fail=0;
-          if(_edgeErrs.length){_dbgOk("oanda:stream");_edgeErrs.map(function(x){return x.k;}).forEach(function(k){if(/^req:GET \S+\/(oanda-stream|pricing\/stream)(\s|$)/.test(k)) _dbgOk(k);});} // either route working clears both
+          if(_edgeErrs.length||_dbgHeld.length){_dbgOk("oanda:stream");_edgeErrs.map(function(x){return x.k;}).forEach(function(k){if(/^req:GET \S+\/(oanda-stream|pricing\/stream)(\s|$)/.test(k)) _dbgOk(k);});} // either route working clears both
           if(!f.got){f.got=true;try{localStorage.setItem("edge_oanda_stream_mode",JSON.stringify(f.proxy?"proxy":"direct"));}catch(e){_dbg(e);}}
           if(m.type==="PRICE"&&m.tradeable!==false&&m.bids&&m.asks&&m.bids.length&&m.asks.length&&m.time)
             oandaCacheTick(m.instrument,(parseFloat(m.bids[0].price)+parseFloat(m.asks[0].price))/2,Date.parse(m.time.slice(0,19)+"Z"));
@@ -10341,7 +10357,7 @@ function oandaFeedOpen(){
     f.ac=null;
     // weekend: no prices to stream, so not an error. Keep trying once a minute without using up the retries.
     if(_fxClosed()){setTimeout(oandaFeedOpen,60000);return;}
-    window._dbg&&_dbg("Live price stream dropped: "+((__e&&__e.message)||__e),"oanda:stream");
+    window._dbgSoft&&_dbgSoft("Live price stream dropped: "+((__e&&__e.message)||__e),"oanda:stream");
     if(!f.got) f.proxy=!f.proxy;
     f.fail++;
     setTimeout(oandaFeedOpen,f.fail>5?60000:3000);
@@ -10362,7 +10378,7 @@ function oandaFetchSince(k,from){
 function oandaCacheTick(inst,px,ms){
   if(!isFinite(px)||!isFinite(ms)) return;
   var f=_oFeed,now=Date.now(),save=now-f.savedAt>15000;
-  f.mids[inst]=px;f.at[inst]=now;try{edgeAlertTick(inst,px);}catch(e){_dbg(e);}
+  f.mids[inst]=px;f.at[inst]=now;if(_edgeErrs.length||_dbgHeld.length) _dbgFeedBack(new RegExp("^req:GET \\S+/instruments/"+inst+"/candles(\\s|$)"));try{edgeAlertTick(inst,px);}catch(e){_dbg(e);}
   if(OANDA_DXY_PAIRS.some(function(p){return p.inst===inst;})){ // DXY = ICE formula over the latest mid of each leg
     var v=50.14348112,ok=true;
     OANDA_DXY_PAIRS.forEach(function(p){var m=f.mids[p.inst];if(m==null) ok=false;else v*=Math.pow(m,p.weight);});
