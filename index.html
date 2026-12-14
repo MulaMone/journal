@@ -11659,7 +11659,7 @@ function rangeChartTab(){
     });
   }
   function ovInit(){
-    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};fvgAttach();emaFwdAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
+    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#ff8c00",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};laneAttach();fvgAttach();emaFwdAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
     fvgAttach();sessAttach();
     OV={e14:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
@@ -11667,7 +11667,7 @@ function rangeChartTab(){
         hi:[],lo:[],lv:[],tg:{},last:{}};
     [["e50","\uD83D\uDCB8\uD83D\uDCB2\uD83D\uDCB0\uD83D\uDEEB"]].forEach(function(t){var d=document.createElement("div");d.textContent=t[1];d.style.cssText="position:absolute;z-index:5;pointer-events:none;padding:0;background:none;font:10px 'Courier New',monospace;line-height:12px;white-space:nowrap;display:none;";chartDiv.appendChild(d);OV.tg[t[0]]=d;});
     try{chart.timeScale().subscribeVisibleLogicalRangeChange(ovTags);}catch(e){window._dbg&&_dbg(e);}
-    ovRounds(250,1500);k1Attach();
+    laneAttach();ovRounds(250,1500);k1Attach();
   }
   // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen
   var k1Base=null,k1Px=null;
@@ -11774,15 +11774,28 @@ function rangeChartTab(){
           updateAllViews:function(){}
         });}catch(e){_dbg(e);}
   }
-  function ovLanes(segs,color,pool,w){ // one 2-point line series per swing segment (whitespace gaps didn't break the line), pooled and reused
-    segs.sort(function(x,y){return x.a-y.a;});
-    segs.forEach(function(sg,k){
-      if(!pool[k])pool[k]=chart.addLineSeries({color:color,lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
-      var d=[{time:RB[sg.a].time,value:sg.v}];if(sg.b>sg.a)d.push({time:RB[sg.b].time,value:sg.v});
-      var st=color+(w||2);if(pool[k]._st!==st){pool[k].applyOptions({color:color,lineWidth:w||2});pool[k]._st=st;}
-      var dk=d[0].time+"|"+(d[1]?d[1].time:"")+"|"+sg.v;if(pool[k]._d!==dk){pool[k]._d=dk;pool[k].setData(d);} // unchanged lines are left alone: redrawing them all took most of every refresh
-    });
-    for(var k=segs.length;k<pool.length;k++)if(pool[k]._d!==""){pool[k]._d="";pool[k].setData([]);}
+  // Swing lines are painted by one layer. As a chart series each (hundreds with EXTEND on) every one re-indexed all the bars: seconds per tap.
+  var lanePools=[],laneRepaint=null;
+  function ovLanes(segs,color,pool,w){
+    if(lanePools.indexOf(pool)<0)lanePools.push(pool);
+    pool.color=color;pool.w=w||2;pool.segs=segs.filter(function(g){return g.b>g.a;}).map(function(g){return {a:RB[g.a].time,b:RB[g.b].time,v:g.v};});
+    if(laneRepaint)laneRepaint();
+  }
+  function laneAttach(){
+    lanePools=[];
+    var view=[{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){target.useMediaCoordinateSpace(function(sc){
+      var ctx=sc.context,W=sc.mediaSize.width,ts=chart.timeScale();ctx.save();ctx.setLineDash([]);
+      lanePools.forEach(function(p){
+        ctx.strokeStyle=p.color;ctx.lineWidth=p.w;ctx.beginPath();
+        p.segs.forEach(function(g){
+          var x0=ts.timeToCoordinate(g.a),x1=ts.timeToCoordinate(g.b);if(x0==null||x1==null||x1<0||x0>W)return;
+          var y=series.priceToCoordinate(g.v);if(y==null)return;ctx.moveTo(x0,y);ctx.lineTo(x1,y);
+        });
+        ctx.stroke();
+      });
+      ctx.restore();
+    });}};}}];
+    series.attachPrimitive({attached:function(p){laneRepaint=p.requestUpdate;},detached:function(){laneRepaint=null;},paneViews:function(){return view;},updateAllViews:function(){}});
   }
   function ovTags(){ // EMA names sit on the line at the last bar (like the 5m 20 / 5m 50 tags), not on the price axis
     if(!OV||!RB.length)return;
@@ -12222,18 +12235,20 @@ function rangeChartTab(){
       if(!rows.length){if(lastId){clearInterval(timer);loadFresh();}return;}
       // the row we were following is gone or now holds another bar: the stored bars were rewritten (NinjaTrader's own bars came in, or a contract roll), so load them all again
       var k=idIdx[lastId];
+      // the lines and averages are only worked out again when a bar really changed (it was every 3s, which dragged on phones)
+      var chg=rows.some(function(r){var i=idIdx[r.id];if(i===undefined)return true;var b=RB[i];return b.high!==+r.h||b.low!==+r.l||b.close!==+r.c||b.done!==!!r.done;});
       if(is1k){
         var had=cloudRows.filter(function(r){return r.id===lastId;})[0];
         if(rows[0].id!==lastId||(had&&+had.t!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
         cloudRows=cloudRows.filter(function(r){return r.id<rows[0].id;}).concat(rows);lastId=rows[rows.length-1].id;
-        bigLive();try{ovRefresh();}catch(e){_dbg(e);}failN=0;return;
+        bigLive();if(chg){try{ovRefresh();}catch(e){_dbg(e);}}failN=0;return;
       }
       if(rows[0].id!==lastId||(k!==undefined&&RB[k].raw!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
       rangeCacheMerge(rows);
       cloudRows=cloudRows.filter(function(r){return r.id<rows[0].id;}).concat(rows);
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
-      if(dropGhosts())try{series.setData(RB);}catch(e){_dbg(e);}
-      try{ovRefresh();}catch(e){_dbg(e);}
+      if(dropGhosts()){chg=true;try{series.setData(RB);}catch(e){_dbg(e);}}
+      if(chg){try{ovRefresh();}catch(e){_dbg(e);}}
       status(rows[rows.length-1],Object.keys(tmap).length);failN=0;
     }).catch(function(e){_dbg(e);});
   }
