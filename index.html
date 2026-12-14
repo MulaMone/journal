@@ -3549,6 +3549,7 @@ function alCss(){
   ".al-menu .sw{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:5px 10px 8px}.al-menu .sw b{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-sizing:border-box}.al-menu .sw b.on{border-color:#fff}.al-menu .sw b.cu{background:conic-gradient(#ff4444,#ffb020,#00e676,#22d3ee,#2f80ff,#c084fc,#ff4444);position:relative;overflow:hidden}.al-menu .sw b.cu.has{background:none}.al-menu .sw b.cu input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}"+
   ".al-menu .tpl{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .tpl span{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#e8f0ff}.al-menu .tpl span.on{background:rgba(34,211,238,.18);border-color:#22d3ee}.al-menu .tpl i{width:10px;height:10px;border-radius:50%}"+
   ".al-menu input{-webkit-user-select:text;user-select:text}"+
+  ".al-menu .lk{margin-left:auto;display:flex;align-items:center;justify-content:center;width:34px;height:26px;margin-top:-4px;margin-bottom:-4px;border-radius:8px;border:1px solid #2a3d63;color:#9fb3d6}.al-menu .row .lk svg{color:inherit}.al-menu .lk.on{border-color:#22d3ee;background:#0e3550;color:#22d3ee}"+
   ".al-menu .tx{display:flex;gap:6px;padding:0 10px 8px}.al-menu .tx label{flex:1;min-width:0;display:block}.al-menu .tx label.pc{flex:0 0 84px}.al-menu .tx .lbl{padding-left:0}.al-menu .tx input.rt{width:100%;margin:2px 0 0}"+
   ".al-menu .seg{display:flex;gap:4px;padding:2px 10px 8px}.al-menu .seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:12px;color:#9fb3d6}.al-menu .seg span.on{background:rgba(34,211,238,.18);border-color:#22d3ee;color:#e8f0ff}"+
   ".al-menu input.rt{display:block;margin:2px 10px 8px;width:calc(100% - 20px);box-sizing:border-box;background:#0b1a33;color:#e8f0ff;border:1px solid rgba(255,255,255,.14);border-radius:6px;height:30px;padding:0 8px;font:13px system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;outline:none}.al-menu input.rt:focus{border-color:#22d3ee}"+
@@ -3805,6 +3806,8 @@ var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff","#8a94
 var RAY_TPL=[{n:"BZ",col:"#e040fb",w:3},{n:"Z",col:"#90bff9",w:2}]; // one-tap ray templates: colour + width
 var RAY_TICK={NQ:0.25,ES:0.25,YM:1,RTY:0.1,GC:0.1,CL:0.01,NG:0.001,DXY:0.005,BTC:5}; // one arrow-key step
 var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
+var RAY_LOCK_ON='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+var RAY_LOCK_OFF=RAY_LOCK_ON.replace("0 1 8 0v4","0 1 8 0"); // locked rays cannot be dragged, nudged or re-priced
 function rayTagText(col){return col==="#00804a"||col==="#c62828"?"#ffffff":"#040d1a";}
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
 // The web chart keys its feed by OANDA name (NAS100_USD); the 400R and GPU charts say NQ. Rays are always kept under the short name.
@@ -3878,7 +3881,10 @@ function rayMerge(local,cloud,del){
   Object.keys(seen).forEach(function(id){var e=seen[id];(out[e.s]=out[e.s]||[]).push(e.x);});
   return out;
 }
-function rayCloudSoon(){clearTimeout(_rayTimer);_rayTimer=setTimeout(rayCloudSync,1200);rayLinkSoon();}
+function rayCloudSoon(){clearTimeout(_rayTimer);_rayTimer=setTimeout(function(){_rayTimer=0;rayCloudSync();},1200);rayLinkSoon();}
+var _rayNowAfter=false; // a delete came in while a sync was running: go again straight away
+function rayCloudNow(){clearTimeout(_rayTimer);_rayTimer=0;if(_rayBusy)_rayNowAfter=true;rayCloudSync();}
+function rayFlush(){if(_rayTimer) rayCloudNow();} // don't leave an edit waiting when the app is closed or switched away from
 // Desktop only: the native GPU chart serves its ray file on 127.0.0.1:7882. POST our rays, merge what it answers (no sign-in, no cloud involved).
 var _rayLinkBusy=false,_rayLinkDown=0,_rayLinkT=0;
 function rayLinkSoon(){if(!window._edgeDesktop)return;clearTimeout(_rayLinkT);_rayLinkT=setTimeout(rayLinkSync,300);}
@@ -3921,13 +3927,29 @@ function rayCloudSync(){
     if(after!==before){try{localStorage.setItem("edge_chart_rays",after);}catch(e){_dbg(e);}rayNotify();}
     if(JSON.stringify(cs.rays||{})===after&&JSON.stringify(cs.del||[])===JSON.stringify(del)&&JSON.stringify(cs.bas||{})===JSON.stringify(cbas)) return;
     return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:new Date().toISOString()});
-  }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;rayCloudSoon();}});
+  }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;if(_rayNowAfter){_rayNowAfter=false;rayCloudSync();}else rayCloudSoon();}});
 }
-setInterval(function(){if(!document.hidden&&_rayAtt.length)rayCloudSync();},30000);
+// Every device checks every 5s (and the moment you come back). The desktop app keeps checking while minimized or on another tab, because the GPU chart
+// gets its rays from here. Phones only check while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
+var _rayTickAt=0;
+function rayTick(){
+  var desk=!!window._edgeDesktop;
+  if(!_edgeSessGet()) return; // signed out: these checks must never bring up the sign-in screen
+  if(!desk&&(document.hidden||!_rayAtt.length)) return;
+  if(Date.now()-_rayTickAt<4500) return;
+  _rayTickAt=Date.now();rayCloudSync();
+  if(desk&&document.hidden) rayLinkSync();
+}
+(function(){
+  try{var w=new Worker(URL.createObjectURL(new Blob(["setInterval(function(){postMessage(0)},1000)"],{type:"text/javascript"})));w.onmessage=rayTick;}
+  catch(e){_dbg(e);setInterval(rayTick,1000);}
+})();
+function rayWake(){if(document.hidden){rayFlush();return;}if(_edgeSessGet()&&(_rayAtt.length||window._edgeDesktop)){_rayTickAt=Date.now();rayCloudSync();}}
+document.addEventListener("visibilitychange",rayWake);window.addEventListener("focus",rayWake);window.addEventListener("pageshow",rayWake);window.addEventListener("pagehide",rayFlush);
 // o: {chart,series,chartDiv,sym,getBars,onOpen,isDead,simple}. simple=true: this chart has no other right-click menu, so right-click opens a one-row "Add horizontal ray" menu.
 function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
-  var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rSel=null,rTap=null,rayFlag=false,raySwallow=0;
+  var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rSel=null,rTap=null,rayFlag=false,raySwallow=0,stale=false;
   rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
   function save(){raySetList(sym,rays);}
   function touch(r){r.u=Date.now();save();}
@@ -3955,6 +3977,7 @@ function edgeRaysAttach(o){
   }
   function draw(){
     if(dead) return;
+    if(stale&&!menu&&!rDrag){stale=false;rays=rayList(sym);} // a change that arrived while a menu was open
     var w=chartDiv.clientWidth,h=chartDiv.clientHeight,dpr=window.devicePixelRatio||1;
     if(!w||!h) return;
     if(rcv.width!==Math.round(w*dpr)||rcv.height!==Math.round(h*dpr)){rcv.width=Math.round(w*dpr);rcv.height=Math.round(h*dpr);rcv.style.width=w+"px";rcv.style.height=h+"px";}
@@ -3976,8 +3999,14 @@ function edgeRaysAttach(o){
         if(!r.ext&&a>=0){x.beginPath();x.arc(a,y,6,0,6.2832);x.fill();x.stroke();}
         if(pw-Math.max(a,0)>=56){ // too short for a grip beside the dot: dot only
           var gx=(Math.max(a,0)+pw)/2;
+          if(r.lk){ // padlock in place of the grip
+            x.beginPath();x.arc(gx,y,11,0,6.2832);x.fill();x.stroke();
+            x.lineWidth=1.5;x.beginPath();x.arc(gx,y-2,3,3.1416,0);x.lineTo(gx+3,y);x.moveTo(gx-3,y-2);x.lineTo(gx-3,y);x.stroke();
+            x.fillStyle=r.col;x.fillRect(gx-5,y,10,6);
+          } else {
           x.beginPath();x.moveTo(gx-11,y-8);x.arc(gx+11,y,8,-1.5708,1.5708);x.arc(gx-11,y,8,1.5708,4.7124);x.closePath();x.fill();x.stroke();
           x.lineWidth=1.5;x.beginPath();[-6,0,6].forEach(function(d){x.moveTo(gx+d,y-4);x.lineTo(gx+d,y+4);});x.stroke();
+          }
         }
       }
       if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-(sel?12:6));}
@@ -4043,7 +4072,7 @@ function edgeRaysAttach(o){
     // phones: never wider or taller than the chart; a short chart scrolls the menu so Delete stays reachable
     m.style.maxWidth=(chartDiv.clientWidth-20)+"px";m.style.maxHeight=(chartDiv.clientHeight-20)+"px";m.style.overflowY="auto";m.style.overscrollBehavior="contain";
     m.addEventListener("touchmove",function(e){e.stopPropagation();},{passive:true});
-    m.innerHTML='<div class="lbl">TEMPLATE</div><div class="tpl"></div><div class="lbl">COLOR</div><div class="sw"></div><div class="tx"><label><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"></label><label class="pc"><div class="lbl">PRICE</div><input class="rt pr" type="text" inputmode="decimal"></label></div><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span></div>';
+    m.innerHTML='<div class="lbl">TEMPLATE</div><div class="tpl"></div><div class="lbl">COLOR</div><div class="sw"></div><div class="tx"><label><div class="lbl">TEXT</div><input class="rt" type="text" maxlength="40" placeholder="Add text"></label><label class="pc"><div class="lbl">PRICE</div><input class="rt pr" type="text" inputmode="decimal"></label></div><div class="lbl">TEXT POSITION</div><div class="seg" data-k="a"><span data-v="c">Center</span><span data-v="r">Right</span></div><div class="lbl">STYLE</div><div class="seg" data-k="d"><span data-v="">Solid</span><span data-v="7 5">Dashed</span><span data-v="2 4">Dotted</span></div><div class="lbl">WIDTH</div><div class="seg" data-k="w"><span data-v="1">1</span><span data-v="2">2</span><span data-v="3">3</span><span data-v="4">4</span></div><div class="sep"></div><div class="row ex">'+AL_EXTL+'<span>Extend left</span><span class="tgl"></span></div><div class="sep"></div><div class="row dg del">'+AL_TRASH+'<span>Delete ray</span><span class="lk"></span></div>';
     var tp=m.querySelector(".tpl");
     RAY_TPL.forEach(function(t){var b=document.createElement("span");b.innerHTML='<i style="background:'+t.col+'"></i>'+t.n;b.addEventListener("click",function(){r.col=t.col;r.w=t.w;touch(r);paint();});tp.appendChild(b);});
     var sw=m.querySelector(".sw");
@@ -4058,7 +4087,7 @@ function edgeRaysAttach(o){
     m._commit=function(){ // apply a typed price; unchanged or unreadable text leaves the ray alone
       if(pin.value===m._shown) return;
       var v=parseFloat(pin.value.replace(/,/g,""));
-      if(isFinite(v)&&v>0&&rays.indexOf(r)>-1){setShown(r,v);touch(r);}
+      if(isFinite(v)&&v>0&&!r.lk&&rays.indexOf(r)>-1){setShown(r,v);touch(r);}
       pin.value=m._shown=priceStr(r);
     };
     m._sync=function(){if(document.activeElement!==pin) pin.value=m._shown=priceStr(r);};
@@ -4066,14 +4095,14 @@ function edgeRaysAttach(o){
     function keep(){return {p:r.p,c:r.c,g:r.g,gt:r.gt};}
     var p0=keep();pin.addEventListener("focus",function(){p0=keep();}); // Esc puts the ray back here
     function stepPx(d){ // Up/Down in the box: one tick, the ray follows
-      if(rays.indexOf(r)<0) return;
+      if(r.lk||rays.indexOf(r)<0) return;
       m._commit(); // anything typed but not applied yet is the starting point
       place(r,shown(r)+d*tick());touch(r);pin.value=m._shown=priceStr(r);
     }
     ["keydown","keyup","keypress"].forEach(function(ev){pin.addEventListener(ev,function(e){
       e.stopPropagation();if(ev!=="keydown") return;
       if((e.key==="ArrowUp"||e.key==="ArrowDown")&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();stepPx(e.key==="ArrowUp"?1:-1);}
-      else if(e.key==="Escape"){if((r.p!==p0.p||r.c!==p0.c)&&rays.indexOf(r)>-1){r.p=p0.p;r.c=p0.c;r.g=p0.g;r.gt=p0.gt;touch(r);}pin.value=m._shown=priceStr(r);hideMenu();}
+      else if(e.key==="Escape"){if(!r.lk&&(r.p!==p0.p||r.c!==p0.c)&&rays.indexOf(r)>-1){r.p=p0.p;r.c=p0.c;r.g=p0.g;r.gt=p0.gt;touch(r);}pin.value=m._shown=priceStr(r);hideMenu();}
       else if(e.key==="Enter") hideMenu();
     });});
     [].forEach.call(m.querySelectorAll(".seg"),function(sg){
@@ -4093,8 +4122,12 @@ function edgeRaysAttach(o){
     paint();
     var tg=m.querySelector(".tgl");if(r.ext) tg.classList.add("on");
     m.querySelector(".ex").addEventListener("click",function(){r.ext=!r.ext;tg.classList.toggle("on",r.ext);touch(r);});
+    var lb=m.querySelector(".lk");
+    function paintLock(){lb.innerHTML=r.lk?RAY_LOCK_ON:RAY_LOCK_OFF;lb.classList.toggle("on",!!r.lk);lb.title=r.lk?"Unlock ray":"Lock ray";pin.readOnly=!!r.lk;pin.style.opacity=r.lk?"0.5":"";}
+    lb.addEventListener("click",function(e){e.stopPropagation();if(rays.indexOf(r)<0) return;m._commit();r.lk=!r.lk;touch(r);paintLock();draw();});
+    paintLock();
     var armed=false,dl=m.querySelector(".del");
-    dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;save();hideMenu();});
+    dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;save();rayCloudNow();hideMenu();});
     openEl(m,x,y);
   }
   function context(e){
@@ -4114,7 +4147,7 @@ function edgeRaysAttach(o){
     var r=hit(q[0],q[1],tol);
     // tell the chart's tap handlers this press belongs to a ray (no crosshair flip / double-tap recenter)
     if(isT) chartDiv._rayTouch=!!r;else chartDiv._rayClick=!!(r||rSel);
-    if(r&&r.id===rSel){
+    if(r&&r.id===rSel&&!r.lk){
       rayFlag=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
       if(isT) chartDiv.style.touchAction="none";
       rDrag={r:r,x:q[0],y:q[1],moved:false,touch:isT,sx:r.ext?null:rayX(r)};
@@ -4143,7 +4176,7 @@ function edgeRaysAttach(o){
     }
     if(e.pointerType&&e.pointerType!=="mouse") return;
     var hv=inUi(e.target)?null:hit(q[0],q[1]);
-    var cur=hv?(hv.id===rSel?"ns-resize":"pointer"):"";
+    var cur=hv?(hv.id===rSel&&!hv.lk?"ns-resize":"pointer"):"";
     if(hv!==rHover||(hv&&chartDiv.style.cursor!==cur)){rHover=hv;chartDiv.style.cursor=cur;}
   }
   function onUp(e){
@@ -4151,7 +4184,7 @@ function edgeRaysAttach(o){
     if(rTap){
       var tp=rTap;rTap=null;
       if(e.type==="pointercancel"&&e.pointerType!=="mouse") rSel=null; // the browser took the swipe over as a scroll
-      if(e.type==="pointerup"&&!dead&&Date.now()-tp.at<500){if(tp.r){rSel=tp.r.id;raySwallow=Date.now();}else rSel=null;}
+      if(e.type==="pointerup"&&!dead&&Date.now()-tp.at<500){if(tp.r){var lr=tp.r.id===rSel&&e.pointerType!=="mouse"?rays.filter(function(k){return k.id===rSel&&k.lk;})[0]:null;rSel=tp.r.id;raySwallow=Date.now();if(lr){var lq=rel(e);editMenu(lr,lq[0],lq[1]);}}else rSel=null;} // a second tap on a locked ray opens its menu, to unlock it
       return;
     }
     if(!rDrag) return;
@@ -4166,7 +4199,7 @@ function edgeRaysAttach(o){
     if(dead||(!ud&&!lr)||!rSel||rDrag||e.ctrlKey||e.metaKey||e.altKey||!chartDiv.offsetParent||(o.isDead&&o.isDead())) return; // offsetParent: this chart is on screen
     var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return;
     var lk=document.getElementById("edge-lock");if(lk&&getComputedStyle(lk).display!=="none") return;
-    var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r) return;
+    var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r||r.lk) return; // locked: the chart keeps the arrows
     if(ud){place(r,shown(r)+ud*tick());touch(r);}else if(!nudgeBar(r,lr)) return;
     if(menu&&menu._sync) menu._sync();
     e.preventDefault();e.stopPropagation();
@@ -4176,7 +4209,7 @@ function edgeRaysAttach(o){
   window.addEventListener("pointermove",onMove);window.addEventListener("pointerup",onUp);window.addEventListener("pointercancel",onUp);window.addEventListener("storage",onStore);
   var api={
     draw:draw,context:context,add:add,close:hideMenu,
-    reload:function(){if(dead||rDrag||menu) return;rays=rayList(sym);}, // not while one is being dragged or edited
+    reload:function(){if(dead) return;if(rDrag||menu){stale=true;return;}rays=rayList(sym);}, // not while one is being dragged or edited
     stop:function(){
       dead=true;hideMenu();
       window.removeEventListener("pointermove",onMove);window.removeEventListener("pointerup",onUp);window.removeEventListener("pointercancel",onUp);window.removeEventListener("storage",onStore);window.removeEventListener("keydown",onKey,true);
@@ -20764,7 +20797,11 @@ function analystTab(){
 function openAnalysisTab(){
   var isM=isMobile();
   var el=div();
-  var sh=div("sh");sh.innerHTML="Opening Analysis";el.appendChild(sh);
+  var sh=div("sh");sh.innerHTML="Opening Analysis";
+  sh.style.cssText="gap:8px;";
+  var bk=document.createElement("button");bk.id="oa-back";bk.textContent="\u2190 BACK";
+  bk.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:11px;letter-spacing:1.5px;padding:"+(isM?"9px 14px":"6px 12px")+";border-radius:3px;cursor:pointer;flex-shrink:0;margin-left:auto;";
+  bk.onclick=function(){switchTab("home");};sh.appendChild(bk);el.appendChild(sh);
   function sec(title){var d=div();d.style.cssText="margin-bottom:18px;";var h=div();h.style.cssText="font-size:13px;letter-spacing:3px;color:var(--text3);text-transform:uppercase;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);";h.textContent=title;d.appendChild(h);return d;}
   function miniCard(html){return "<div style='background:var(--bg2);border:1px solid var(--border);border-radius:4px;padding:12px 14px;'>"+html+"</div>";}
 
