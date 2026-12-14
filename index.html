@@ -874,7 +874,7 @@ function _dbgQuiet(url,method){
   if(/^https?:\/\/query\d\.finance\.yahoo\.com\//.test(url)) return true; // the browser always blocks it
   if(/\/pricing\/stream$|\/functions\/v1\/oanda-stream$/.test(url)&&typeof _fxClosed==="function"&&_fxClosed()) return true; // market closed
   var m=url.match(/^(?:https?|wss?):\/\/127\.0\.0\.1:(788[12])\//);
-  if(!m||(m[1]==="7881"&&String(method||"GET").toUpperCase()==="POST")) return false;
+  if(!m||(m[1]==="7881"&&String(method||"GET").toUpperCase()==="POST"&&!/\/copier$/.test(url))) return false; // /copier is not an order
   var p=window.__edgeProc,nt=m[1]==="7881";
   return !p||!((nt?p.nt:p.gpu)>=(nt?60:15));
 }
@@ -5809,7 +5809,7 @@ function openSettings(){
 var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#992828","#040d1a"],exit:["#ffab00","#9a6700","#040d1a"],be:["#00d4d4","#007f7f","#040d1a"],profit:["#1b8a4a","#0f5a2f","#ffffff"],white:["#e8f0ff","#8a99b8","#040d1a"],mint:["#8ff0b4","#4a9e6e","#040d1a"]};
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
-  {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Close NinjaTrader","Ctrl `",true]]},
+  {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
   {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"]]}
 ];
 function edgeKeysPage(body){
@@ -23482,6 +23482,21 @@ setTimeout(function(){try{layout();lists();}catch(e){window._dbg&&_dbg(e);}},800
   document.addEventListener('keydown',function(e){
     if(!(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.repeat&&e.code==='Backquote'))return;
     e.preventDefault();shut();
+  },true);
+  // Ctrl+Shift+Enter: bring up the trade copier window in NinjaTrader (through EdgeFeed)
+  function copier(){
+    var lk=document.getElementById('edge-lock');
+    if((lk&&lk.style.display!=='none')||document.getElementById('edge-signin'))return;
+    fetch('http://127.0.0.1:7881/copier',{method:'POST'}).then(function(r){
+      if(r.status===404){toast('Update EdgeFeed in NinjaTrader',4000);return;}
+      return r.json().then(function(j){toast(j&&j.ok?'Opening trade copier\u2026':(j&&j.err)||'NinjaTrader refused',j&&j.ok?1500:4000);});
+    }).catch(function(){toast('Trade copier: NinjaTrader is not connected',4000);});
+  }
+  window.addEventListener('keydown',function(e){
+    if(!(e.ctrlKey&&e.shiftKey&&!e.altKey&&!e.metaKey&&!e.repeat&&e.key==='Enter'))return;
+    var t=e.target,n=t&&t.tagName;
+    if(n==='INPUT'||n==='TEXTAREA'||(t&&t.isContentEditable))return;
+    e.preventDefault();e.stopPropagation();copier();
   },true);
   l.addEventListener('click',go);
   document.addEventListener('keydown',function(e){
