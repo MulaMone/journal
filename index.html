@@ -10662,6 +10662,25 @@ function vtxSprite(){ // tilted two-tone vortex, drawn once
   g.fillStyle="#fff";g.beginPath();g.arc(0,0,3,0,2*Math.PI);g.fill();
   return c;
 }
+// The swing process across the top of the KEY card: 100 pt bars, then 250 pt, then 1k. Icons are copied from the card's own rows.
+function tmbProcessStrip(cols){
+  var rows=[].filter.call(cols.querySelectorAll("div"),function(d){return d.style.display==="flex"&&d.querySelector(":scope > svg, :scope > span > img");});
+  function icon(label,tag){
+    var r=rows.filter(function(d){var t=[].map.call(d.querySelectorAll(":scope > span"),function(x){return x.textContent.trim();});return t.indexOf(label)>=0&&(!tag||t.indexOf(tag)>=0);})[0];
+    return r?r.firstElementChild.outerHTML:"";
+  }
+  var groups=[["100 pts",[["Nebula",icon("Nebula"),"forming"],["Nova",icon("Nova"),"2-4 behind"],["Supernova",icon("Supernova"),"5+ behind","or"],["Star",icon("Star"),"held 2"],["Glow",icon("Glow"),"held 5"]]],
+    ["250 pt",[["Possible",icon("Possible"),"may be 250"],["Confirmed",icon("Confirmed"),"250 swing"],["Gold",icon("Gold"),"250 str 5"]]],
+    ["1k",[["S1",icon("Tail","S1"),"1k str 1"],["S2",icon("Comet","S2"),"1k str 2"],["Galaxy",icon("Galaxy"),"1k str 5"]]]];
+  function sep(t){return '<div style="color:#6f86ad;align-self:center;padding-top:14px">'+(t||"\u203a")+'</div>';}
+  var html=groups.map(function(g){
+    var k=g[0]==="1k";
+    return '<div style="display:flex;flex-direction:column;flex:'+g[1].length+'"><div style="color:'+(k?"#c4b5fd":"#6f86ad")+';letter-spacing:1px;text-align:center;border-bottom:1px solid '+(k?"rgba(196,181,253,0.35)":"#1e3d73")+';margin:0 6px 4px">'+g[0]+'</div><div style="display:flex;justify-content:space-around">'
+      +g[1].map(function(x,i){return (i?sep(x[3]):"")+'<div style="display:flex;flex-direction:column;align-items:center;white-space:nowrap"><div style="height:30px;display:flex;align-items:center;transform:scale(.85)">'+x[1]+'</div><div style="color:#e8f0ff;font-weight:700">'+x[0]+'</div><div style="color:#c9a84c;font-size:11px">'+x[2]+'</div></div>';}).join("")+'</div></div>';
+  }).join(sep());
+  var s=document.createElement("div");s.style.cssText="display:flex;gap:2px;border-bottom:1px solid #1a3260;padding-bottom:8px;margin-bottom:8px;";s.innerHTML=html;
+  return s;
+}
 function tmbLegendKey(chartDiv,btn){
   var card=null,block=null,chk=0;
   var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render
@@ -10683,7 +10702,7 @@ function tmbLegendKey(chartDiv,btn){
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
     var left=document.createElement("div");while(card.firstChild)left.appendChild(card.firstChild);
     var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
-    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">1k</div>'
+    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div id="k1-head" style="color:#c4b5fd;letter-spacing:1px;margin-bottom:2px">1k</div>'
       +row(ln("#ffffff"),"13","White","1k chart\'s 13 EMA")
       +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA")
       +row('<span style="width:64px;flex:none;display:flex;justify-content:center"><img alt="" src="'+vtxSprite().toDataURL()+'" width="27" height="27" style="margin:-4px 0"></span>',"S5","Galaxy","1k chart\'s strength 5 swing"));
@@ -10695,8 +10714,11 @@ function tmbLegendKey(chartDiv,btn){
       +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
       +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
       +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>');
-    card.appendChild(left);card.appendChild(tmbSwingsColumn());
-    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;display:flex;gap:12px;width:max-content;box-sizing:border-box;";
+    for(var el=left.querySelector("#k1-head").previousElementSibling;el;el=el.nextElementSibling)[el].concat([].slice.call(el.querySelectorAll("[style]"))).forEach(function(x){x.setAttribute("style",x.getAttribute("style").replace(/#1a3260|#1e3d73/g,"rgba(196,181,253,0.35)"));});
+    var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
+    cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
+    card.appendChild(tmbProcessStrip(cols));card.appendChild(cols);
+    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
     block=document.createElement("div");block.id="tmb-legend-block";block.style.cssText="position:fixed;z-index:9100;";
     [block,card].forEach(function(x){x.addEventListener("contextmenu",function(e){e.preventDefault();});});
