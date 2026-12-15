@@ -4135,7 +4135,7 @@ impl App {
         let mut px_in = false;
         let grey = rgb(0x6f86ad);
         let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(10.0).inner_margin(egui::Margin::same(10));
-        let area = egui::Area::new(egui::Id::new("ray_menu")).order(egui::Order::Foreground).fixed_pos(m.pos).show(ctx, |u| {
+        let area = egui::Area::new(egui::Id::new("ray_menu")).order(egui::Order::Foreground).fixed_pos(m.pos).sense(Sense::drag()).show(ctx, |u| {
             frame.show(u, |u| {
                 u.set_width(250.0);
                 u.label(egui::RichText::new("TEMPLATE").size(10.0).color(grey));
@@ -4263,6 +4263,12 @@ impl App {
                 });
             });
         });
+        if area.response.dragged() { // the menu moves by its empty space and labels (buttons and boxes keep their own clicks)
+            let sr = ctx.screen_rect();
+            m.pos += area.response.drag_delta();
+            m.pos.x = m.pos.x.clamp(sr.left() + 4.0, (sr.right() - area.response.rect.width() - 4.0).max(sr.left() + 4.0));
+            m.pos.y = m.pos.y.clamp(sr.top() + 4.0, (sr.bottom() - area.response.rect.height() - 4.0).max(sr.top() + 4.0));
+        }
         let over = ctx.input(|i| i.pointer.hover_pos()).map_or(false, |p| area.response.rect.contains(p) || ctx.layer_id_at(p).map_or(false, |l| l != area.response.layer_id && l.order == egui::Order::Foreground));
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !over) {
             keep = false;

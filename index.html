@@ -3979,7 +3979,7 @@ function edgeRaysAttach(o){
   function touch(r){r.u=Date.now();save();}
   function toChartT(t){return t-etOffsetHoursAt(t*1000)*3600;} // Edge shows ET wall-clock on the chart's UTC axis
   function toRealT(tm){var u=tm+etOffsetHoursAt((tm+5*3600)*1000)*3600;return tm+etOffsetHoursAt(u*1000)*3600;}
-  function snap(p){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){window._dbg&&_dbg(e);}return +(Math.round(p/mm)*mm).toFixed(8);}
+  function snap(p){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){window._dbg&&_dbg(e);}if(!o.cfd&&RAY_TICK[sym])mm=RAY_TICK[sym];return +(Math.round(p/mm)*mm).toFixed(8);}
   function fmtP(p){try{return series.priceFormatter().format(p);}catch(e){window._dbg&&_dbg(e);return alFmt(p);}}
   function shown(r){return rayShown(r,sym,!!o.cfd);}
   function place(r,v){raySet(r,sym,!!o.cfd,v,(!o.cfd&&o.gapNow)?o.gapNow():null);}
@@ -4061,6 +4061,18 @@ function edgeRaysAttach(o){
     m.style.left=Math.max(4,Math.min(x,chartDiv.clientWidth-m.offsetWidth-4))+"px";
     m.style.top=Math.max(4,Math.min(y,chartDiv.clientHeight-m.offsetHeight-4))+"px";
     menu=m;
+    if(m._drag){ // the ray menu can be dragged by its empty space and section labels (mouse / pen; a finger scrolls it)
+      m.style.cursor="move";
+      m.addEventListener("pointerdown",function(e){
+        if(e.pointerType==="touch"||e.button!==0) return;
+        var t=e.target;if(t!==m&&!(t.classList&&(t.classList.contains("lbl")||t.classList.contains("tpl")||t.classList.contains("sw")||t.classList.contains("tx")))) return;
+        var sx=e.clientX,sy=e.clientY,l0=parseFloat(m.style.left)||0,t0=parseFloat(m.style.top)||0,id=e.pointerId;
+        function mv(ev){if(ev.pointerId!==id)return;m.style.left=Math.max(4,Math.min(l0+ev.clientX-sx,chartDiv.clientWidth-m.offsetWidth-4))+"px";m.style.top=Math.max(4,Math.min(t0+ev.clientY-sy,chartDiv.clientHeight-m.offsetHeight-4))+"px";}
+        function up(ev){if(ev.pointerId!==id)return;document.removeEventListener("pointermove",mv,true);document.removeEventListener("pointerup",up,true);document.removeEventListener("pointercancel",up,true);}
+        document.addEventListener("pointermove",mv,true);document.addEventListener("pointerup",up,true);document.addEventListener("pointercancel",up,true);
+        e.preventDefault();
+      });
+    }
     var off=function(e){if(menu!==m){document.removeEventListener("pointerdown",off,true);return;}if(!m.contains(e.target)){hideMenu();document.removeEventListener("pointerdown",off,true);}};
     setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);
   }
@@ -4150,6 +4162,7 @@ function edgeRaysAttach(o){
     function paintLock(){lb.innerHTML=r.lk?RAY_LOCK_ON:RAY_LOCK_OFF;lb.classList.toggle("on",!!r.lk);lb.title=r.lk?"Unlock ray":"Lock ray";pin.readOnly=!!r.lk;pin.style.opacity=r.lk?"0.5":"";}
     lb.addEventListener("click",function(e){e.stopPropagation();if(rays.indexOf(r)<0) return;m._commit();r.lk=!r.lk;touch(r);paintLock();draw();});
     paintLock();
+    m._drag=true;
     var armed=false,dl=m.querySelector(".del");
     dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;save();rayCloudNow();hideMenu();});
     openEl(m,x,y);
@@ -12210,7 +12223,7 @@ function rangeChartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){zb.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(zb);
     function recenter(){try{chart.priceScale("right").applyOptions({autoScale:true});var n=RB.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-(isMobile()?35:60)),to:n+8});}catch(e){_dbg(e);}}
-    var RAYS=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:"NQ",getBars:function(){return RB;},isDead:gone,gapNow:function(){var f=_oFeed,m=f.mids.NAS100_USD,L=RB[RB.length-1];if(m==null||!L||Date.now()-(f.at.NAS100_USD||0)>15000)return null;var g=m-L.close;return isFinite(g)&&Math.abs(g)<2000?g:null;}});
+    var RAYS=edgeRaysAttach({chart:chart,series:series,chartDiv:chartDiv,sym:"NQ",getBars:function(){return RB;},isDead:gone,gapNow:function(){var f=_oFeed,m=f.mids.NAS100_USD,L=RB[RB.length-1];if(!_rangeLive.on||Date.now()-_rangeLive.t>=180000)return null; /* delayed bars would put the price drift into the gap */ if(m==null||!L||Date.now()-(f.at.NAS100_USD||0)>15000)return null;var g=m-L.close;return isFinite(g)&&Math.abs(g)<2000?g:null;}});
     try{oandaFeedOpen();edgeAlertsAttach(chart,series,chartDiv,"NQ","NAS100_USD",function(){return NaN;},function(){return null;},{ray:RAYS,dead:gone,gap:function(){var b=rayBasAll().NQ;return b&&typeof b.v==="number"?b.v:null;}});}catch(e){_dbg(e);}
     (function tagLoop(){if(gone()){try{RAYS.stop();}catch(e){window._dbg&&_dbg(e);}return;}try{ovTags();}catch(e){window._dbg&&_dbg(e);}try{RAYS.draw();}catch(e){window._dbg&&_dbg(e);}requestAnimationFrame(tagLoop);})(); // keep the EMA tag glued to its line while the price scale rescales / the view moves
     var dtL=0;
