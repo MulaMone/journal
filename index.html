@@ -10899,10 +10899,33 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
             var cvL=document.createElement("canvas");
             cvL.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:6;";
             chartDiv.appendChild(cvL);
+            // PAIRS: with 2+ contracts each stop / target gets contract numbers. NinjaTrader's feed has no OCO link, so contracts are paired by tightness:
+            // per account the tightest stop goes with the nearest target, the next with the next ... (an order of qty 2 covers two numbers). Uses the real order prices, so numbers never reshuffle while you drag.
+            var hoverCon=null;
+            function pairsOf(){
+              var cons=[],by={},groups={};
+              liveArr.forEach(function(o){if(o.k!=="E"&&o.k!=="P"&&o.avg!=null) (groups[o.acct]=groups[o.acct]||[]).push(o);});
+              Object.keys(groups).forEach(function(g){
+                var st=[],tg=[],f=function(a,b){return a.d-b.d;};
+                groups[g].forEach(function(o){var dr=o.kk>=0?1:-1;if(o.k==="S") st.push({o:o,d:(o.avg-o.px)*dr});else tg.push({o:o,d:(o.px-o.avg)*dr});});
+                st.sort(f);tg.sort(f);
+                var ex=function(a){var r=[];a.forEach(function(x){var q=Math.min(20,Math.max(1,Math.round(x.o.qty||1)));for(var i=0;i<q;i++) r.push(x.o.id);});return r;};
+                var se=ex(st),te=ex(tg),n=Math.max(se.length,te.length);
+                if(n<2) return;
+                for(var k=0;k<n;k++){var ci=cons.length;cons.push({s:se[k]||null,t:te[k]||null,n:k+1});if(se[k]) (by[se[k]]=by[se[k]]||[]).push(ci);if(te[k]) (by[te[k]]=by[te[k]]||[]).push(ci);}
+              });
+              return {cons:cons,by:by};
+            }
+            // contracts lit: the box being dragged, else the number under the pointer, else every contract in the box under the pointer
+            function focusOf(P){
+              if(drag) return P.by[drag.id]||[];
+              if(!hoverId||!P.by[hoverId]) return [];
+              return hoverCon!=null&&P.by[hoverId].indexOf(hoverCon)>=0?[hoverCon]:P.by[hoverId];
+            }
             (function drawL(){
               if(!chartDiv.isConnected||!cvL.isConnected) return;
               try{
-                var W=chartDiv.clientWidth,H=chartDiv.clientHeight,dpr=window.devicePixelRatio||1,it=[],sg=W+"x"+H+"|"+hoverId+"|"+(toast?toast.msg:"")+"|"+(drag?"d":"")+"|"+multi;
+                var W=chartDiv.clientWidth,H=chartDiv.clientHeight,dpr=window.devicePixelRatio||1,it=[],P=pairsOf(),fc=focusOf(P),sg=W+"x"+H+"|"+hoverId+"|"+(toast?toast.msg:"")+"|"+(drag?"d":"")+"|"+multi+"|"+fc.join(",")+"|"+P.cons.length;
                 labs.forEach(function(o){var y=series.priceToCoordinate(o.p);if(y!=null){it.push({o:o,y:y});sg+="|"+Math.round(y)+o.name+(o.usd==null?"":Math.round(o.usd*100));}});
                 if(sg!==sigD){
                   sigD=sg;
@@ -10916,7 +10939,8 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                   // stop / target / waiting-order labels share one fixed width on the left; the entry chip sits right beside them so it never covers a stop
                   var pm=multi?(it.reduce(function(m,r){return r.o.acct&&r.o.acct.length>m.length?r.o.acct:m;},"")+" "):"";
                   var hasP=it.some(function(r){return r.o.k==="P";}),hasST=it.some(function(r){return r.o.k!=="E";});
-                  var lw=Math.ceil(cx.measureText(pm+"TARGET   +$9999.00").width)+52;
+                  var nmx=0;for(var pk in P.by){nmx=Math.max(nmx,Math.min(10,P.by[pk].length));}
+                  var lw=Math.ceil(cx.measureText(pm+"TARGET   +$9999.00").width)+52+(nmx?nmx*20+6:0);
                   if(hasP) lw=Math.max(lw,Math.ceil(cx.measureText(pm+"BUY LMT 9   waiting to fill").width)+36);
                   var ex=12+(hasST?lw+10+(hasP?30:0):0);
                   // push labels apart so none overlap (not while a drag is in progress, so the dragged label stays under the pointer)
@@ -10925,6 +10949,18 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                   function xbtn(xx,y,hot){cx.fillStyle=hot?"#4a1c24":"#0a1424";cx.fillRect(xx,y,26,24);cx.lineWidth=1.5;cx.strokeStyle="#ff8a8a";cx.strokeRect(xx+0.75,y+0.75,24.5,22.5);cx.strokeStyle="#ffffff";cx.lineWidth=2;cx.lineCap="round";cx.beginPath();cx.moveTo(xx+8,y+7);cx.lineTo(xx+18,y+17);cx.moveTo(xx+18,y+7);cx.lineTo(xx+8,y+17);cx.stroke();cx.lineCap="butt";}
                   function rbtn(xx,y,hot){cx.fillStyle=hot?"#4a3410":"#0a1424";cx.fillRect(xx,y,26,24);cx.lineWidth=1.5;cx.strokeStyle="#ffb15c";cx.strokeRect(xx+0.75,y+0.75,24.5,22.5);cx.strokeStyle="#ffffff";cx.lineWidth=2;cx.lineCap="round";cx.lineJoin="round";cx.beginPath();cx.moveTo(xx+9,y+17);cx.lineTo(xx+9,y+7);cx.moveTo(xx+6,y+10);cx.lineTo(xx+9,y+7);cx.lineTo(xx+12,y+10);cx.moveTo(xx+17,y+7);cx.lineTo(xx+17,y+17);cx.moveTo(xx+14,y+14);cx.lineTo(xx+17,y+17);cx.lineTo(xx+20,y+14);cx.stroke();cx.lineCap="butt";cx.lineJoin="miter";}
                   rects=[];
+                  // zone between each lit contract's stop and target (red at the stop end, green at the target end)
+                  if(fc.length){
+                    var pw=70;try{pw=chart.priceScale("right").width()||70;}catch(e3){window._dbg&&_dbg(e3);}
+                    var yOf={};it.forEach(function(r){yOf[r.o.id]=r.y;});
+                    fc.forEach(function(ci){
+                      var c=P.cons[ci];if(!c||c.s==null||c.t==null||yOf[c.s]==null||yOf[c.t]==null) return;
+                      var ys=yOf[c.s],yt=yOf[c.t],y1=Math.min(ys,yt),y2=Math.max(ys,yt);
+                      if(y2-y1<1) return;
+                      var gr=cx.createLinearGradient(0,ys,0,yt);gr.addColorStop(0,"rgba(229,57,53,0.16)");gr.addColorStop(1,"rgba(0,200,83,0.16)");
+                      cx.fillStyle=gr;cx.fillRect(0,y1,Math.max(0,W-pw),y2-y1);
+                    });
+                  }
                   it.forEach(function(r){
                     var o=r.o,ly=r.ly,acc=o.k==="S"?"#ff4d4d":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2ee67a",usd=o.usd,txt2=usd==null?"":"   "+(usd>=0?"+":"−")+"$"+Math.abs(Math.round(usd*100)/100).toFixed(2);
                     var w1=cx.measureText(o.name).width,w2=txt2?cx.measureText(txt2).width:0,y=ly-12,x=o.k==="E"?ex:12,bw=o.k==="E"?w1+w2+26:lw,vis=ly>0&&ly<H-ph;
@@ -10950,7 +10986,16 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                       cx.strokeStyle=busyG?"#ffffff":"#888780";cx.lineWidth=1.5;cx.lineCap="round";cx.beginPath();
                       for(var gi=0;gi<3;gi++){cx.moveTo(x+bw-24,y+7+gi*5);cx.lineTo(x+bw-8,y+7+gi*5);}
                       cx.stroke();cx.lineCap="butt";
-                      if(vis) rects.push({t:"o",x:x,y:y,w:bw,h:24,id:o.id});
+                      // contract numbers (white circles) this order covers
+                      var bl=P.by[o.id]||[],bn=Math.min(10,bl.length);
+                      cx.font="500 11px monospace";cx.textAlign="center";
+                      for(var bj=0;bj<bn;bj++){
+                        var bcx=x+bw-30-(bn-bj)*20+10,lit=fc.indexOf(bl[bj])>=0;
+                        cx.beginPath();cx.arc(bcx,ly,8,0,Math.PI*2);cx.fillStyle=lit?"#ffffff":"#0a1424";cx.fill();cx.lineWidth=1.5;cx.strokeStyle="#ffffff";cx.stroke();
+                        cx.fillStyle=lit?"#0a1424":"#ffffff";cx.fillText(String(P.cons[bl[bj]].n),bcx,ly+1);
+                      }
+                      cx.font="500 14px monospace";cx.textAlign="left";
+                      if(vis) rects.push({t:"o",x:x,y:y,w:bw,h:24,id:o.id,bn:bn,bl:bl});
                     }
                   });
                   if(toast){
@@ -11065,8 +11110,14 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
               }
               applyView();setHover(hit(px,py));
             }
-            chartDiv.addEventListener("mousemove",function(e){if(drag||pressX) return;setHover(hit(e.clientX,e.clientY));},true);
-            chartDiv.addEventListener("mouseleave",function(){if(!drag) setHover(null);});
+            chartDiv.addEventListener("mousemove",function(e){
+              if(drag||pressX) return;
+              var hr=hit(e.clientX,e.clientY),hc=null;
+              if(hr&&hr.bn){var bb=chartDiv.getBoundingClientRect(),mx=e.clientX-bb.left;for(var j=0;j<hr.bn;j++){if(Math.abs(mx-(hr.x+hr.w-30-(hr.bn-j)*20+10))<=10) hc=hr.bl[j];}}
+              if(hc!==hoverCon){hoverCon=hc;sigD="";}
+              setHover(hr);
+            },true);
+            chartDiv.addEventListener("mouseleave",function(){if(!drag){hoverCon=null;setHover(null);}});
             cvL.addEventListener("mousedown",function(e){if(e.button===0) down(e.clientX,e.clientY,e);});
             var wm=function(e){if(!chartDiv.isConnected){cleanup();return;}if(drag) move(e.clientY);};
             var wu=function(e){if(drag||pressX) up(e.clientX,e.clientY);};
@@ -11101,7 +11152,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                   posL.forEach(function(q){if(q[0]===acct) pz=q;});
                   // a long position + a sell order (or short + buy) exits the trade = stop / target; anything else is a waiting entry order
                   var buy=e[3]==="B",exit=!!pz&&((pz[1]>0)!==buy),o;
-                  if(exit) o={k:e[2],id:e[1],px:e[4],usd:null,avg:pz[3],kk:pz[1]*pz[4]*(e[5]||pz[2]),name:e[2]==="S"?"STOP":"TARGET",acct:acct};
+                  if(exit) o={k:e[2],id:e[1],px:e[4],usd:null,avg:pz[3],kk:pz[1]*pz[4]*(e[5]||pz[2]),qty:(e[5]||pz[2]),name:e[2]==="S"?"STOP":"TARGET",acct:acct};
                   else o={k:"P",id:e[1],px:e[4],usd:null,avg:null,kk:0,buy:buy,stp:e[2]==="S",name:(buy?"BUY ":"SELL ")+(e[2]==="S"?"STP ":"LMT ")+(e[5]||1),acct:acct};
                   live.push(o);
                 });
