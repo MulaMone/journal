@@ -4264,7 +4264,7 @@ impl App {
             });
         });
         if area.response.dragged() { // the menu moves by its empty space and labels (buttons and boxes keep their own clicks)
-            let sr = ctx.screen_rect();
+            let sr = ctx.content_rect();
             m.pos += area.response.drag_delta();
             m.pos.x = m.pos.x.clamp(sr.left() + 4.0, (sr.right() - area.response.rect.width() - 4.0).max(sr.left() + 4.0));
             m.pos.y = m.pos.y.clamp(sr.top() + 4.0, (sr.bottom() - area.response.rect.height() - 4.0).max(sr.top() + 4.0));
