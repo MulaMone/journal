@@ -3384,6 +3384,76 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
     }
     (stars, poss, kinds)
 }
+/// Previous 1k candle on the 400R chart: (high, low, 400R bar where the forming 1k bar opened). None until one 1k bar has closed.
+/// A 1k bar is 1000 points tall, stacked from the 400R bars with the same rules as the web chart's rangeAgg(rows, 1000): the bar closes at its far end and
+/// the next one opens one tick beyond, running on across sessions. Inside a 400R bar the path is open > low > high > close (up) or open > high > low > close (down).
+fn k1_levels(cs: &[Candle]) -> Option<(f64, f64, usize)> {
+    const R: f64 = 1000.0;
+    const T: f64 = 0.25;
+    let f = cs.first()?;
+    let (mut ch, mut cl, mut start) = (f.o, f.o, 0usize);
+    let mut prev: Option<(f64, f64)> = None;
+    for (i, k) in cs.iter().enumerate() {
+        let path = if k.c >= k.o { [k.o, k.l, k.h, k.c] } else { [k.o, k.h, k.l, k.c] };
+        for p in path {
+            loop {
+                let next = if p > cl + R {
+                    let top = cl + R;
+                    if top > ch {
+                        ch = top;
+                    }
+                    top + T
+                } else if p < ch - R {
+                    let bot = ch - R;
+                    if bot < cl {
+                        cl = bot;
+                    }
+                    bot - T
+                } else {
+                    break;
+                };
+                prev = Some((ch, cl));
+                (ch, cl, start) = (next, next, i);
+            }
+            ch = ch.max(p);
+            cl = cl.min(p);
+        }
+    }
+    prev.map(|(h, l)| (h, l, start))
+}
+/// Horizontal line with a repeating dash pattern (dash, gap, dash, gap ...), left to right.
+fn dash_pattern(p: &egui::Painter, x0: f32, x1: f32, y: f32, pat: &[f32], st: Stroke) {
+    let (mut x, mut k) = (x0, 0usize);
+    while x < x1 {
+        let len = pat[k % pat.len()];
+        if k % 2 == 0 {
+            p.line_segment([Pos2::new(x, y), Pos2::new((x + len).min(x1), y)], st);
+        }
+        x += len;
+        k += 1;
+    }
+}
+/// The galaxy mark of the 1k button: a tilted two-tone vortex with a soft glow.
+fn vortex(p: &egui::Painter, c: Pos2, r: f32) {
+    p.circle_filled(c, r, Color32::from_rgba_unmultiplied(150, 110, 255, 60));
+    p.circle_filled(c, r * 0.62, Color32::from_rgba_unmultiplied(150, 110, 255, 60));
+    let (sn, cs) = (-28.0f32.to_radians()).sin_cos();
+    for (rmax, rgbv, w) in [(r * 0.95, (196u8, 181u8, 253u8), 1.7f32), (r * 0.6, (255, 255, 255), 1.0)] {
+        for k in 0..2 {
+            let pts: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let f = i as f32 / 24.0;
+                    let t = f * 4.0 + k as f32 * std::f32::consts::PI;
+                    let rr = 1.0 + f * (rmax - 1.0);
+                    let (x, y) = (rr * t.cos(), rr * t.sin() * 0.45);
+                    Pos2::new(c.x + x * cs - y * sn, c.y + x * sn + y * cs)
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, Stroke::new(w, Color32::from_rgb(rgbv.0, rgbv.1, rgbv.2))));
+        }
+    }
+    p.circle_filled(c, 1.6, Color32::WHITE);
+}
 /// 250 pt comet: three streaks = possible, long tail with a white star = confirmed. The tail points left, away from the candles.
 fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool, kind: u8) {
     let col: u32 = if is_high { 0xff2a2a } else { 0x1fe05a };
@@ -3652,6 +3722,7 @@ struct App {
     show_htf: bool,
     htf_i: usize,
     hide_nums: bool,
+    k1_lv: bool, // 400R: previous 1k candle high / mid / low (1kH, 1kM, 1kL); on by default
     note: String,
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
@@ -3759,6 +3830,7 @@ impl App {
             show_htf: true,
             htf_i: 1,
             hide_nums: false,
+            k1_lv: true,
             bar_x: 0.0,
             note: String::new(),
             show_pw: false,
@@ -4504,6 +4576,14 @@ impl eframe::App for App {
                         if ui.selectable_label(*f, lbl).on_hover_text(if lbl == "WEEK" { "Line at the start of each week" } else { "Line at the start of each month" }).clicked() {
                             *f = !*f;
                         }
+                    }
+                }
+                if self.tf == "400R" {
+                    let on = self.k1_lv;
+                    let k_txt = egui::RichText::new("1K").strong().color(if on { Color32::from_rgb(0xc4, 0xb5, 0xfd) } else { Color32::from_rgb(150, 165, 195) });
+                    let resp = if on { ui.add(egui::Button::new(k_txt).fill(hexc(0xc4b5fd, 0.12)).stroke(Stroke::new(1.0, rgb(0xc4b5fd)))) } else { ui.selectable_label(false, k_txt) };
+                    if resp.on_hover_text("Previous 1k candle high / mid / low (1kH, 1kM, 1kL)").clicked() {
+                        self.k1_lv = !self.k1_lv;
                     }
                 }
                 if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
@@ -6137,6 +6217,26 @@ impl eframe::App for App {
                     }
                     clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                     clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, &txt, small.clone(), rgb(col));
+                }
+            }
+
+            // ═════════ 400R: previous 1k candle high / mid / low (lavender), under the EMAs ═════════
+            if is_range && self.k1_lv && n > 1 {
+                if let Some((kh, kl, ks)) = k1_levels(&cs) {
+                    let lav = rgb(0xc4b5fd);
+                    let x0 = x_of(ks as f32).max(plot.left());
+                    for (v, letter, pat) in [(kh, "H", &[9.0f32, 3.0, 2.0, 3.0][..]), ((((kh + kl) / 2.0) * 4.0).round() / 4.0, "M", &[2.0f32, 4.0][..]), (kl, "L", &[9.0f32, 3.0, 2.0, 3.0][..])] {
+                        let y = y_of(v).round() + 0.5;
+                        if y < plot.top() - 24.0 || y > plot.bottom() + 24.0 || x0 >= plot.right() {
+                            continue;
+                        }
+                        dash_pattern(&clip, x0, plot.right(), y, pat, Stroke::new(1.5, lav));
+                        let lx = plot.right() - 78.0; // no room between the start of the line and the price tags: no label
+                        if lx >= x0 {
+                            vortex(&clip, Pos2::new(lx + 11.0, y - 12.0), 10.0);
+                            clip.text(Pos2::new(lx + 24.0, y - 12.0), Align2::LEFT_CENTER, letter, FontId::monospace(13.0), lav);
+                        }
+                    }
                 }
             }
 
