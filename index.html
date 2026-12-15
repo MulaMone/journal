@@ -10909,8 +10909,26 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                 var st=[],tg=[],f=function(a,b){return a.d-b.d;};
                 groups[g].forEach(function(o){var dr=o.kk>=0?1:-1;if(o.k==="S") st.push({o:o,d:(o.avg-o.px)*dr});else tg.push({o:o,d:(o.px-o.avg)*dr});});
                 st.sort(f);tg.sort(f);
-                var ex=function(a){var r=[];a.forEach(function(x){var q=Math.min(20,Math.max(1,Math.round(x.o.qty||1)));for(var i=0;i<q;i++) r.push(x.o.id);});return r;};
-                var se=ex(st),te=ex(tg),n=Math.max(se.length,te.length);
+                var qn=function(o){return Math.min(20,Math.max(1,Math.round(o.qty||1)));};
+                // real pairs: EdgeFeed gives a stop and its own target the same OCO id. Used only when every exit order here has one and no id repeats a side; otherwise guessed by tightness
+                var real=st.length+tg.length>0,bm={},bl=[];
+                st.concat(tg).forEach(function(x){
+                  if(!real) return;
+                  var key=x.o.oco,isS=x.o.k==="S";
+                  if(!key){real=false;return;}
+                  var b=bm[key];if(!b){b=bm[key]={s:null,t:null,d:Infinity};bl.push(b);}
+                  if(isS){if(b.s){real=false;return;}b.s=x.o;b.d=Math.min(b.d,x.d);}
+                  else{if(b.t){real=false;return;}b.t=x.o;if(!b.s) b.d=Math.min(b.d,1e12+x.d);}
+                });
+                var se=[],te=[];
+                if(real){
+                  bl.sort(function(a,b){return a.d-b.d;});
+                  bl.forEach(function(b){var sq=b.s?qn(b.s):0,tq=b.t?qn(b.t):0,m=Math.max(sq,tq);for(var i=0;i<m;i++){se.push(i<sq?b.s.id:null);te.push(i<tq?b.t.id:null);}});
+                }else{
+                  var ex=function(a){var r=[];a.forEach(function(x){for(var i=0;i<qn(x.o);i++) r.push(x.o.id);});return r;};
+                  se=ex(st);te=ex(tg);
+                }
+                var n=Math.max(se.length,te.length);
                 if(n<2) return;
                 for(var k=0;k<n;k++){var ci=cons.length;cons.push({s:se[k]||null,t:te[k]||null,n:k+1});if(se[k]) (by[se[k]]=by[se[k]]||[]).push(ci);if(te[k]) (by[te[k]]=by[te[k]]||[]).push(ci);}
               });
@@ -11152,7 +11170,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                   posL.forEach(function(q){if(q[0]===acct) pz=q;});
                   // a long position + a sell order (or short + buy) exits the trade = stop / target; anything else is a waiting entry order
                   var buy=e[3]==="B",exit=!!pz&&((pz[1]>0)!==buy),o;
-                  if(exit) o={k:e[2],id:e[1],px:e[4],usd:null,avg:pz[3],kk:pz[1]*pz[4]*(e[5]||pz[2]),qty:(e[5]||pz[2]),name:e[2]==="S"?"STOP":"TARGET",acct:acct};
+                  if(exit) o={k:e[2],id:e[1],px:e[4],usd:null,avg:pz[3],kk:pz[1]*pz[4]*(e[5]||pz[2]),qty:(e[5]||pz[2]),oco:e[8]||"",name:e[2]==="S"?"STOP":"TARGET",acct:acct};
                   else o={k:"P",id:e[1],px:e[4],usd:null,avg:null,kk:0,buy:buy,stp:e[2]==="S",name:(buy?"BUY ":"SELL ")+(e[2]==="S"?"STP ":"LMT ")+(e[5]||1),acct:acct};
                   live.push(o);
                 });

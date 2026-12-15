@@ -143,6 +143,7 @@ struct LiveOrd {
     qty: f64,
     acct: String,
     inst: String,                  // contract the order is on (NQ, MNQ, NNQ ...)
+    oco: String,                   // EdgeFeed: the id a stop and its own target share ("" = unknown)
 }
 
 #[derive(Default)]
@@ -1135,16 +1136,16 @@ fn order_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                 .map(|a| a.iter().filter_map(|q| Some((q[0].as_str()?.to_string(), q[1].as_f64()?, q[2].as_f64()?, q[3].as_f64()?, q[4].as_f64()?, q[5].as_str().unwrap_or("").to_string()))).collect())
                 .unwrap_or_default();
             pos_e = pos.iter().map(|q| (q.3, q.1, q.2, q.4, q.0.clone(), q.5.clone())).collect();
-            let mut last: HashMap<String, (i64, bool, f64, String, f64, bool, String)> = HashMap::new();
+            let mut last: HashMap<String, (i64, bool, f64, String, f64, bool, String, String)> = HashMap::new();
             if let Some(a) = v["orders"].as_array() {
                 for e in a {
                     let (Some(t), Some(id), Some(k), Some(px), Some(st)) = (e[0].as_i64(), e[1].as_str(), e[2].as_str(), e[4].as_f64(), e[6].as_str()) else { continue };
                     if last.get(id).map_or(true, |o| t >= o.0) {
-                        last.insert(id.to_string(), (t, k == "S", px, st.to_string(), e[5].as_f64().unwrap_or(0.0), e[3].as_str() == Some("B"), e[7].as_str().unwrap_or("").to_string()));
+                        last.insert(id.to_string(), (t, k == "S", px, st.to_string(), e[5].as_f64().unwrap_or(0.0), e[3].as_str() == Some("B"), e[7].as_str().unwrap_or("").to_string(), e[8].as_str().unwrap_or("").to_string()));
                     }
                 }
             }
-            for (id, (_, is_stop, px, st, qty, buy, inst)) in last {
+            for (id, (_, is_stop, px, st, qty, buy, inst, oco)) in last {
                 if st == "W" {
                     let acct = id.split('|').next().unwrap_or("").to_string();
                     let pz = pos.iter().find(|q| q.0 == acct && (inst.is_empty() || q.5 == inst));
@@ -1152,7 +1153,7 @@ fn order_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                     let exit = pz.map_or(false, |q| (q.1 > 0.0) != buy);
                     // what an exit order is worth: (price - average) x this, with this = direction x dollars per point x the order's contracts
                     let val = if exit { pz.map(|q| (q.3, q.1 * q.4 * if qty > 0.0 { qty } else { q.2 })) } else { None };
-                    live.push(LiveOrd { id: id.clone(), is_stop, px, val, entry: !exit, buy, qty: if qty > 0.0 { qty } else { 1.0 }, acct, inst });
+                    live.push(LiveOrd { id: id.clone(), is_stop, px, val, entry: !exit, buy, qty: if qty > 0.0 { qty } else { 1.0 }, acct, inst, oco });
                 }
             }
             live.sort_by(|a, b| a.px.partial_cmp(&b.px).unwrap_or(std::cmp::Ordering::Equal));
@@ -6618,15 +6619,50 @@ impl eframe::App for App {
                         }
                         st.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
                         tg.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                        let expand = |v: &Vec<(usize, f64)>| -> Vec<usize> { v.iter().flat_map(|(i, _)| std::iter::repeat(*i).take(orders[*i].qty.round().clamp(1.0, 20.0) as usize)).collect() };
-                        let (se, te) = (expand(&st), expand(&tg));
+                        let qn = |i: usize| orders[i].qty.round().clamp(1.0, 20.0) as usize;
+                        // real pairs: EdgeFeed gives a stop and its own target the same OCO id. Used only when every exit order here has one and no id repeats a side;
+                        // otherwise the pairs are guessed by tightness (tightest stop with nearest target ...)
+                        let mut br: Vec<(String, Option<usize>, Option<usize>, f64)> = vec![];
+                        let mut real = !st.is_empty() || !tg.is_empty();
+                        for (i, d) in st.iter().map(|x| (x.0, x.1, true)).chain(tg.iter().map(|x| (x.0, x.1, false))).map(|(i, d, is_s)| ((i, is_s), d)).map(|((i, is_s), d)| (i, (d, is_s))) {
+                            let (d, is_s) = d;
+                            let key = orders[i].oco.clone();
+                            if key.is_empty() {
+                                real = false;
+                                break;
+                            }
+                            let pos = br.iter().position(|b| b.0 == key);
+                            let k = match pos { Some(k) => k, None => { br.push((key, None, None, f64::MAX)); br.len() - 1 } };
+                            let slot = if is_s { &mut br[k].1 } else { &mut br[k].2 };
+                            if slot.is_some() {
+                                real = false;
+                                break;
+                            }
+                            *slot = Some(i);
+                            if is_s || br[k].1.is_none() { br[k].3 = br[k].3.min(if is_s { d } else { f64::MAX / 2.0 + d }); }
+                        }
+                        let (se, te): (Vec<Option<usize>>, Vec<Option<usize>>) = if real {
+                            br.sort_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal));
+                            let (mut se, mut te) = (vec![], vec![]);
+                            for b in &br {
+                                let (sq, tq) = (b.1.map_or(0, |i| qn(i)), b.2.map_or(0, |i| qn(i)));
+                                for k in 0..sq.max(tq) {
+                                    se.push(if k < sq { b.1 } else { None });
+                                    te.push(if k < tq { b.2 } else { None });
+                                }
+                            }
+                            (se, te)
+                        } else {
+                            let expand = |v: &Vec<(usize, f64)>| -> Vec<Option<usize>> { v.iter().flat_map(|(i, _)| std::iter::repeat(Some(*i)).take(qn(*i))).collect() };
+                            (expand(&st), expand(&tg))
+                        };
                         let n = se.len().max(te.len());
                         if n < 2 {
                             continue;
                         }
                         for k in 0..n {
                             let id = cons.len();
-                            let (s, t) = (se.get(k).copied(), te.get(k).copied());
+                            let (s, t) = (se.get(k).copied().flatten(), te.get(k).copied().flatten());
                             cons.push((s, t, k as u32 + 1));
                             if let Some(i) = s { pnum[i].push(id); }
                             if let Some(i) = t { pnum[i].push(id); }
