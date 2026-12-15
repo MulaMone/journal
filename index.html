@@ -2278,6 +2278,8 @@ var DEFAULT_LEVELS=[{l:"VAH/VAL/POC",imp:"high",sess:"",builtin:true},{l:"PDH/PD
 function debounce(fn,ms){var t;return function(){clearTimeout(t);t=setTimeout(fn,ms);};}
 var _syncDebounced=debounce(syncToCloud,2000);
 function setIntraday(v){State.chart_intraday=!!v;}
+// 2m is only offered with INTRADAY on, the trade eye on, a trade opened from the trade log, or when the chart already is on 2m
+function edge2mOk(tf){return State.chart_intraday===true||State.chart_show_trades===true||!!State.chart_focus_ts||tf==="2m";}
 function ls(k,def){try{var v=localStorage.getItem("edge_"+k);return v?JSON.parse(v):def}catch(e){window._dbg&&_dbg(e);return def}}
 var _edgeQ=new URLSearchParams(location.search);window._edgeDetached=_edgeQ.get("detached")==="1";window._edgeDesktop=!!(window.__EDGE_DESKTOP||window.__TAURI_INTERNALS__||window.__TAURI__);if(window._edgeDetached)document.documentElement.classList.add("edge-detached");
 var _isLocal=window.location.protocol==="file:";function ss(k,v){if(window._edgeDetached)return;try{if(k==="trades"&&!_loadingFromCloud) _stampTrades(v);localStorage.setItem("edge_"+k,JSON.stringify(v));if(window._syncToCloud&&!_isLocal) window._syncToCloud();}catch(e){window._dbg&&_dbg(e);updateSyncStatus("error");var warn=document.getElementById("storage-warn");if(!warn){warn=document.createElement("div");warn.id="storage-warn";warn.style.cssText="position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#ff444420;border:1px solid #ff4444;color:#ff4444;font-family:monospace;font-size:11px;padding:8px 16px;border-radius:4px;z-index:9999;letter-spacing:1px;";warn.textContent="⚠ LOCAL STORAGE FULL — DATA NOT SAVED. Clear browser data or export trades.";document.body.appendChild(warn);}}}
@@ -8215,6 +8217,7 @@ function logTab(){
         var ts=tradeTs(trade);
         State.chart_symbol=trade.inst;
         State.chart_focus_ts=ts?Math.floor(ts.getTime()/1000):null;
+        if(ts)State.chart_interval="2m"; // a trade opened from the log shows on 2m
         State.chart_selected_ids=[trade.id];
         switchTab("chart");
       });})(t);
@@ -11212,7 +11215,7 @@ function rangeChartTab(){
   });
   var sp=h("span");sp.style.cssText="width:1px;background:var(--border);margin:0 6px;align-self:stretch;";if(!useWheels)ctrl.appendChild(sp);
   var starBtn=null;
-  (useWheels?[]:["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"]).forEach(function(t){
+  (useWheels?[]:["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"].filter(function(t){return t!=="2m"||edge2mOk(is1k?"1000R":"400R");})).forEach(function(t){
     var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t;
     b.style.cssText=/R$/.test(t)?"border-color:#00e676;color:#00e676;padding:6px 10px;":"border-color:var(--red);color:var(--red);padding:6px 10px;";
     if(t==="1000R")edge1kBtn(b,is1k);
@@ -11246,7 +11249,7 @@ function rangeChartTab(){
   if(starBtn&&!is1k)tmbLegendKey(chartDiv,starBtn);
   var sym="NQ",tf=is1k?"1000R":"400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="1000R"?"1k":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
   var SYMS=[{l:"ES",n:"E-mini S&P 500"},{l:"NQ",n:"E-mini Nasdaq"},{l:"DXY",n:"US Dollar Index"},{l:"CL",n:"Crude Oil"},{l:"GC",n:"Gold"},{l:"NG",n:"Natural Gas"},{l:"BTC",n:"Bitcoin"}];
-  var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"];
+  var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"].filter(function(t){return t!=="2m"||edge2mOk(tf);});
   { // chart fills the screen below the header (no trades list on 400R): phone = down to the wheels, desktop = to the bottom edge
     var fitH=function(tries){
       if(!chartDiv.isConnected){if((tries||0)<30)requestAnimationFrame(function(){fitH((tries||0)+1);});return;}
@@ -12622,6 +12625,7 @@ function chartTab(){
   var sp=h("span");sp.style.cssText="width:1px;background:var(--border);margin:0 6px;align-self:stretch;";if(!useWheels)ctrlRow.appendChild(sp);
 
   var TFS0=eodOnly?["1d","1w","1m","1y"]:(monthlyOk?(sym==="BTC"?["2m","5m","30m","1h","4h","8h","1d","1w","1m"]:["2m","5m","30m","1h","4h","8h","1d","1w","1m","1y"]):["2m","5m","30m","1h","4h","8h","1d","1w"]);
+  TFS0=TFS0.filter(function(t){return t!=="2m"||edge2mOk(tf);});
   var TFS=(sym==="NQ"&&!eodOnly)?TFS0.concat(["400R","1000R"]):TFS0; // NQ only: range bar views (rangeChartTab)
   (useWheels?[]:TFS).forEach(function(t){
     var b=h("button",{className:"btn"});
@@ -12672,7 +12676,9 @@ function chartTab(){
   eyeBtn.title=showTrades?"Hide trade markers":"Show trade markers";
   var applyTradeVisibility=null;
   eyeBtn.addEventListener("click",function(){
+    var _had2m=edge2mOk(tf);
     showTrades=!showTrades;State.chart_show_trades=showTrades;
+    if(edge2mOk(tf)!==_had2m){render();return;} // the 2m button / wheel stop appears or goes away
     eyeBtn.style.cssText="display:flex;align-items:center;justify-content:center;padding:6px 10px;"+(showTrades?"border-color:var(--accent);color:var(--accent);":"border-color:var(--border);color:var(--text3);");
     eyeBtn.innerHTML=showTrades?EYE_OPEN:EYE_OFF;
     eyeBtn.title=showTrades?"Hide trade markers":"Show trade markers";
