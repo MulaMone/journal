@@ -11908,7 +11908,7 @@ function rangeChartTab(){
     laneAttach();ovRounds(250,1500);k1Attach();
   }
   // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen; their price lines only while on screen
-  var k1Base=null,k1Px=null,k1Sw={},k1Lv=null,k1LvRepaint=null; // k1Lv: previous completed 1k bar {h,l,m} + the 400R row where the forming 1k bar opened // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
+  var k1Base=null,k1Px=null,k1Sw={},k1Lv=(function(){try{var c=JSON.parse(localStorage.getItem("edge_k1_lv_last")||"null");return c&&isFinite(c.h)&&isFinite(c.l)&&isFinite(c.m)&&c.id?c:null;}catch(e){return null;}})(),k1LvRepaint=null; // k1Lv: previous completed 1k bar {h,l,m} + the 400R row where the forming 1k bar opened // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
   function k1Load(){rangeFetchBig().then(function(rows){if(gone()||!rows.length)return;rangeStoreBig(rows);k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
   function k1Calc(){
     if(!k1Base||!cloudRows.length)return;
@@ -11919,6 +11919,7 @@ function rangeChartTab(){
     // previous 1k candle: the last closed 1k bar (the last one in the list is always the forming one). When a 1k bar closes, the new one is forming and these three move to the bar that just closed.
     var nb=bars.length;k1Lv=null;
     if(nb>1&&bars[nb-2].done){var pb=bars[nb-2];k1Lv={h:pb.h,l:pb.l,m:Math.round((pb.h+pb.l)/2*4)/4,id:String(bars[nb-1].id).slice(1).split("_")[0]};}
+    try{if(k1Lv)localStorage.setItem("edge_k1_lv_last",JSON.stringify(k1Lv));}catch(e){_dbg(e);} // last levels: painted at once next time, before the big history has loaded
     if(k1LvRepaint)k1LvRepaint();
   }
   // The 1k chart's swings (same rules as swing1k), each placed on the 400R bar that made it. Those are always 250 pt comets:
