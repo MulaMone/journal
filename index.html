@@ -12678,7 +12678,15 @@ function chartTab(){
   eyeBtn.addEventListener("click",function(){
     var _had2m=edge2mOk(tf);
     showTrades=!showTrades;State.chart_show_trades=showTrades;
-    if(edge2mOk(tf)!==_had2m){render();return;} // the 2m button / wheel stop appears or goes away
+    if(edge2mOk(tf)!==_had2m){ // the 2m button / wheel stop appears or goes away: redraw, but keep the zoom where it is
+      try{var _ts=_chartLive&&_chartLive.chart&&_chartLive.chart.timeScale(),_r=_ts&&_ts.getVisibleLogicalRange(),_tr=_ts&&_ts.getVisibleRange();
+        if(_r&&_tr){
+          if(_ts.scrollPosition()>=-0.5)_chartKeepView={mode:"right",spanBars:_r.to-_r.from,gapBars:_ts.scrollPosition()};
+          else _chartKeepView={mode:"center",centerT:Math.round((_tr.from+_tr.to)/2),spanBars:_r.to-_r.from};
+        }
+      }catch(e){_dbg(e);}
+      render();return;
+    }
     eyeBtn.style.cssText="display:flex;align-items:center;justify-content:center;padding:6px 10px;"+(showTrades?"border-color:var(--accent);color:var(--accent);":"border-color:var(--border);color:var(--text3);");
     eyeBtn.innerHTML=showTrades?EYE_OPEN:EYE_OFF;
     eyeBtn.title=showTrades?"Hide trade markers":"Show trade markers";
