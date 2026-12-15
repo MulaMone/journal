@@ -6593,8 +6593,49 @@ impl eframe::App for App {
                 }
                 let any_pend = orders.iter().any(|o| o.entry);
                 let label_of = |is_stop: bool, usd: f64, pre: &str| format!("{}{}   {}${:.2}", pre, if is_stop { "STOP" } else { "TARGET" }, if usd >= 0.0 { "+" } else { "-" }, usd.abs());
+                // PAIRS: with 2+ contracts each stop / target gets contract numbers. NinjaTrader's feed carries no OCO link, so contracts are paired by tightness:
+                // per account + contract the tightest stop goes with the nearest target, next with next ... (an order of qty 2 covers two numbers).
+                // cons[id] = (stop order, target order, number shown). Numbers are worked out from the real order prices, so they never reshuffle while you drag.
+                let mut cons: Vec<(Option<usize>, Option<usize>, u32)> = vec![];
+                let mut pnum: Vec<Vec<usize>> = vec![vec![]; orders.len()];
+                {
+                    let mut gkeys: Vec<(String, String)> = vec![];
+                    for o in orders.iter().filter(|o| !o.entry && o.val.is_some()) {
+                        let k = (o.acct.clone(), o.inst.clone());
+                        if !gkeys.contains(&k) {
+                            gkeys.push(k);
+                        }
+                    }
+                    for (ga, gi) in &gkeys {
+                        let mut st: Vec<(usize, f64)> = vec![];
+                        let mut tg: Vec<(usize, f64)> = vec![];
+                        for (i, o) in orders.iter().enumerate() {
+                            if o.entry || &o.acct != ga || &o.inst != gi {
+                                continue;
+                            }
+                            let Some((avg, kk)) = o.val else { continue };
+                            if o.is_stop { st.push((i, (avg - o.px) * kk)); } else { tg.push((i, (o.px - avg) * kk)); }
+                        }
+                        st.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                        tg.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                        let expand = |v: &Vec<(usize, f64)>| -> Vec<usize> { v.iter().flat_map(|(i, _)| std::iter::repeat(*i).take(orders[*i].qty.round().clamp(1.0, 20.0) as usize)).collect() };
+                        let (se, te) = (expand(&st), expand(&tg));
+                        let n = se.len().max(te.len());
+                        if n < 2 {
+                            continue;
+                        }
+                        for k in 0..n {
+                            let id = cons.len();
+                            let (s, t) = (se.get(k).copied(), te.get(k).copied());
+                            cons.push((s, t, k as u32 + 1));
+                            if let Some(i) = s { pnum[i].push(id); }
+                            if let Some(i) = t { pnum[i].push(id); }
+                        }
+                    }
+                }
+                let nmax = pnum.iter().map(|v| v.len()).max().unwrap_or(0).min(10);
                 // fixed width so the entry chip beside the labels does not jiggle while dollars change
-                let mut lw = text_w(&painter, &format!("{}TARGET   +$9999.00", pre_max), &oqf) + 52.0;
+                let mut lw = text_w(&painter, &format!("{}TARGET   +$9999.00", pre_max), &oqf) + 52.0 + if nmax > 0 { nmax as f32 * 20.0 + 6.0 } else { 0.0 };
                 if any_pend {
                     lw = lw.max(text_w(&painter, &format!("{}BUY LMT 9   waiting to fill", pre_max), &oqf) + 36.0);
                 }
@@ -6604,6 +6645,47 @@ impl eframe::App for App {
                 if self.ord_drag.is_none() {
                     spread_y(&mut ly);
                     spread_y(&mut cy);
+                }
+                // PAIRS hover: pointer on a box lights every contract in it, on one number lights just that one; dragging a box keeps its contracts lit
+                let badge_cx = |lr: Rect, n: usize, j: usize| -> f32 { lr.right() - 30.0 - (n - j) as f32 * 20.0 + 10.0 };
+                let mut focus: Vec<usize> = vec![];
+                if !cons.is_empty() {
+                    if let Some(d) = self.ord_drag.as_ref() {
+                        if let Some(i) = orders.iter().position(|o| o.id == d.0) {
+                            focus = pnum[i].clone();
+                        }
+                    } else if let Some(pp) = ctx.input(|i| i.pointer.hover_pos()) {
+                        for k in 0..views.len() {
+                            if pnum[k].is_empty() {
+                                continue;
+                            }
+                            let lr = Rect::from_min_size(Pos2::new(plot.left() + 12.0, ly[k] - 12.0), Vec2::new(lw, 24.0));
+                            if !lr.contains(pp) {
+                                continue;
+                            }
+                            focus = pnum[k].clone();
+                            let n = pnum[k].len().min(10);
+                            for j in 0..n {
+                                if (pp.x - badge_cx(lr, n, j)).abs() <= 10.0 {
+                                    focus = vec![pnum[k][j]];
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                // zone between each lit contract's stop and target (red at the stop end, green at the target end)
+                for c in &focus {
+                    if let (Some(si), Some(ti)) = (cons[*c].0, cons[*c].1) {
+                        let (y1, y2) = (y_of(views[si].1), y_of(views[ti].1));
+                        let (top, bot) = (y1.min(y2).clamp(plot.top(), plot.bottom()), y1.max(y2).clamp(plot.top(), plot.bottom()));
+                        if bot - top < 1.0 {
+                            continue;
+                        }
+                        let (cs, ct) = (Color32::from_rgba_unmultiplied(229, 57, 53, 40), Color32::from_rgba_unmultiplied(0, 200, 83, 40));
+                        let (ctop, cbot) = if y1 < y2 { (cs, ct) } else { (ct, cs) };
+                        grad_rect(&clip, Rect::from_min_max(Pos2::new(plot.left(), top), Pos2::new(plot.right(), bot)), ctop, ctop, cbot, cbot);
+                    }
                 }
                 // entry lines: your average price, with the open profit / loss at the last price (like NinjaTrader's own)
                 for (i, (avg, dir, qty, pv, acct, inst)) in ents.iter().enumerate() {
@@ -6724,6 +6806,15 @@ impl eframe::App for App {
                         for i in 0..3 {
                             let gy = lr.center().y - 5.0 + i as f32 * 5.0;
                             clip.line_segment([Pos2::new(gx, gy), Pos2::new(gx + 16.0, gy)], Stroke::new(1.5, if busy { Color32::WHITE } else { rgb(0x888780) }));
+                        }
+                        // contract numbers (white circles) this order covers
+                        let bn = pnum[*oi].len().min(10);
+                        for j in 0..bn {
+                            let id = pnum[*oi][j];
+                            let c = Pos2::new(badge_cx(lr, bn, j), lr.center().y);
+                            let lit = focus.contains(&id);
+                            clip.circle(c, 8.0, if lit { Color32::WHITE } else { rgb(0x0a1424) }, Stroke::new(1.5, Color32::WHITE));
+                            clip.text(c, Align2::CENTER_CENTER, cons[id].2.to_string(), FontId::monospace(11.0), if lit { rgb(0x0a1424) } else { Color32::WHITE });
                         }
                         drawn = true;
                     }
