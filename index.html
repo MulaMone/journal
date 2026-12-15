@@ -940,13 +940,14 @@ function _dbgLocal(url,method,msg,key){
     return real(input,init).then(function(r){
       // EdgeFeed answers 404 to /bars when it has no bars for that symbol (no chart open for it, or still loading): not an error
       if(r.status===404&&url==="http://127.0.0.1:7881/bars"){_dbgOk(key);return r;}
+      if(init&&init._edgeQuiet) return r; // self-update check: a failed try is retried by itself, never logged
       if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();(r.status===429||r.status>=500?_dbgSoft:_dbg)("HTTP "+r.status+"  "+url+which,key);}
       else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);if(method==="GET"&&url.indexOf("http://127.0.0.1:7881/")===0) _dbgFeedBack(_NT_REQ);}
       return r;
     },function(err){
       // A timeout on a local app that is running means it is not answering, so that one does log.
       var local=/^http:\/\/127\.0\.0\.1:788[12]\//.test(url),abort=!!err&&err.name==="AbortError";
-      if(!abort||local){
+      if((!abort||local)&&!(init&&init._edgeQuiet)){
         failed();
         _dbgLocal(url,method,"Request failed  "+url+which+"  "+(abort?"no answer":(err&&err.message)||err),key);
         try{err._edgeLogged=true;}catch(x){}
@@ -23439,7 +23440,7 @@ setTimeout(function(){
   if(location.protocol!=="https:") return;
   var url=location.href.split("#")[0],AWAY=30000,EVERY=300000;
   var base=null,tag=null,pending=false,checking=null,awayAt=0,backAt=Date.now(),touched=false,fileHold=0,typed=[];
-  function get(mode){return fetch(url,{cache:mode}).then(function(r){
+  function get(mode){return fetch(url,{cache:mode,_edgeQuiet:true}).then(function(r){
     if(!r.ok) throw new Error("update "+r.status);
     return r.text().then(function(t){if(t.indexOf("</html>")<0) throw new Error("update: partial page");return {t:t,tag:r.headers.get("etag")};});
   });}
@@ -23449,12 +23450,12 @@ setTimeout(function(){
     var p=base===null?get("force-cache").then(function(a){base=a.t;}):Promise.resolve(); // the copy this page was loaded from
     checking=p.then(function(){
       if(tag===null) return true;
-      return fetch(url,{method:"HEAD",cache:"no-store"}).then(function(r){return r.ok&&r.headers.get("etag")!==tag;});
+      return fetch(url,{method:"HEAD",cache:"no-store",_edgeQuiet:true}).then(function(r){return r.ok&&r.headers.get("etag")!==tag;});
     }).then(function(changed){
       if(!changed) return;
       // the etag also changes when only data files are published, so the page text decides
       return get("no-cache").then(function(a){tag=a.tag;if(a.t!==base) pending=true;});
-    }).catch(_dbg).then(function(){checking=null;});
+    }).catch(function(){}).then(function(){checking=null;}); // a failed check is simply tried again later
     return checking;
   }
   function shown(el){return !!(el&&el.isConnected&&el.getClientRects().length);}
