@@ -160,6 +160,7 @@ struct Shared {
     nt_r: HashMap<String, Vec<Candle>>, // NinjaTrader's own 400-range bars (exact tick fills), per symbol; the 400R chart uses these when present
     nt_d: HashMap<String, Vec<Candle>>, // NinjaTrader's own daily bars (long history for D / W / levels)
     nt_conns: HashMap<String, usize>, // open NinjaTrader connections per symbol
+    cfd_last: HashMap<String, (f64, i64)>, // newest OANDA 1m close per symbol (price, ms), kept by gap_poll: a ray placed on the futures chart measures its gap against it
     nt_owner: HashMap<String, String>, // canonical symbol -> raw NinjaTrader symbol that feeds it (MNQ and NQ must not both write the same bars)
     src: String,                      // "NT" or "OANDA" (shown in the toolbar)
     ord_sym: String,                  // chart symbol whose live orders the poller fetches
@@ -1905,6 +1906,9 @@ fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
             let Some((nt_t, nt_c)) = nt else { continue };
             let Ok(cs) = fetch(&base, &tok, inst, "M1", 3, align_for(sym)) else { continue };
             let Some(c) = cs.iter().rev().find(|c| c.t == nt_t && c.done) else { continue };
+            if let Some(lc) = cs.last() {
+                shared.lock().unwrap().cfd_last.insert(sym.to_string(), (lc.c, now_ms()));
+            }
             let gap = c.c - nt_c;
             if !gap.is_finite() || gap.abs() > 2000.0 {
                 continue;
@@ -3684,6 +3688,7 @@ struct App {
     ray_geo: Vec<(String, f32, f32)>,                   // last frame's rays on screen: (id, start x, y), for hit tests
     ray_drag: Option<String>,                           // the ray being dragged
     ray_sel: Option<String>,                            // the selected ray (only this one can be dragged)
+    ray_gn: f64,                                        // gap a ray placed on this chart saves: live CFD price minus this chart's own last price (the futures chart), else ray_bas
     ray_bas: f64,                                       // latest futures->CFD gap for this chart's symbol (rays not yet aligned use it)
     ray_cfd: bool,                                      // this chart shows CFD prices
     ray_grab: f32,                                      // pointer x minus the ray's start x when the drag began
@@ -3792,6 +3797,7 @@ impl App {
             ray_drag: None,
             ray_sel: None,
             ray_bas: 0.0,
+            ray_gn: 0.0,
             ray_cfd: false,
             ray_grab: 0.0,
             ray_menu: None,
@@ -4098,7 +4104,7 @@ impl App {
         let now = now_ms();
         let id = format!("g{:x}{:x}", now, (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) & 0xfff));
         let mut r = Ray { id, t, p: 0.0, col: RAY_COLS[0].to_string(), txt: String::new(), ta: "r".to_string(), dash: String::new(), w: 2, ext: false, lk: false, u: now, c: None, g: None, gt: Some(0) };
-        ray_set(&mut r, p, self.ray_cfd, self.ray_bas);
+        ray_set(&mut r, p, self.ray_cfd, self.ray_gn);
         self.rays.map.entry(self.sym.clone()).or_default().push(r);
         self.rays_save();
     }
@@ -4120,7 +4126,7 @@ impl App {
         let mut del = false;
         // price box: follows the ray (arrows, drag) until something is typed in it
         let step = tick_size(&self.sym);
-        let (bas, cfd) = (self.ray_bas, self.ray_cfd);
+        let (bas, cfd, gn) = (self.ray_bas, self.ray_cfd, self.ray_gn);
         if m.px == m.px0 {
             m.px = fmt_price(ray_shown(&r0, cfd, bas), step);
             m.px0 = m.px.clone();
@@ -4194,7 +4200,7 @@ impl App {
                                 Some(v) if m.px != m.px0 => if cfd { v } else { (v / step).round() * step },
                                 _ => ray_shown(&r0, cfd, bas),
                             };
-                            ray_set(&mut nr, ((from + n as f64 * step) * 1e8).round() / 1e8, cfd, bas);
+                            ray_set(&mut nr, ((from + n as f64 * step) * 1e8).round() / 1e8, cfd, gn);
                             m.px = fmt_price(ray_shown(&nr, cfd, bas), step);
                             m.px0 = m.px.clone();
                         }
@@ -4270,7 +4276,7 @@ impl App {
         } else if (px_done || !keep) && !r0.lk && m.px != m.px0 {
             if let Some(v) = m.px.trim().replace(',', "").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0) {
                 // a typed CFD price is kept exact, a futures price goes to the tick
-                ray_set(&mut nr, if cfd { v } else { (v / step).round() * step }, cfd, bas);
+                ray_set(&mut nr, if cfd { v } else { (v / step).round() * step }, cfd, gn);
             }
             m.px = m.px0.clone(); // shows the ray's price again next frame
         }
@@ -4899,7 +4905,7 @@ impl eframe::App for App {
                     if let Some(ray) = self.rays.map.get_mut(&self.sym).and_then(|list| list.iter_mut().find(|x| !x.lk && sel.as_deref() == Some(x.id.as_str()))) {
                         if u != d {
                             let v = ray_shown(ray, self.ray_cfd, self.ray_bas) + if u { step } else { -step };
-                            ray_set(ray, v, self.ray_cfd, self.ray_bas);
+                            ray_set(ray, v, self.ray_cfd, self.ray_gn);
                             moved = Some(ray.id.clone());
                         }
                         if (l || r) && !ray.ext && cs.first().map_or(false, |c| c.t <= ray.t) {
@@ -4911,7 +4917,7 @@ impl eframe::App for App {
                                 let v = ray_shown(ray, self.ray_cfd, self.ray_bas);
                                 let hg = if !self.ray_cfd && ray.gt == Some(ray.t) { ray.g } else { None };
                                 ray.t = c.t;
-                                ray_set(ray, v, self.ray_cfd, self.ray_bas);
+                                ray_set(ray, v, self.ray_cfd, self.ray_gn);
                                 if hg.is_some() {
                                     ray.g = hg;
                                     ray.gt = Some(ray.t);
@@ -6327,6 +6333,13 @@ impl eframe::App for App {
                 live.unwrap_or(0.0)
             };
             self.ray_bas = ray_bas;
+            self.ray_gn = if ray_cfd {
+                ray_bas
+            } else {
+                let live = self.shared.lock().unwrap().cfd_last.get(&self.sym).copied().filter(|x| now_ms() - x.1 < 20_000).map(|x| x.0 - last.c);
+                live.filter(|g| g.is_finite() && g.abs() < 2000.0).unwrap_or(ray_bas)
+            };
+            let ray_gn = self.ray_gn;
             self.ray_cfd = ray_cfd;
             if cs.len() > 0 && resp.secondary_clicked() {
                 if let Some(pp) = resp.interact_pointer_pos().filter(|p| plot.contains(*p)) {
@@ -6356,7 +6369,7 @@ impl eframe::App for App {
                             if !r.ext && cs.len() > 0 {
                                 r.t = cs[ni].t;
                             }
-                            ray_set(r, np, ray_cfd, ray_bas);
+                            ray_set(r, np, ray_cfd, ray_gn);
                         }
                         ctx.request_repaint();
                     }
