@@ -3723,6 +3723,7 @@ struct App {
     htf_i: usize,
     hide_nums: bool,
     k1_lv: bool, // 400R: previous 1k candle high / mid / low (1kH, 1kM, 1kL); on by default
+    k1_memo: Option<((usize, i64, i64, u64, u64, u64), Option<(f64, f64, usize)>)>, // k1_levels result for the bars it was worked out from: only redone when a bar is added or the forming bar moves
     note: String,
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
@@ -3831,6 +3832,7 @@ impl App {
             htf_i: 1,
             hide_nums: false,
             k1_lv: true,
+            k1_memo: None,
             bar_x: 0.0,
             note: String::new(),
             show_pw: false,
@@ -6222,7 +6224,11 @@ impl eframe::App for App {
 
             // ═════════ 400R: previous 1k candle high / mid / low (lavender), under the EMAs ═════════
             if is_range && self.k1_lv && n > 1 {
-                if let Some((kh, kl, ks)) = k1_levels(&cs) {
+                let key = (n, cs[0].t, cs[n - 1].t, cs[n - 1].h.to_bits(), cs[n - 1].l.to_bits(), cs[n - 1].c.to_bits());
+                if self.k1_memo.as_ref().map_or(true, |m| m.0 != key) {
+                    self.k1_memo = Some((key, k1_levels(&cs)));
+                }
+                if let Some((kh, kl, ks)) = self.k1_memo.as_ref().and_then(|m| m.1) {
                     let lav = rgb(0xc4b5fd);
                     let x0 = x_of(ks as f32).max(plot.left());
                     for (v, letter, pat) in [(kh, "H", &[9.0f32, 3.0, 2.0, 3.0][..]), ((((kh + kl) / 2.0) * 4.0).round() / 4.0, "M", &[2.0f32, 4.0][..]), (kl, "L", &[9.0f32, 3.0, 2.0, 3.0][..])] {
