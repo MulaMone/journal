@@ -4910,7 +4910,10 @@ impl eframe::App for App {
                     let mut moved: Option<String> = None;
                     if let Some(ray) = self.rays.map.get_mut(&self.sym).and_then(|list| list.iter_mut().find(|x| !x.lk && sel.as_deref() == Some(x.id.as_str()))) {
                         if u != d {
-                            let v = ray_shown(ray, self.ray_cfd, self.ray_bas) + if u { step } else { -step };
+                            let mut v = ray_shown(ray, self.ray_cfd, self.ray_bas) + if u { step } else { -step };
+                            if !self.ray_cfd {
+                                v = (v / step).round() * step; // an off-tick ray lands on the tick grid with its first step
+                            }
                             ray_set(ray, v, self.ray_cfd, self.ray_gn);
                             moved = Some(ray.id.clone());
                         }
