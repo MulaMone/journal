@@ -1610,8 +1610,13 @@ fn ray_set(r: &mut Ray, v: f64, cfd: bool, cur: f64) {
         r.c = Some(v);
         r.p = v - ray_gap(r, cur);
     } else {
+        // placed on the futures chart: freeze the gap it was placed with, so a contract roll (new gap) never moves it on the CFD chart
         r.c = None;
         r.p = v;
+        if cur != 0.0 {
+            r.g = Some(cur);
+            r.gt = Some(r.t);
+        }
     }
 }
 #[derive(Clone, Default)]
@@ -4904,8 +4909,13 @@ impl eframe::App for App {
                             let next = if r { cs.get(cs.partition_point(|c| c.t <= at)) } else { cs.partition_point(|c| c.t < at).checked_sub(1).map(|j| &cs[j]) };
                             if let Some(c) = next {
                                 let v = ray_shown(ray, self.ray_cfd, self.ray_bas);
+                                let hg = if !self.ray_cfd && ray.gt == Some(ray.t) { ray.g } else { None };
                                 ray.t = c.t;
                                 ray_set(ray, v, self.ray_cfd, self.ray_bas);
+                                if hg.is_some() {
+                                    ray.g = hg;
+                                    ray.gt = Some(ray.t);
+                                }
                                 moved = Some(ray.id.clone());
                             }
                             l = false;

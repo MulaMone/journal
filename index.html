@@ -3852,7 +3852,11 @@ function rayGap(r,sym){if(r.gt===r.t&&typeof r.g==="number")return r.g;var b=ray
 function rayShown(r,sym,cfd){var own=typeof r.c==="number";return cfd?(own?r.c:r.p+rayGap(r,sym)):(own?r.c-rayGap(r,sym):r.p);}
 function raySet(r,sym,cfd,v){ // place the ray at price v of this chart (set r.t first)
   if(r.gt!==r.t) r.gt=0; // 0 = waiting for the gap of its candle
-  if(cfd){r.c=+v.toFixed(8);r.p=+(r.c-rayGap(r,sym)).toFixed(8);}else{delete r.c;r.p=+v.toFixed(8);}
+  if(cfd){r.c=+v.toFixed(8);r.p=+(r.c-rayGap(r,sym)).toFixed(8);}
+  else{ // placed on the futures chart: freeze the gap it was placed with, so a contract roll (new gap) never moves it on the CFD chart
+    delete r.c;r.p=+v.toFixed(8);
+    var b=rayBasAll()[sym];if(b&&typeof b.v==="number"){r.g=b.v;r.gt=r.t;}
+  }
 }
 function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v)||(x.s==="web"&&(x.u||0)<1796212000000))return; /* drops the wrong gap the first web estimate saved on 2 Dec 2026 */if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
 // Keeps the gap fresh with NinjaTrader closed: the server-side 400R bars (CME delayed quote) are futures prices with a time, OANDA's 1m candles are the CFD. For each possible
@@ -4074,7 +4078,7 @@ function edgeRaysAttach(o){
     var B=getBars&&getBars();if(r.ext||!B||!B.length||typeof B[0].time!=="number") return false;
     var tm=toChartT(r.t);if(tm<B[0].time) return false;
     var lo=0,hi=B.length-1;while(lo<hi){var m=(lo+hi+1)>>1;if(B[m].time<=tm)lo=m;else hi=m-1;}
-    var j=Math.max(0,Math.min(B.length-1,lo+d));if(j!==lo){var sp=shown(r);r.t=toRealT(B[j].time);place(r,sp);touch(r);}
+    var j=Math.max(0,Math.min(B.length-1,lo+d));if(j!==lo){var sp=shown(r),hg=(!o.cfd&&r.gt===r.t&&typeof r.g==="number")?r.g:null;r.t=toRealT(B[j].time);place(r,sp);if(hg!=null){r.g=hg;r.gt=r.t;}touch(r);}
     return true;
   }
   function addMenu(x,y){
