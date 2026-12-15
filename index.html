@@ -3934,6 +3934,12 @@ function rayLinkSync(){
   }).catch(function(e){window._dbg&&_dbg(e);_rayLinkDown=Date.now()+20000;}).then(function(){clearTimeout(tm);_rayLinkBusy=false;});
 }
 setInterval(function(){if(!document.hidden&&_rayAtt.length)rayLinkSync();},3000);
+// Text form with sorted keys: the cloud returns an object's keys in its own order, so a plain JSON.stringify match never held and every sync rewrote the same data.
+function _rayCanon(v){
+  if(Array.isArray(v)) return "["+v.map(_rayCanon).join(",")+"]";
+  if(v&&typeof v==="object") return "{"+Object.keys(v).filter(function(k){return v[k]!==undefined;}).sort().map(function(k){return JSON.stringify(k)+":"+_rayCanon(v[k]);}).join(",")+"}";
+  return JSON.stringify(v);
+}
 function rayCloudSync(){
   if(_rayBusy){_rayAgain=true;return;}
   if(navigator.onLine===false) return;
@@ -3947,10 +3953,10 @@ function rayCloudSync(){
     var cs=(rows.length&&rows[0].settings)||{},local=rayAll(),ldel=ls("chart_rays_del",[]);
     var cbas=rayBasMerge(cs.bas||{},rayBasAll());if(rayBasSave(cbas))rayNotify();
     var del=(Array.isArray(cs.del)?cs.del:[]).concat(Array.isArray(ldel)?ldel:[]).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(-300);
-    var merged=rayMerge(local,cs.rays||{},del),before=JSON.stringify(local),after=JSON.stringify(merged);
+    var merged=rayMerge(local,cs.rays||{},del),before=_rayCanon(local),after=_rayCanon(merged);
     try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(del));}catch(e){_dbg(e);}
-    if(after!==before){try{localStorage.setItem("edge_chart_rays",after);}catch(e){_dbg(e);}rayNotify();}
-    if(JSON.stringify(cs.rays||{})===after&&JSON.stringify(cs.del||[])===JSON.stringify(del)&&JSON.stringify(cs.bas||{})===JSON.stringify(cbas)) return;
+    if(after!==before){try{localStorage.setItem("edge_chart_rays",JSON.stringify(merged));}catch(e){_dbg(e);}rayNotify();}
+    if(_rayCanon(cs.rays||{})===after&&_rayCanon(cs.del||[])===_rayCanon(del)&&_rayCanon(cs.bas||{})===_rayCanon(cbas)) return; // nothing changed: no write
     return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:new Date().toISOString()});
   }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;if(_rayNowAfter){_rayNowAfter=false;rayCloudSync();}else rayCloudSoon();}});
 }
@@ -5435,6 +5441,7 @@ function renderTabs(){
   startClock();
 }
 
+function _mChartFullCss(){try{return window.matchMedia("(max-width:480px),(max-width:960px) and (display-mode:standalone),(max-width:960px) and (display-mode:fullscreen)").matches;}catch(e){return false;}}
 function switchTab(id){
   // Guard: if tab not in VIEWS (e.g. "chart" from old localStorage), fall back to home
   if(!VIEWS[id]) id="home";
@@ -5451,9 +5458,14 @@ function switchTab(id){
   // page top just shows those controls and still needs a manual scroll to
   // reach the chart. Land on the chart itself instead.
   if(id==="chart"&&isMobile()){
-    // Full-screen mobile chart layout (body.m-chart-full) already fits the screen with its
+    // Full-screen mobile chart layout (same media query as the body.m-chart-full CSS) already fits the screen with its
     // controls row above the chart; scrolling the chart to the top hid that row and left the page offset.
-    window.scrollTo(0,0);
+    if(_mChartFullCss()) window.scrollTo(0,0);
+    else{
+      var chartAnchor=document.getElementById("chart-canvas-anchor");
+      if(chartAnchor) chartAnchor.scrollIntoView({block:"start"});
+      else window.scrollTo(0,0);
+    }
   } else {
     window.scrollTo(0,0);
   }
@@ -12365,7 +12377,7 @@ function rangeChartTab(){
     }
     livePaintFn=livePaint;liveCheckFn=liveCheck;
     liveCheck();clkPaint();
-    clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){window._dbg&&_dbg(e);}clkPaint();if(Date.now()-liveAt>15000)liveCheck();},500);
+    clkT=setInterval(function(){if(gone()){clearInterval(clkT);return;}try{ovTags();}catch(e){window._dbg&&_dbg(e);}clkPaint();if(Date.now()-liveAt>60000)liveCheck();},500);
   }
   function build(rows){
     cloudRows=rows;var rawLast=rows.length?rows[rows.length-1].id:0;
@@ -23113,7 +23125,7 @@ function render(){
       content.style.opacity="1";
       content.innerHTML="";
       content.appendChild(VIEWS[State.tab]());
-      if(State.tab==="chart") window.scrollTo(0,0); // full-screen chart never keeps a page scroll offset
+      if(State.tab==="chart"&&_mChartFullCss()) window.scrollTo(0,0); // full-screen chart never keeps a page scroll offset
       else if(savedScroll>0 && !_firstRender) requestAnimationFrame(function(){window.scrollTo(0,savedScroll);});
     }
   } else {
