@@ -5450,9 +5450,9 @@ function switchTab(id){
   // page top just shows those controls and still needs a manual scroll to
   // reach the chart. Land on the chart itself instead.
   if(id==="chart"&&isMobile()){
-    var chartAnchor=document.getElementById("chart-canvas-anchor");
-    if(chartAnchor) chartAnchor.scrollIntoView({block:"start"});
-    else window.scrollTo(0,0);
+    // Full-screen mobile chart layout (body.m-chart-full) already fits the screen with its
+    // controls row above the chart; scrolling the chart to the top hid that row and left the page offset.
+    window.scrollTo(0,0);
   } else {
     window.scrollTo(0,0);
   }
@@ -23112,7 +23112,8 @@ function render(){
       content.style.opacity="1";
       content.innerHTML="";
       content.appendChild(VIEWS[State.tab]());
-      if(savedScroll>0 && !_firstRender) requestAnimationFrame(function(){window.scrollTo(0,savedScroll);});
+      if(State.tab==="chart") window.scrollTo(0,0); // full-screen chart never keeps a page scroll offset
+      else if(savedScroll>0 && !_firstRender) requestAnimationFrame(function(){window.scrollTo(0,savedScroll);});
     }
   } else {
     // Same tab re-render on desktop: keep the scroll position (page and content box)
