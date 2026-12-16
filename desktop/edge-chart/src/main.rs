@@ -26,7 +26,8 @@ const BODY_RATIO: f32 = 0.70; // body width as a share of the bar spacing (Ninja
 const WICK_PTS: f32 = 1.0; // wick + outline thickness in points (1px at 100% scaling, 2px at 150-200%)
 const RIGHT_GAP_BARS: f32 = 8.0;
 const RANGE_TICKS: f64 = 400.0; // the "400R" chart: every bar spans this many ticks (NQ/ES tick = 0.25 -> 100 points)
-const EMA_FAST: usize = 14;
+const EMA_FAST: usize = 14; // range chart: not drawn any more, still the T / M / B trend filter (14 vs 50); also the 2m EMA 14
+const EMA_MID: usize = 28; // range chart: drawn in the 14's old colour
 const EMA_SLOW: usize = 50;
 const D_EMA_FAST: usize = 14; // daily chart, shown with the FVG button: blue (purple on the intraday chart)
 const D_EMA_SLOW: usize = 31; // red
@@ -1872,6 +1873,13 @@ fn ray_http(mut st: std::net::TcpStream) {
         } else {
             format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
         }
+    } else if path == "/k1dis" && method == "POST" {
+        if trade_origin_ok(&head) {
+            let b = k1_dis_http(&body);
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{cors}Content-Length: {}\r\n\r\n{b}", b.len())
+        } else {
+            format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
+        }
     } else if path.starts_with("/rays") && (method == "GET" || method == "POST") {
         let db = if method == "POST" {
             let v = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or(serde_json::Value::Null);
@@ -3384,6 +3392,327 @@ fn nt_250(cs: &[Candle], eps: f64) -> (Vec<(usize, bool, f64)>, Vec<(usize, bool
     }
     (stars, poss, kinds)
 }
+/// Previous 1k candle on the 400R chart: (high, low, 400R bar where the forming 1k bar opened). None until one 1k bar has closed.
+/// A 1k bar is 1000 points tall, stacked from the 400R bars with the same rules as the web chart's rangeAgg(rows, 1000): the bar closes at its far end and
+/// the next one opens one tick beyond, running on across sessions. Inside a 400R bar the path is open > low > high > close (up) or open > high > low > close (down).
+fn k1_levels(cs: &[Candle]) -> Option<(f64, f64, usize)> {
+    const R: f64 = 1000.0;
+    const T: f64 = 0.25;
+    let f = cs.first()?;
+    let (mut ch, mut cl, mut start) = (f.o, f.o, 0usize);
+    let mut prev: Option<(f64, f64)> = None;
+    for (i, k) in cs.iter().enumerate() {
+        let path = if k.c >= k.o { [k.o, k.l, k.h, k.c] } else { [k.o, k.h, k.l, k.c] };
+        for p in path {
+            loop {
+                let next = if p > cl + R {
+                    let top = cl + R;
+                    if top > ch {
+                        ch = top;
+                    }
+                    top + T
+                } else if p < ch - R {
+                    let bot = ch - R;
+                    if bot < cl {
+                        cl = bot;
+                    }
+                    bot - T
+                } else {
+                    break;
+                };
+                prev = Some((ch, cl));
+                (ch, cl, start) = (next, next, i);
+            }
+            ch = ch.max(p);
+            cl = cl.min(p);
+        }
+    }
+    prev.map(|(h, l)| (h, l, start))
+}
+/// The 1k candles stacked from the 400R bars (same rules as k1_levels), each with the 400R bar it opened on. The last one is the forming one (done = false).
+fn k1_bars(cs: &[Candle]) -> Vec<(Candle, usize)> {
+    const R: f64 = 1000.0;
+    const T: f64 = 0.25;
+    let mut out: Vec<(Candle, usize)> = vec![];
+    let Some(f) = cs.first() else { return out };
+    let (mut ch, mut cl, mut start, mut op) = (f.o, f.o, 0usize, f.o);
+    for (i, k) in cs.iter().enumerate() {
+        let path = if k.c >= k.o { [k.o, k.l, k.h, k.c] } else { [k.o, k.h, k.l, k.c] };
+        for p in path {
+            loop {
+                let (next, close) = if p > cl + R {
+                    let top = cl + R;
+                    if top > ch {
+                        ch = top;
+                    }
+                    (top + T, top)
+                } else if p < ch - R {
+                    let bot = ch - R;
+                    if bot < cl {
+                        cl = bot;
+                    }
+                    (bot - T, bot)
+                } else {
+                    break;
+                };
+                out.push((Candle { t: cs[start].t, e: cs[start].e, o: op, h: ch, l: cl, c: close, v: 0.0, done: true }, start));
+                (ch, cl, start, op) = (next, next, i, next);
+            }
+            ch = ch.max(p);
+            cl = cl.min(p);
+        }
+    }
+    let last = cs[cs.len() - 1];
+    out.push((Candle { t: cs[start].t, e: cs[start].e, o: op, h: ch, l: cl, c: last.c, v: 0.0, done: false }, start));
+    out
+}
+/// One 1k status icon: kind 3 = strength 1 coming (dotted star), 1 = strength 1 (gray star), 2 = strength 2 (comet), 5 = strength 5 (galaxy).
+/// `t` = chart time (ET) of the 400R bar that made the swing, the same id the web chart uses, so a cleared icon is cleared on both.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct K1Icon {
+    kind: u8,
+    high: bool,
+    t: i64,
+}
+/// The icons to show: for every kind and side the newest 1k swing, if price has not broken it; one swing shows only its strongest kind.
+/// Same rules as the web chart's k1Swings + icon list (the swings run on the 1k candles, strengths 1, 2 and 5, and the "coming" check on the newest closed one).
+fn k1_icons(cs: &[Candle]) -> Vec<K1Icon> {
+    const EPS: f64 = 0.125;
+    if cs.len() < 2 {
+        return vec![];
+    }
+    let kb = k1_bars(cs);
+    let bars: Vec<Candle> = kb.iter().map(|b| b.0).collect();
+    let nb = bars.len();
+    if nb < 3 {
+        return vec![];
+    }
+    let (one, two, five) = (nt_swing(&bars, 1, EPS), nt_swing(&bars, 2, EPS), nt_swing(&bars, 5, EPS));
+    let px = |j: usize, hi: bool| if hi { bars[j].h } else { bars[j].l };
+    // the 400R bar where the 1k extreme was made (first bar of the 1k candle that touched it)
+    let key_of = |j: usize, hi: bool| -> Option<i64> {
+        let v = px(j, hi);
+        let i0 = kb[j].1;
+        let end = (if j + 1 < nb { kb[j + 1].1 } else { cs.len() - 1 }).min(cs.len() - 1);
+        (i0..=end).find(|&i| ((if hi { cs[i].h } else { cs[i].l }) - v).abs() < 0.13).map(|i| cs[i].e)
+    };
+    let broken = |j: usize, hi: bool| {
+        let v = px(j, hi);
+        bars[j + 1..].iter().any(|b| if hi { b.h > v + EPS } else { b.l < v - EPS })
+    };
+    let mut live: Vec<(u8, bool, usize, i64)> = vec![]; // kind, high, 1k bar, time id
+    for hi in [true, false] {
+        let (o, t2, t5) = if hi { (&one.2, &two.2, &five.2) } else { (&one.3, &two.3, &five.3) };
+        for (kind, list) in [(5u8, t5), (2u8, t2)] {
+            if let Some((j, t)) = list.iter().rev().find_map(|&j| key_of(j, hi).map(|t| (j, t))) {
+                if !broken(j, hi) {
+                    live.push((kind, hi, j, t));
+                }
+            }
+        }
+        if let Some(&k) = o.last() {
+            if !t2.contains(&k) && !broken(k, hi) {
+                if let Some(t) = key_of(k, hi) {
+                    live.push((1, hi, k, t));
+                }
+            }
+        }
+    }
+    // strength 1 coming: the newest closed 1k candle made a new extreme over the one before it and the forming candle has not gone through it yet
+    let mut n = nb;
+    while n > 0 && !bars[n - 1].done {
+        n -= 1;
+    }
+    if n > 1 && n < nb {
+        let (j, f) = (n - 1, &bars[n]);
+        if bars[j - 1].h < bars[j].h - EPS && f.h <= bars[j].h + EPS {
+            if let Some(t) = key_of(j, true) {
+                live.push((3, true, j, t));
+            }
+        }
+        if bars[j - 1].l > bars[j].l + EPS && f.l >= bars[j].l - EPS {
+            if let Some(t) = key_of(j, false) {
+                live.push((3, false, j, t));
+            }
+        }
+    }
+    let mut out: Vec<K1Icon> = vec![];
+    for hi in [true, false] {
+        let mut taken: Vec<i64> = vec![];
+        for kind in [5u8, 2, 1, 3] {
+            if let Some(&(_, _, _, t)) = live.iter().find(|x| x.0 == kind && x.1 == hi) {
+                if !taken.contains(&t) {
+                    taken.push(t);
+                    out.push(K1Icon { kind, high: hi, t });
+                }
+            }
+        }
+    }
+    let ord = |k: u8| match k {
+        3 => 0,
+        1 => 1,
+        2 => 2,
+        _ => 3,
+    };
+    out.sort_by_key(|i| (ord(i.kind), !i.high));
+    out
+}
+fn k1_icon_name(i: &K1Icon) -> String {
+    let n = match i.kind {
+        3 => "1k strength 1 coming",
+        1 => "1k strength 1",
+        2 => "1k strength 2",
+        _ => "1k strength 5",
+    };
+    format!("{n}, {}", if i.high { "high" } else { "low" })
+}
+/// Width an icon takes in the toolbar.
+fn k1_icon_w(kind: u8) -> f32 {
+    if kind == 2 { 38.0 } else { 24.0 }
+}
+/// Paints one icon centred in `r`: the swing's mark with a green dot (high) or red dot (low) in the middle.
+fn k1_icon_paint(p: &egui::Painter, r: Rect, kind: u8, high: bool) {
+    let dotc = if high { rgb(0x26a69a) } else { rgb(0xef5350) };
+    let gray = rgb(0x8b94a7);
+    let lav = rgb(0xc4b5fd);
+    let star_pts = |c: Pos2, rad: f32| -> Vec<Pos2> {
+        (0..10)
+            .map(|k| {
+                let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+                let rr = if k % 2 == 0 { rad } else { rad * 0.45 };
+                Pos2::new(c.x + rr * a.cos(), c.y + rr * a.sin())
+            })
+            .collect()
+    };
+    let mut c = r.center();
+    match kind {
+        3 => {
+            c.y += 0.5;
+            let pts = star_pts(c, 10.5);
+            for k in 0..10 {
+                let (a, b) = (pts[k], pts[(k + 1) % 10]);
+                let len = (b - a).length();
+                let steps = (len / 3.0).ceil().max(1.0) as usize;
+                for s in 0..steps {
+                    let f = s as f32 / steps as f32;
+                    p.circle_filled(a + (b - a) * f, 0.9, gray);
+                }
+            }
+        }
+        1 => {
+            c.y += 0.5;
+            star_shape(p, c, 10.5, gray);
+        }
+        2 => {
+            // the comet: tail up-left for a high, down-left for a low (like the comets on the chart); the star sits at the right end
+            c = Pos2::new(r.right() - 11.0, r.center().y);
+            let sy = if high { -1.0 } else { 1.0 };
+            p.add(egui::Shape::convex_polygon(vec![Pos2::new(c.x - 32.0, c.y + 9.0 * sy), Pos2::new(c.x, c.y - 4.5), Pos2::new(c.x, c.y + 4.5)], Color32::from_rgba_unmultiplied(196, 181, 253, 110), Stroke::NONE));
+            p.circle_filled(c, 10.0, Color32::from_rgba_unmultiplied(196, 181, 253, 90));
+            star_shape(p, c, 8.5, lav);
+        }
+        _ => {
+            vortex(p, c, 11.0);
+        }
+    }
+    p.circle_filled(c, 3.2, Color32::from_rgb(4, 13, 26));
+    p.circle_filled(c, 2.6, dotc);
+}
+/// Icons the person cleared with the X: "<kind><h|l>" -> the swing's time id that was cleared. A newer swing (other id) shows again.
+/// Shared with the web chart (and other GPU windows) through k1-dis.txt: the newest clear wins ("ts" = when).
+static K1_DIS_FILE: Mutex<()> = Mutex::new(());
+fn k1_dis_read() -> (i64, std::collections::HashMap<String, i64>) {
+    let mut m = std::collections::HashMap::new();
+    let mut ts = 0i64;
+    if let Ok(t) = std::fs::read_to_string(cache_dir().join("k1-dis.txt")) {
+        for l in t.lines() {
+            let Some((k, v)) = l.split_once('=') else { continue };
+            if k == "ts" {
+                ts = v.parse().unwrap_or(0);
+            } else if k1_dis_key_ok(k) {
+                if let Ok(x) = v.parse::<i64>() {
+                    m.insert(k.to_string(), x);
+                }
+            }
+        }
+    }
+    (ts, m)
+}
+fn k1_dis_key_ok(k: &str) -> bool {
+    matches!(k.as_bytes(), [b'1' | b'2' | b'3' | b'5', b'h' | b'l'])
+}
+fn k1_dis_write(ts: i64, m: &std::collections::HashMap<String, i64>) {
+    let _ = std::fs::create_dir_all(cache_dir());
+    let path = cache_dir().join("k1-dis.txt");
+    let tmp = path.with_extension("tmp");
+    let mut t = format!("ts={ts}\n");
+    for (k, v) in m {
+        t += &format!("{k}={v}\n");
+    }
+    if std::fs::write(&tmp, t).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+/// POST /k1dis from the web chart: {"_ts": ms, "1l": id, ...}. Keep the newer of its list and ours, answer with that one.
+fn k1_dis_http(body: &[u8]) -> String {
+    let v = serde_json::from_slice::<serde_json::Value>(body).unwrap_or(serde_json::Value::Null);
+    let ts = v["_ts"].as_i64().unwrap_or(0);
+    let _g = K1_DIS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut cur_ts, mut cur) = k1_dis_read();
+    if ts > cur_ts && ts <= now_ms() + 60_000 {
+        cur.clear();
+        if let Some(o) = v.as_object() {
+            for (k, x) in o {
+                if k1_dis_key_ok(k) {
+                    if let Some(n) = x.as_i64() {
+                        cur.insert(k.clone(), n);
+                    }
+                }
+            }
+        }
+        cur_ts = ts;
+        k1_dis_write(cur_ts, &cur);
+    }
+    let mut o = serde_json::Map::new();
+    o.insert("_ts".to_string(), serde_json::json!(cur_ts));
+    for (k, n) in &cur {
+        o.insert(k.clone(), serde_json::json!(n));
+    }
+    serde_json::Value::Object(o).to_string()
+}
+/// Horizontal line with a repeating dash pattern (dash, gap, dash, gap ...), left to right.
+fn dash_pattern(p: &egui::Painter, x0: f32, x1: f32, y: f32, pat: &[f32], st: Stroke) {
+    let (mut x, mut k) = (x0, 0usize);
+    while x < x1 {
+        let len = pat[k % pat.len()];
+        if k % 2 == 0 {
+            p.line_segment([Pos2::new(x, y), Pos2::new((x + len).min(x1), y)], st);
+        }
+        x += len;
+        k += 1;
+    }
+}
+/// The galaxy mark of the 1k button: a tilted two-tone vortex with a soft glow.
+fn vortex(p: &egui::Painter, c: Pos2, r: f32) {
+    p.circle_filled(c, r, Color32::from_rgba_unmultiplied(150, 110, 255, 60));
+    p.circle_filled(c, r * 0.62, Color32::from_rgba_unmultiplied(150, 110, 255, 60));
+    let (sn, cs) = (-28.0f32.to_radians()).sin_cos();
+    for (rmax, rgbv, w) in [(r * 0.95, (196u8, 181u8, 253u8), 1.7f32), (r * 0.6, (255, 255, 255), 1.0)] {
+        for k in 0..2 {
+            let pts: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let f = i as f32 / 24.0;
+                    let t = f * 4.0 + k as f32 * std::f32::consts::PI;
+                    let rr = 1.0 + f * (rmax - 1.0);
+                    let (x, y) = (rr * t.cos(), rr * t.sin() * 0.45);
+                    Pos2::new(c.x + x * cs - y * sn, c.y + x * sn + y * cs)
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, Stroke::new(w, Color32::from_rgb(rgbv.0, rgbv.1, rgbv.2))));
+        }
+    }
+    p.circle_filled(c, 1.6, Color32::WHITE);
+}
 /// 250 pt comet: three streaks = possible, long tail with a white star = confirmed. The tail points left, away from the candles.
 fn comet_250(p: &egui::Painter, c: Pos2, is_high: bool, possible: bool, kind: u8) {
     let col: u32 = if is_high { 0xff2a2a } else { 0x1fe05a };
@@ -3652,6 +3981,13 @@ struct App {
     show_htf: bool,
     htf_i: usize,
     hide_nums: bool,
+    k1_lv: bool, // 400R: previous 1k candle high / mid / low (1kH, 1kM, 1kL); on by default
+    k1_ic_memo: Option<((usize, i64, i64, u64, u64, u64), Vec<K1Icon>)>, // the 1k status icons for the bars they were worked out from
+    k1_dis: std::collections::HashMap<String, i64>, // icons cleared with the X (see K1_DIS_FILE)
+    k1_dis_ts: i64,
+    k1_dis_dirty: bool,
+    k1_dis_chk: Option<std::time::Instant>,
+    k1_memo: Option<((usize, i64, i64, u64, u64, u64), Option<(f64, f64, usize)>)>, // k1_levels result for the bars it was worked out from: only redone when a bar is added or the forming bar moves
     note: String,
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
@@ -3759,6 +4095,13 @@ impl App {
             show_htf: true,
             htf_i: 1,
             hide_nums: false,
+            k1_lv: true,
+            k1_ic_memo: None,
+            k1_dis: std::collections::HashMap::new(),
+            k1_dis_ts: 0,
+            k1_dis_dirty: false,
+            k1_dis_chk: None,
+            k1_memo: None,
             bar_x: 0.0,
             note: String::new(),
             show_pw: false,
@@ -4503,6 +4846,55 @@ impl eframe::App for App {
                     if let Some(f) = flag {
                         if ui.selectable_label(*f, lbl).on_hover_text(if lbl == "WEEK" { "Line at the start of each week" } else { "Line at the start of each month" }).clicked() {
                             *f = !*f;
+                        }
+                    }
+                }
+                if self.tf == "400R" {
+                    let on = self.k1_lv;
+                    let k_txt = egui::RichText::new("1K").strong().color(if on { Color32::from_rgb(0xc4, 0xb5, 0xfd) } else { Color32::from_rgb(150, 165, 195) });
+                    let resp = if on { ui.add(egui::Button::new(k_txt).fill(hexc(0xc4b5fd, 0.12)).stroke(Stroke::new(1.0, rgb(0xc4b5fd)))) } else { ui.selectable_label(false, k_txt) };
+                    if resp.on_hover_text("Previous 1k candle high / mid / low (1kH, 1kM, 1kL)").clicked() {
+                        self.k1_lv = !self.k1_lv;
+                    }
+                }
+                if self.tf == "400R" {
+                    // 1k status icons (see k1_icons): the ones the X has not cleared yet
+                    {
+                        let _g = K1_DIS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                        if self.k1_dis_dirty || self.k1_dis_chk.map_or(true, |t| t.elapsed() >= Duration::from_millis(1000)) {
+                            self.k1_dis_chk = Some(std::time::Instant::now());
+                            let (fts, fm) = k1_dis_read();
+                            if self.k1_dis_dirty {
+                                let ts = now_ms().max(fts + 1);
+                                k1_dis_write(ts, &self.k1_dis);
+                                self.k1_dis_ts = ts;
+                                self.k1_dis_dirty = false;
+                            } else if fts > self.k1_dis_ts {
+                                self.k1_dis = fm;
+                                self.k1_dis_ts = fts;
+                            }
+                        }
+                    }
+                    let shown: Vec<K1Icon> = self.k1_ic_memo.as_ref().map(|m| m.1.clone()).unwrap_or_default().into_iter().filter(|i| self.k1_dis.get(&format!("{}{}", i.kind, if i.high { 'h' } else { 'l' })) != Some(&i.t)).collect();
+                    for i in &shown {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(k1_icon_w(i.kind), 24.0), egui::Sense::hover());
+                        k1_icon_paint(ui.painter(), r, i.kind, i.high);
+                        resp.on_hover_text(k1_icon_name(i));
+                    }
+                    if !shown.is_empty() {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+                        let hov = resp.hovered();
+                        ui.painter().rect_filled(r, 3.0, if hov { hexc(0xffffff, 0.08) } else { Color32::TRANSPARENT });
+                        ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, rgb(0x1a3260)), egui::StrokeKind::Inside);
+                        let (c, d) = (r.center(), 4.5f32);
+                        let st = Stroke::new(1.6, if hov { Color32::WHITE } else { Color32::from_rgb(150, 165, 195) });
+                        ui.painter().line_segment([Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)], st);
+                        ui.painter().line_segment([Pos2::new(c.x - d, c.y + d), Pos2::new(c.x + d, c.y - d)], st);
+                        if resp.on_hover_text("Clear these icons (new 1k swings show again)").clicked() {
+                            for i in &shown {
+                                self.k1_dis.insert(format!("{}{}", i.kind, if i.high { 'h' } else { 'l' }), i.t);
+                            }
+                            self.k1_dis_dirty = true;
                         }
                     }
                 }
@@ -6140,10 +6532,41 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ range chart: 14 / 50 EMA of the bar closes (50 green) ═════════
+            // ═════════ 400R: the 1k status icons are worked out here (shown in the toolbar next frame), only redone when a bar is added or the forming bar moves ═════════
+            if is_range && n > 1 {
+                let key = (n, cs[0].t, cs[n - 1].t, cs[n - 1].h.to_bits(), cs[n - 1].l.to_bits(), cs[n - 1].c.to_bits());
+                if self.k1_ic_memo.as_ref().map_or(true, |m| m.0 != key) {
+                    self.k1_ic_memo = Some((key, k1_icons(&cs)));
+                }
+            }
+            // ═════════ 400R: previous 1k candle high / mid / low (lavender), under the EMAs ═════════
+            if is_range && self.k1_lv && n > 1 {
+                let key = (n, cs[0].t, cs[n - 1].t, cs[n - 1].h.to_bits(), cs[n - 1].l.to_bits(), cs[n - 1].c.to_bits());
+                if self.k1_memo.as_ref().map_or(true, |m| m.0 != key) {
+                    self.k1_memo = Some((key, k1_levels(&cs)));
+                }
+                if let Some((kh, kl, ks)) = self.k1_memo.as_ref().and_then(|m| m.1) {
+                    let lav = rgb(0xc4b5fd);
+                    let x0 = x_of(ks as f32).max(plot.left());
+                    for (v, letter, pat) in [(kh, "H", &[9.0f32, 3.0, 2.0, 3.0][..]), ((((kh + kl) / 2.0) * 4.0).round() / 4.0, "M", &[2.0f32, 4.0][..]), (kl, "L", &[9.0f32, 3.0, 2.0, 3.0][..])] {
+                        let y = y_of(v).round() + 0.5;
+                        if y < plot.top() - 24.0 || y > plot.bottom() + 24.0 || x0 >= plot.right() {
+                            continue;
+                        }
+                        dash_pattern(&clip, x0, plot.right(), y, pat, Stroke::new(1.5, lav));
+                        let lx = plot.right() - 78.0; // no room between the start of the line and the price tags: no label
+                        if lx >= x0 {
+                            vortex(&clip, Pos2::new(lx + 11.0, y - 12.0), 10.0);
+                            clip.text(Pos2::new(lx + 24.0, y - 12.0), Align2::LEFT_CENTER, letter, FontId::monospace(13.0), lav);
+                        }
+                    }
+                }
+            }
+
+            // ═════════ range chart: 28 / 50 EMA of the bar closes (28 orange, 50 green; the 14 is only used for the T / M / B trend) ═════════
             if is_range {
                 let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
-                for (len, col) in [(EMA_FAST, 0xffb020u32), (EMA_SLOW, 0x00ff55)] {
+                for (len, col) in [(EMA_MID, 0xffb020u32), (EMA_SLOW, 0x00ff55)] {
                     let em = ema_of(&closes, len);
                     let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(n - 1))
                         .filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v))))
