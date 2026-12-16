@@ -9521,10 +9521,6 @@ function ntAutoRow(){
     try{localStorage.setItem("edge_nt_auto",now?"1":"0");if(now)localStorage.setItem("edge_nt_paused","0");}catch(e){_dbg(e);}
     renderNtPill();
   };
-  var fm=document.createElement("button");fm.textContent="Find missing trades";fm.title="Read NinjaTrader's closed trades for the last few days and add the ones Edge doesn't have";
-  fm.style.cssText="padding:5px 9px;font-family:inherit;font-size:10px;font-weight:700;letter-spacing:.5px;border-radius:3px;cursor:pointer;background:var(--panel);color:var(--text);border:1px solid var(--border2);flex-shrink:0;";
-  fm.onclick=function(){ntMissingDialog();};
-  right.appendChild(fm);
   right.appendChild(pillBox);right.appendChild(tog);row.appendChild(info);row.appendChild(right);
   paint();_ntRowCbs.push({el:row,fn:paint});
   return row;
@@ -9611,25 +9607,6 @@ function ntCommission(inst){
   if(c) Object.keys(c).forEach(function(k){if(c[k]>0) v.push(c[k]);});
   return v.length?parseFloat((2*v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2)):0;
 }
-function ntApplyOrd(t,o){
-  // stop / target orders NinjaTrader had working during the trade (every move): [timeMs,"S"stop|"T"target,price,"W"|"F"|"C",orderNo]
-  try{
-    if(Array.isArray(o.ord)&&o.ord.length){
-      t.ord=o.ord.slice(0,40);
-      var _fs=null;o.ord.forEach(function(r){if(r[1]==="S"&&r[3]==="W"&&(_fs===null||r[0]<_fs[0])) _fs=r;});
-      var _ep=parseFloat(o.ep);
-      if(_fs&&_ep>0&&!t.stopPts){
-        var _sp=Math.abs(_ep-_fs[2]);
-        if(_sp>0){
-          t.stopPts=parseFloat(_sp.toFixed(2));
-          var _tv=(typeof TICK!=="undefined"&&TICK[t.inst])||1,_ct=parseFloat(t.ctr)||1;
-          t.riskUsd=parseFloat((t.stopPts*_tv*_ct).toFixed(2));
-          if(t.riskUsd>0&&typeof t.d==="number") t.r=parseFloat((t.d/t.riskUsd).toFixed(2));
-        }
-      }
-    }
-  }catch(e){_dbg(e);}
-}
 function ntIngest(o,force){
   if(!o||!o.inst||!o.et||!o.xt) return;
   if(!ntAutoOn()||ntPaused()){ if(o.id) ntSeenAdd(o.id); return; } // off / paused: skip it for good (mark seen so a re-send later is not imported)
@@ -9649,7 +9626,23 @@ function ntIngest(o,force){
   if(dup) return;
   if(o.id) ntSeenAdd(o.id);
   t.ntId=o.id||"";t.auto=true;t.accountId=_rt.id;
-  ntApplyOrd(t,o);
+  // stop / target orders NinjaTrader had working during the trade (every move): [timeMs,"S"stop|"T"target,price,"W"|"F"|"C",orderNo]
+  try{
+    if(Array.isArray(o.ord)&&o.ord.length){
+      t.ord=o.ord.slice(0,40);
+      var _fs=null;o.ord.forEach(function(r){if(r[1]==="S"&&r[3]==="W"&&(_fs===null||r[0]<_fs[0])) _fs=r;});
+      var _ep=parseFloat(o.ep);
+      if(_fs&&_ep>0&&!t.stopPts){
+        var _sp=Math.abs(_ep-_fs[2]);
+        if(_sp>0){
+          t.stopPts=parseFloat(_sp.toFixed(2));
+          var _tv=(typeof TICK!=="undefined"&&TICK[t.inst])||1,_ct=parseFloat(t.ctr)||1;
+          t.riskUsd=parseFloat((t.stopPts*_tv*_ct).toFixed(2));
+          if(t.riskUsd>0&&typeof t.d==="number") t.r=parseFloat((t.d/t.riskUsd).toFixed(2));
+        }
+      }
+    }
+  }catch(e){_dbg(e);}
   State.trades=[t].concat(State.trades);ss("trades",State.trades);
   try{localStorage.setItem("edge_last_import",JSON.stringify({at:Date.now(),ids:[t.id]}));}catch(e){_dbg(e);}
   _ntLast=t.inst+" "+t.dir+" "+(t.d>=0?"+":"-")+"$"+Math.abs(t.d).toFixed(2)+" · "+new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
@@ -9659,126 +9652,6 @@ function ntIngest(o,force){
   (function wait(){var c=document.getElementById("content");if(c&&c.querySelector(".tv-lightweight-charts")){setTimeout(wait,3000);return;}renderSoft();})();
   ntSaveBasis(t);
   setTimeout(function(){ntSaveBasis(t);},20000); // second try once the exit candle has settled
-}
-// ── Find missing trades: ask EdgeFeed (POST /scan) for the closed trades NinjaTrader holds for the last N days, list the ones Edge does not have,
-// and add the ones you pick. Works with auto-import on or off; nothing is added until you press Add. Needs the NinjaTrader link, so desktop only.
-function ntMakeTrade(o,rt){
-  var hdr="Instrument,Market pos.,Quantity,Entry price,Exit price,Entry time,Exit time";
-  var row=[o.inst,o.dir,o.qty,o.ep,o.xp,o.et,o.xt].join(",");
-  var prev=State.activeAccount;
-  if(rt&&rt.id) State.activeAccount=rt.id;
-  var res;try{res=parseCSV(hdr+"\n"+row);}finally{State.activeAccount=prev;}
-  if(!res||res.error||!res.trades.length) return null;
-  return res.trades[0];
-}
-function ntHaveTrade(o,t){
-  if(o.id&&State.trades.some(function(x){return x.ntId===o.id;})) return true;
-  var key=t.date+"_"+t.time+"_"+t.inst+"_"+t.entry;
-  return State.trades.some(function(x){return !x.ntId&&(x.date+"_"+x.time+"_"+x.inst+"_"+x.entry)===key;}); // a CSV import of the same trade
-}
-function ntMissingFrom(list){
-  var rows=[],unl=0;
-  (list||[]).forEach(function(o){
-    if(!o||!o.inst||!o.et||!o.xt) return;
-    var rt=ntRoute(o);
-    if(rt.skip) return;
-    if(rt.hold){unl++;return;}
-    var t=ntMakeTrade(o,rt);
-    if(!t||ntHaveTrade(o,t)) return;
-    rows.push({o:o,t:t,rt:rt});
-  });
-  rows.sort(function(a,b){return String(b.o.et).localeCompare(String(a.o.et));});
-  return {rows:rows,unl:unl};
-}
-function ntMissingDialog(){
-  var old=document.getElementById("nt-missing");if(old) old.remove();
-  var ov=document.createElement("div");ov.id="nt-missing";
-  ov.style.cssText="position:fixed;left:0;top:0;right:0;bottom:0;z-index:10002;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;";
-  var box=document.createElement("div");
-  box.style.cssText="background:var(--panel);border:1px solid var(--border2);border-radius:6px;width:min(760px,100%);max-height:82vh;display:flex;flex-direction:column;color:var(--text);font-size:12px;";
-  var head=document.createElement("div");head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border);";
-  var title=document.createElement("div");title.style.cssText="font-size:12px;font-weight:700;letter-spacing:1px;";title.textContent="MISSING FROM EDGE";
-  var hr=document.createElement("div");hr.style.cssText="display:flex;align-items:center;gap:8px;";
-  var sel=document.createElement("select");sel.style.cssText="font-family:inherit;font-size:11px;padding:3px 6px;background:var(--panel2);color:var(--text);border:1px solid var(--border2);border-radius:3px;";
-  [["1","Today"],["7","Last 7 days"],["30","Last 30 days"]].forEach(function(p){var op=document.createElement("option");op.value=p[0];op.textContent=p[1];if(p[0]==="7") op.selected=true;sel.appendChild(op);});
-  var x=document.createElement("button");x.textContent="✕";x.style.cssText="background:none;border:none;color:var(--text3);font-size:14px;cursor:pointer;";
-  hr.appendChild(sel);hr.appendChild(x);head.appendChild(title);head.appendChild(hr);
-  var body=document.createElement("div");body.style.cssText="padding:12px 14px;overflow:auto;flex:1;min-height:80px;";
-  var foot=document.createElement("div");foot.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-top:1px solid var(--border);";
-  var note=document.createElement("div");note.style.cssText="font-size:10px;color:var(--text3);";
-  var fr=document.createElement("div");fr.style.cssText="display:flex;gap:8px;flex-shrink:0;";
-  var cancel=document.createElement("button");cancel.textContent="Cancel";
-  var add=document.createElement("button");add.textContent="Add selected";
-  [cancel,add].forEach(function(b){b.style.cssText="font-family:inherit;font-size:11px;padding:6px 12px;border-radius:3px;cursor:pointer;background:var(--panel2);color:var(--text);border:1px solid var(--border2);";});
-  add.style.background="var(--accent)";add.style.color="#040d1a";add.style.borderColor="var(--accent)";add.style.fontWeight="700";
-  fr.appendChild(cancel);fr.appendChild(add);foot.appendChild(note);foot.appendChild(fr);
-  box.appendChild(head);box.appendChild(body);box.appendChild(foot);ov.appendChild(box);document.body.appendChild(ov);
-  function close(){ov.remove();}
-  x.onclick=close;cancel.onclick=close;
-  ov.addEventListener("mousedown",function(e){if(e.target===ov) close();});
-  var rows=[],checks=[],gen=0;
-  function msg(t){body.textContent="";var d=document.createElement("div");d.style.cssText="color:var(--text3);line-height:1.6;";d.textContent=t;body.appendChild(d);}
-  function count(){var n=checks.filter(function(c){return c.checked;}).length;add.textContent=n?"Add "+n+" selected":"Add selected";return n;}
-  function load(){
-    var my=++gen;rows=[];checks=[];note.textContent="";count();msg("Reading NinjaTrader...");
-    fetch("http://127.0.0.1:7881/scan?days="+sel.value+(typeof edgeKey==="function"?edgeKey():""),{method:"POST"})
-      .then(function(r){return r.json();})
-      .then(function(j){
-        if(my!==gen||!ov.isConnected) return;
-        if(!j||!j.ok){msg("NinjaTrader said: "+((j&&j.err)||"no answer")+". Update EdgeFeed in NinjaTrader and recompile it if this is the first time.");return;}
-        var m=ntMissingFrom(j.trades);rows=m.rows;
-        var extra=m.unl?m.unl+" trade"+(m.unl>1?"s":"")+" from NinjaTrader accounts with no Edge account are not listed (link them in Accounts). ":"";
-        if(!rows.length){msg("Nothing missing. NinjaTrader has "+j.n+" execution"+(j.n===1?"":"s")+" for this period and Edge has every closed trade from them. "+extra);return;}
-        body.textContent="";
-        var tb=document.createElement("table");tb.style.cssText="width:100%;border-collapse:collapse;font-size:12px;";
-        var hd=document.createElement("tr");hd.style.cssText="color:var(--text3);font-size:10px;text-align:left;";
-        var ca=document.createElement("input");ca.type="checkbox";ca.checked=true;
-        var th0=document.createElement("th");th0.style.cssText="width:24px;padding:3px 0;font-weight:400;";th0.appendChild(ca);hd.appendChild(th0);
-        ["Account","Trade","Entry to exit","Opened","P&L"].forEach(function(h2,ix){var th=document.createElement("th");th.textContent=h2;th.style.cssText="padding:3px 6px;font-weight:400;"+(ix===4?"text-align:right;":"");hd.appendChild(th);});
-        tb.appendChild(hd);
-        rows.forEach(function(r){
-          var tr=document.createElement("tr");tr.style.cssText="border-top:1px solid var(--border);";
-          var c=document.createElement("input");c.type="checkbox";c.checked=true;c.onchange=count;checks.push(c);
-          var td0=document.createElement("td");td0.style.cssText="padding:6px 0;";td0.appendChild(c);tr.appendChild(td0);
-          var ac=(State.accounts||[]).filter(function(a){return a.id===r.rt.id;})[0];
-          var d=typeof r.t.d==="number"?r.t.d:0;
-          [ac?ac.name:String(r.o.acct||""),r.o.inst+" "+r.o.dir+" "+r.o.qty+"x",r.o.ep+" to "+r.o.xp,String(r.o.et).slice(5,16),(d>=0?"+":"-")+"$"+Math.abs(d).toFixed(2)].forEach(function(v,ix){
-            var td=document.createElement("td");td.textContent=v;td.style.cssText="padding:6px;white-space:nowrap;"+(ix===4?"text-align:right;color:"+(d>=0?"#00e676":"#ff4444")+";":"");tr.appendChild(td);
-          });
-          tb.appendChild(tr);
-        });
-        ca.onchange=function(){checks.forEach(function(c){c.checked=ca.checked;});count();};
-        body.appendChild(tb);
-        if(extra){var e2=document.createElement("div");e2.style.cssText="margin-top:10px;font-size:10px;color:var(--text3);";e2.textContent=extra;body.appendChild(e2);}
-        note.textContent="Trades from a phone or another platform have no stop or target lines.";
-        count();
-      })
-      .catch(function(e){_dbg(e);if(my!==gen||!ov.isConnected) return;msg("Can't reach NinjaTrader. Open NinjaTrader with EdgeFeed on a chart (recompile EdgeFeed if you haven't since the update), then try again.");});
-  }
-  sel.onchange=load;
-  add.onclick=function(){
-    var pick=[];checks.forEach(function(c,i){if(c.checked) pick.push(rows[i]);});
-    if(!pick.length){note.textContent="Tick at least one trade first.";return;}
-    var ids=[],n=0;
-    pick.forEach(function(r){
-      try{
-        if(ntHaveTrade(r.o,r.t)) return; // came in meanwhile
-        var t=r.t,o=r.o;
-        if(o.id) ntSeenAdd(o.id);
-        t.ntId=o.id||"";t.auto=true;t.accountId=r.rt.id;
-        ntApplyOrd(t,o);
-        State.trades=[t].concat(State.trades);ids.push(t.id);n++;
-      }catch(e){_dbg(e);}
-    });
-    close();
-    if(!n) return;
-    ss("trades",State.trades);
-    try{localStorage.setItem("edge_last_import",JSON.stringify({at:Date.now(),ids:ids}));}catch(e){_dbg(e);}
-    syncToCloud();renderNtPill();
-    undoToast("Added "+n+" trade"+(n>1?"s":"")+" from NinjaTrader",undoLastImport);
-    (function wait(){var c=document.getElementById("content");if(c&&c.querySelector(".tv-lightweight-charts")){setTimeout(wait,3000);return;}renderSoft();})();
-  };
-  load();
 }
 setTimeout(function(){try{window.edgeNtTrade();}catch(e){window._dbg&&_dbg(e);}},1500);
 
