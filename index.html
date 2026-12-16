@@ -10786,7 +10786,7 @@ function tmbLegendKey(chartDiv,btn){
     var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
     cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
     card.appendChild(tmbProcessStrip(cols));card.appendChild(cols);
-    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
+    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1a;isolation:isolate;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
     block=document.createElement("div");block.id="tmb-legend-block";block.style.cssText="position:fixed;z-index:9100;";
     [block,card].forEach(function(x){x.addEventListener("contextmenu",function(e){e.preventDefault();});});
@@ -10802,8 +10802,8 @@ function tmbLegendKey(chartDiv,btn){
     var r=btn.getBoundingClientRect(),lim=Math.min(window.innerHeight-8,key.getBoundingClientRect().top-4);
     function fit(mode){ // 0: one line per row, 1: descriptions wrapped to the window, 2: wrapped and tighter rows. Mode 0 is wide, 1 and 2 are taller or denser.
       card.style.maxWidth=mode?"calc(100vw - 16px)":"none";card.classList.toggle("kc",mode===2);[].forEach.call(card.querySelectorAll("[data-kd]"),function(x){x.style.whiteSpace=mode?"normal":"";});
-      var w=card.offsetWidth,ht=card.offsetHeight,top=Math.round(Math.max(8,Math.min(r.bottom+6,lim-ht))); // moves up when it would not fit below the button
-      return {mode:mode,w:w,top:top,k:Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-top)/ht))};
+      var w=card.offsetWidth,ht=card.offsetHeight,t0=Math.max(8,r.bottom+6),k=Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-8)/ht)),top=Math.round(Math.max(8,Math.min(t0,lim-ht*k))); // full size whenever it fits: as low as possible (under the button if room), moves up over the toolbar rather than shrinking
+      return {mode:mode,w:w,top:top,k:k};
     }
     var f=null;for(var m=0;m<3;m++){var c=fit(m);if(!f||c.k>f.k+0.001)f=c;if(c.k>=0.999)break;} // first layout that fits at full size, else the largest
     fit(f.mode);
