@@ -10786,30 +10786,31 @@ function tmbLegendKey(chartDiv,btn){
     var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
     cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
     card.appendChild(tmbProcessStrip(cols));card.appendChild(cols);
-    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1a;isolation:isolate;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:17px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
+    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:100001;cursor:pointer;background:#040d1a;isolation:isolate;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:17px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
     block=document.createElement("div");block.id="tmb-legend-block";block.style.cssText="position:fixed;z-index:9100;";
     [block,card].forEach(function(x){x.addEventListener("contextmenu",function(e){e.preventDefault();});});
+    card.addEventListener("click",function(){window._tmbKeyOpen=false;hide();});
     document.body.appendChild(block);
     document.body.appendChild(card);
     place();window.addEventListener("resize",place);window.addEventListener("keydown",onEsc,true);paintKey();
     chk=setInterval(function(){if(State.tab!=="chart"||State.chart_interval!=="400R")window._tmbKeyOpen=false;if(!btn.isConnected||!key.isConnected||!window._tmbKeyOpen)hide();else place();},400); // chart left or rebuilt
   }
   // stays under the 400R button so it never covers the timeframe buttons: shrink if the room below or the width is too small
-  function place(){
+  function place(){ // fills the whole window (over the top bar too), text scaled up to the largest size that fits; click the card, KEY or Esc to close
     if(!card||!btn.isConnected)return;
     var c=chartDiv.getBoundingClientRect();block.style.left=c.left+"px";block.style.top=c.top+"px";block.style.width=c.width+"px";block.style.height=c.height+"px";
-    var r=btn.getBoundingClientRect(),lim=Math.min(window.innerHeight-8,key.getBoundingClientRect().top-4);
-    function fit(mode){ // 0: one line per row, 1: descriptions wrapped to the window, 2: wrapped and tighter rows. Mode 0 is wide, 1 and 2 are taller or denser.
+    var vw=window.innerWidth,vh=window.innerHeight;
+    function fit(mode){ // 0: one line per row, 1: descriptions wrapped to the window, 2: wrapped and tighter rows
       card.style.maxWidth=mode?"calc(100vw - 16px)":"none";card.classList.toggle("kc",mode===2);[].forEach.call(card.querySelectorAll("[data-kd]"),function(x){x.style.whiteSpace=mode?"normal":"";});
-      var w=card.offsetWidth,ht=card.offsetHeight,t0=Math.max(8,r.bottom+6),k=Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-8)/ht)),top=Math.round(Math.max(8,Math.min(t0,lim-ht*k))); // full size whenever it fits: as low as possible (under the button if room), moves up over the toolbar rather than shrinking
-      return {mode:mode,w:w,top:top,k:k};
+      var w=card.offsetWidth,ht=card.offsetHeight;
+      return {mode:mode,w:w,ht:ht,k:Math.max(0.5,Math.min(1.6,(vw-16)/w,(vh-16)/ht))};
     }
-    var f=null;for(var m=0;m<3;m++){var c=fit(m);if(!f||c.k>f.k+0.001)f=c;if(c.k>=0.95){f=c;break;}} // first layout that fits at full size, else the largest
+    var f=null;for(var m=0;m<3;m++){var q=fit(m);if(!f||q.k>f.k+0.001)f=q;if(q.k>=0.9){f=q;break;}}
     fit(f.mode);
     card.style.transform="scale("+f.k+")";
-    card.style.left=Math.round(Math.max(8,Math.min(r.right-f.w*f.k,window.innerWidth-8-f.w*f.k)))+"px";
-    card.style.top=f.top+"px";
+    card.style.left=Math.round((vw-f.w*f.k)/2)+"px";
+    card.style.top=Math.round((vh-f.ht*f.k)/2)+"px";
   }
   var key=document.createElement("button");key.textContent="\u24d8 KEY";
   function paintKey(){key.style.cssText="position:absolute;left:8px;bottom:3px;z-index:"+(card?9102:7)+";font:bold 13px 'Courier New',monospace;padding:2px 10px;cursor:pointer;border:1px solid #00e67699;border-radius:3px;color:#00e676;background:"+(card?"#0a2f24":"#040d1a")+";";}
