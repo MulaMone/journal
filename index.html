@@ -1599,7 +1599,7 @@ function _uploadNow(id){
       gh_token:ls("gh_token",""),
       logins:ls("logins",[]),
       energy:{hubpx:ls("en_hubpx",{}),hubbasis:ls("en_hubbasis",{}),hubmode:ls("en_hubmode",{}),corr:ls("en_corr",{}),hr:ls("en_hr",10.5),thr:ls("en_thr",1500),rules:ls("en_rules",{}),notices:ls("en_notices",[])},
-      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null},
+      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null},
       accounts:State.accounts,
       cg:State.cg,
       nt_det:State.ntDet,
@@ -1727,7 +1727,7 @@ function loadFromCloud(syncId,callback){
       if(s.gh_token) ss("gh_token",s.gh_token);
       if(Array.isArray(s.logins)) ss("logins",s.logins);
       if(s.energy&&typeof s.energy==="object"){var _en2=s.energy;[["hubpx","en_hubpx"],["hubbasis","en_hubbasis"],["hubmode","en_hubmode"],["corr","en_corr"],["hr","en_hr"],["thr","en_thr"],["rules","en_rules"],["notices","en_notices"]].forEach(function(m){if(_en2[m[0]]!==undefined&&_en2[m[0]]!==null)try{localStorage.setItem("edge_"+m[1],JSON.stringify(_en2[m[0]]));}catch(e){_dbg(e);}});}
-      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);}
+      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);}
       if(s.accounts&&s.accounts.length){var _localAccts=State.accounts||[];var _merged=s.accounts.map(function(ca){var la=_localAccts.find(function(x){return x.id===ca.id;})||null;var comms=ca.commissions!==undefined?ca.commissions:(la&&la.commissions!==undefined?la.commissions:undefined);var comm=ca.commission!==undefined?ca.commission:(la&&la.commission!==undefined?la.commission:undefined);var out=Object.assign({},ca);if(comms!==undefined)out.commissions=comms;if(comm!==undefined)out.commission=comm;return out;});State.accounts=_merged;ss("accounts",_merged);}
       if(s.cg&&typeof s.cg==="object"&&(s.cg.at||0)>(State.cg.at||0)){State.cg=_cgNorm(s.cg);try{localStorage.setItem("edge_cg",JSON.stringify(State.cg));}catch(e){_dbg(e);}}
       if(s.nt_det&&typeof s.nt_det==="object"&&Array.isArray(s.nt_det.list)&&(s.nt_det.at||0)>(State.ntDet.at||0)){State.ntDet=s.nt_det;try{localStorage.setItem("edge_ntDet",JSON.stringify(State.ntDet));}catch(e){_dbg(e);}}
@@ -9521,6 +9521,10 @@ function ntAutoRow(){
     try{localStorage.setItem("edge_nt_auto",now?"1":"0");if(now)localStorage.setItem("edge_nt_paused","0");}catch(e){_dbg(e);}
     renderNtPill();
   };
+  var fm=document.createElement("button");fm.textContent="Find missing trades";fm.title="Read NinjaTrader's closed trades for the last few days and add the ones Edge doesn't have";
+  fm.style.cssText="padding:5px 9px;font-family:inherit;font-size:10px;font-weight:700;letter-spacing:.5px;border-radius:3px;cursor:pointer;background:var(--panel);color:var(--text);border:1px solid var(--border2);flex-shrink:0;";
+  fm.onclick=function(){ntMissingDialog();};
+  right.appendChild(fm);
   right.appendChild(pillBox);right.appendChild(tog);row.appendChild(info);row.appendChild(right);
   paint();_ntRowCbs.push({el:row,fn:paint});
   return row;
@@ -9607,6 +9611,25 @@ function ntCommission(inst){
   if(c) Object.keys(c).forEach(function(k){if(c[k]>0) v.push(c[k]);});
   return v.length?parseFloat((2*v.reduce(function(a,b){return a+b;},0)/v.length).toFixed(2)):0;
 }
+function ntApplyOrd(t,o){
+  // stop / target orders NinjaTrader had working during the trade (every move): [timeMs,"S"stop|"T"target,price,"W"|"F"|"C",orderNo]
+  try{
+    if(Array.isArray(o.ord)&&o.ord.length){
+      t.ord=o.ord.slice(0,40);
+      var _fs=null;o.ord.forEach(function(r){if(r[1]==="S"&&r[3]==="W"&&(_fs===null||r[0]<_fs[0])) _fs=r;});
+      var _ep=parseFloat(o.ep);
+      if(_fs&&_ep>0&&!t.stopPts){
+        var _sp=Math.abs(_ep-_fs[2]);
+        if(_sp>0){
+          t.stopPts=parseFloat(_sp.toFixed(2));
+          var _tv=(typeof TICK!=="undefined"&&TICK[t.inst])||1,_ct=parseFloat(t.ctr)||1;
+          t.riskUsd=parseFloat((t.stopPts*_tv*_ct).toFixed(2));
+          if(t.riskUsd>0&&typeof t.d==="number") t.r=parseFloat((t.d/t.riskUsd).toFixed(2));
+        }
+      }
+    }
+  }catch(e){_dbg(e);}
+}
 function ntIngest(o,force){
   if(!o||!o.inst||!o.et||!o.xt) return;
   if(!ntAutoOn()||ntPaused()){ if(o.id) ntSeenAdd(o.id); return; } // off / paused: skip it for good (mark seen so a re-send later is not imported)
@@ -9626,23 +9649,7 @@ function ntIngest(o,force){
   if(dup) return;
   if(o.id) ntSeenAdd(o.id);
   t.ntId=o.id||"";t.auto=true;t.accountId=_rt.id;
-  // stop / target orders NinjaTrader had working during the trade (every move): [timeMs,"S"stop|"T"target,price,"W"|"F"|"C",orderNo]
-  try{
-    if(Array.isArray(o.ord)&&o.ord.length){
-      t.ord=o.ord.slice(0,40);
-      var _fs=null;o.ord.forEach(function(r){if(r[1]==="S"&&r[3]==="W"&&(_fs===null||r[0]<_fs[0])) _fs=r;});
-      var _ep=parseFloat(o.ep);
-      if(_fs&&_ep>0&&!t.stopPts){
-        var _sp=Math.abs(_ep-_fs[2]);
-        if(_sp>0){
-          t.stopPts=parseFloat(_sp.toFixed(2));
-          var _tv=(typeof TICK!=="undefined"&&TICK[t.inst])||1,_ct=parseFloat(t.ctr)||1;
-          t.riskUsd=parseFloat((t.stopPts*_tv*_ct).toFixed(2));
-          if(t.riskUsd>0&&typeof t.d==="number") t.r=parseFloat((t.d/t.riskUsd).toFixed(2));
-        }
-      }
-    }
-  }catch(e){_dbg(e);}
+  ntApplyOrd(t,o);
   State.trades=[t].concat(State.trades);ss("trades",State.trades);
   try{localStorage.setItem("edge_last_import",JSON.stringify({at:Date.now(),ids:[t.id]}));}catch(e){_dbg(e);}
   _ntLast=t.inst+" "+t.dir+" "+(t.d>=0?"+":"-")+"$"+Math.abs(t.d).toFixed(2)+" · "+new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
@@ -9652,6 +9659,126 @@ function ntIngest(o,force){
   (function wait(){var c=document.getElementById("content");if(c&&c.querySelector(".tv-lightweight-charts")){setTimeout(wait,3000);return;}renderSoft();})();
   ntSaveBasis(t);
   setTimeout(function(){ntSaveBasis(t);},20000); // second try once the exit candle has settled
+}
+// ── Find missing trades: ask EdgeFeed (POST /scan) for the closed trades NinjaTrader holds for the last N days, list the ones Edge does not have,
+// and add the ones you pick. Works with auto-import on or off; nothing is added until you press Add. Needs the NinjaTrader link, so desktop only.
+function ntMakeTrade(o,rt){
+  var hdr="Instrument,Market pos.,Quantity,Entry price,Exit price,Entry time,Exit time";
+  var row=[o.inst,o.dir,o.qty,o.ep,o.xp,o.et,o.xt].join(",");
+  var prev=State.activeAccount;
+  if(rt&&rt.id) State.activeAccount=rt.id;
+  var res;try{res=parseCSV(hdr+"\n"+row);}finally{State.activeAccount=prev;}
+  if(!res||res.error||!res.trades.length) return null;
+  return res.trades[0];
+}
+function ntHaveTrade(o,t){
+  if(o.id&&State.trades.some(function(x){return x.ntId===o.id;})) return true;
+  var key=t.date+"_"+t.time+"_"+t.inst+"_"+t.entry;
+  return State.trades.some(function(x){return !x.ntId&&(x.date+"_"+x.time+"_"+x.inst+"_"+x.entry)===key;}); // a CSV import of the same trade
+}
+function ntMissingFrom(list){
+  var rows=[],unl=0;
+  (list||[]).forEach(function(o){
+    if(!o||!o.inst||!o.et||!o.xt) return;
+    var rt=ntRoute(o);
+    if(rt.skip) return;
+    if(rt.hold){unl++;return;}
+    var t=ntMakeTrade(o,rt);
+    if(!t||ntHaveTrade(o,t)) return;
+    rows.push({o:o,t:t,rt:rt});
+  });
+  rows.sort(function(a,b){return String(b.o.et).localeCompare(String(a.o.et));});
+  return {rows:rows,unl:unl};
+}
+function ntMissingDialog(){
+  var old=document.getElementById("nt-missing");if(old) old.remove();
+  var ov=document.createElement("div");ov.id="nt-missing";
+  ov.style.cssText="position:fixed;left:0;top:0;right:0;bottom:0;z-index:10002;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;";
+  var box=document.createElement("div");
+  box.style.cssText="background:var(--panel);border:1px solid var(--border2);border-radius:6px;width:min(760px,100%);max-height:82vh;display:flex;flex-direction:column;color:var(--text);font-size:12px;";
+  var head=document.createElement("div");head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border);";
+  var title=document.createElement("div");title.style.cssText="font-size:12px;font-weight:700;letter-spacing:1px;";title.textContent="MISSING FROM EDGE";
+  var hr=document.createElement("div");hr.style.cssText="display:flex;align-items:center;gap:8px;";
+  var sel=document.createElement("select");sel.style.cssText="font-family:inherit;font-size:11px;padding:3px 6px;background:var(--panel2);color:var(--text);border:1px solid var(--border2);border-radius:3px;";
+  [["1","Today"],["7","Last 7 days"],["30","Last 30 days"]].forEach(function(p){var op=document.createElement("option");op.value=p[0];op.textContent=p[1];if(p[0]==="7") op.selected=true;sel.appendChild(op);});
+  var x=document.createElement("button");x.textContent="✕";x.style.cssText="background:none;border:none;color:var(--text3);font-size:14px;cursor:pointer;";
+  hr.appendChild(sel);hr.appendChild(x);head.appendChild(title);head.appendChild(hr);
+  var body=document.createElement("div");body.style.cssText="padding:12px 14px;overflow:auto;flex:1;min-height:80px;";
+  var foot=document.createElement("div");foot.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-top:1px solid var(--border);";
+  var note=document.createElement("div");note.style.cssText="font-size:10px;color:var(--text3);";
+  var fr=document.createElement("div");fr.style.cssText="display:flex;gap:8px;flex-shrink:0;";
+  var cancel=document.createElement("button");cancel.textContent="Cancel";
+  var add=document.createElement("button");add.textContent="Add selected";
+  [cancel,add].forEach(function(b){b.style.cssText="font-family:inherit;font-size:11px;padding:6px 12px;border-radius:3px;cursor:pointer;background:var(--panel2);color:var(--text);border:1px solid var(--border2);";});
+  add.style.background="var(--accent)";add.style.color="#040d1a";add.style.borderColor="var(--accent)";add.style.fontWeight="700";
+  fr.appendChild(cancel);fr.appendChild(add);foot.appendChild(note);foot.appendChild(fr);
+  box.appendChild(head);box.appendChild(body);box.appendChild(foot);ov.appendChild(box);document.body.appendChild(ov);
+  function close(){ov.remove();}
+  x.onclick=close;cancel.onclick=close;
+  ov.addEventListener("mousedown",function(e){if(e.target===ov) close();});
+  var rows=[],checks=[],gen=0;
+  function msg(t){body.textContent="";var d=document.createElement("div");d.style.cssText="color:var(--text3);line-height:1.6;";d.textContent=t;body.appendChild(d);}
+  function count(){var n=checks.filter(function(c){return c.checked;}).length;add.textContent=n?"Add "+n+" selected":"Add selected";return n;}
+  function load(){
+    var my=++gen;rows=[];checks=[];note.textContent="";count();msg("Reading NinjaTrader...");
+    fetch("http://127.0.0.1:7881/scan?days="+sel.value+(typeof edgeKey==="function"?edgeKey():""),{method:"POST"})
+      .then(function(r){return r.json();})
+      .then(function(j){
+        if(my!==gen||!ov.isConnected) return;
+        if(!j||!j.ok){msg("NinjaTrader said: "+((j&&j.err)||"no answer")+". Update EdgeFeed in NinjaTrader and recompile it if this is the first time.");return;}
+        var m=ntMissingFrom(j.trades);rows=m.rows;
+        var extra=m.unl?m.unl+" trade"+(m.unl>1?"s":"")+" from NinjaTrader accounts with no Edge account are not listed (link them in Accounts). ":"";
+        if(!rows.length){msg("Nothing missing. NinjaTrader has "+j.n+" execution"+(j.n===1?"":"s")+" for this period and Edge has every closed trade from them. "+extra);return;}
+        body.textContent="";
+        var tb=document.createElement("table");tb.style.cssText="width:100%;border-collapse:collapse;font-size:12px;";
+        var hd=document.createElement("tr");hd.style.cssText="color:var(--text3);font-size:10px;text-align:left;";
+        var ca=document.createElement("input");ca.type="checkbox";ca.checked=true;
+        var th0=document.createElement("th");th0.style.cssText="width:24px;padding:3px 0;font-weight:400;";th0.appendChild(ca);hd.appendChild(th0);
+        ["Account","Trade","Entry to exit","Opened","P&L"].forEach(function(h2,ix){var th=document.createElement("th");th.textContent=h2;th.style.cssText="padding:3px 6px;font-weight:400;"+(ix===4?"text-align:right;":"");hd.appendChild(th);});
+        tb.appendChild(hd);
+        rows.forEach(function(r){
+          var tr=document.createElement("tr");tr.style.cssText="border-top:1px solid var(--border);";
+          var c=document.createElement("input");c.type="checkbox";c.checked=true;c.onchange=count;checks.push(c);
+          var td0=document.createElement("td");td0.style.cssText="padding:6px 0;";td0.appendChild(c);tr.appendChild(td0);
+          var ac=(State.accounts||[]).filter(function(a){return a.id===r.rt.id;})[0];
+          var d=typeof r.t.d==="number"?r.t.d:0;
+          [ac?ac.name:String(r.o.acct||""),r.o.inst+" "+r.o.dir+" "+r.o.qty+"x",r.o.ep+" to "+r.o.xp,String(r.o.et).slice(5,16),(d>=0?"+":"-")+"$"+Math.abs(d).toFixed(2)].forEach(function(v,ix){
+            var td=document.createElement("td");td.textContent=v;td.style.cssText="padding:6px;white-space:nowrap;"+(ix===4?"text-align:right;color:"+(d>=0?"#00e676":"#ff4444")+";":"");tr.appendChild(td);
+          });
+          tb.appendChild(tr);
+        });
+        ca.onchange=function(){checks.forEach(function(c){c.checked=ca.checked;});count();};
+        body.appendChild(tb);
+        if(extra){var e2=document.createElement("div");e2.style.cssText="margin-top:10px;font-size:10px;color:var(--text3);";e2.textContent=extra;body.appendChild(e2);}
+        note.textContent="Trades from a phone or another platform have no stop or target lines.";
+        count();
+      })
+      .catch(function(e){_dbg(e);if(my!==gen||!ov.isConnected) return;msg("Can't reach NinjaTrader. Open NinjaTrader with EdgeFeed on a chart (recompile EdgeFeed if you haven't since the update), then try again.");});
+  }
+  sel.onchange=load;
+  add.onclick=function(){
+    var pick=[];checks.forEach(function(c,i){if(c.checked) pick.push(rows[i]);});
+    if(!pick.length){note.textContent="Tick at least one trade first.";return;}
+    var ids=[],n=0;
+    pick.forEach(function(r){
+      try{
+        if(ntHaveTrade(r.o,r.t)) return; // came in meanwhile
+        var t=r.t,o=r.o;
+        if(o.id) ntSeenAdd(o.id);
+        t.ntId=o.id||"";t.auto=true;t.accountId=r.rt.id;
+        ntApplyOrd(t,o);
+        State.trades=[t].concat(State.trades);ids.push(t.id);n++;
+      }catch(e){_dbg(e);}
+    });
+    close();
+    if(!n) return;
+    ss("trades",State.trades);
+    try{localStorage.setItem("edge_last_import",JSON.stringify({at:Date.now(),ids:ids}));}catch(e){_dbg(e);}
+    syncToCloud();renderNtPill();
+    undoToast("Added "+n+" trade"+(n>1?"s":"")+" from NinjaTrader",undoLastImport);
+    (function wait(){var c=document.getElementById("content");if(c&&c.querySelector(".tv-lightweight-charts")){setTimeout(wait,3000);return;}renderSoft();})();
+  };
+  load();
 }
 setTimeout(function(){try{window.edgeNtTrade();}catch(e){window._dbg&&_dbg(e);}},1500);
 
@@ -10681,8 +10808,25 @@ function tmbSwingsColumn(){
  return N;
 }
 // TMB legend: the KEY button on the 400R time axis (desktop) opens and closes it. Card is fixed under the 400R button; it stays open across re-renders until KEY is clicked again or 400R is left.
+// Previous 1k candle levels (1kH / 1kM / 1kL) on the 400R chart. On by default; the choice lives in localStorage "edge_k1_lv" ("0" = off) and rides the main cloud record (app_settings.k1_lv) so every device follows it.
+function k1LvOn(){try{return localStorage.getItem("edge_k1_lv")!=="0";}catch(e){window._dbg&&_dbg(e);return true;}}
 // 1k timeframe button: lavender outline; selected adds three rising range bars and a light orbiting the border (no solid fill)
 function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}@keyframes edge1korbit{to{transform:rotate(360deg)}}";document.head.appendChild(st);}}
+// 1k status icons: dotted gray star = 1k strength 1 coming (3), gray star = strength 1 (1), comet = strength 2 (2), galaxy = strength 5 (5).
+// side "h" = a 1k swing high (green dot), "l" = a 1k swing low (red dot). Used by the 400R top-left row and the KEY card.
+function edgeK1Icon(kind,side){
+  var P="12,2 14.47,8.6 21.51,8.91 16,13.3 17.88,20.09 12,16.2 6.12,20.09 8,13.3 2.49,8.91 9.53,8.6",col=side==="h"?"#26a69a":"#ef5350",GR="#8b94a7",LV="#c4b5fd";
+  function dot(cx,cy,r){return '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="'+col+'" stroke="#040d1a" stroke-width="1"/>';}
+  if(kind===3)return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block"><polygon points="'+P+'" fill="none" stroke="'+GR+'" stroke-width="1.9" stroke-dasharray="0.01 2.8" stroke-linecap="round" stroke-linejoin="round"/>'+dot(12,12.6,3)+'</svg>';
+  if(kind===1)return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block"><polygon points="'+P+'" fill="'+GR+'" stroke="'+GR+'" stroke-width="1" stroke-linejoin="round"/>'+dot(12,12.6,3)+'</svg>';
+  if(kind===2){
+    var id="k1ic"+(edgeK1Icon.n=(edgeK1Icon.n||0)+1),tr=side==="h"?' transform="translate(0 24) scale(1 -1)"':''; // a high's tail goes up-left, a low's down-left, like the comets on the chart
+    return '<svg width="72" height="31.5" viewBox="0 -2 64 28" style="flex:none;display:block;margin:-3px 0"><defs><linearGradient id="'+id+'" x1="0" x2="1"><stop offset="0" stop-color="'+LV+'" stop-opacity="0"/><stop offset="1" stop-color="'+LV+'" stop-opacity=".85"/></linearGradient></defs><g'+tr+'><path d="M2,21 Q30,22 50,6.5 L52,17 Q32,20 2,21 Z" fill="url(#'+id+')"/></g><circle cx="52" cy="12" r="10" fill="rgba(196,181,253,0.35)"/><g transform="translate(52 12.4) scale(0.8) translate(-12 -12)"><polygon points="'+P+'" fill="'+LV+'" stroke="'+LV+'" stroke-width="1" stroke-linejoin="round"/></g>'+dot(52,12.4,2.7)+'</svg>';
+  }
+  var ta=-28*Math.PI/180,c=Math.cos(ta),sn=Math.sin(ta),o='<circle cx="12" cy="12" r="11" fill="rgba(150,110,255,0.3)"/>';
+  [0,1].forEach(function(k){var d="";for(var i=0;i<40;i++){var f=i/39,t=f*4+k*Math.PI,r=1.5+f*8.5,x=r*Math.cos(t),y=r*Math.sin(t)*0.55;d+=(i?"L":"M")+(12+x*c-y*sn).toFixed(2)+" "+(12+x*sn+y*c).toFixed(2);}o+='<path d="'+d+'" fill="none" stroke="'+(k?"#8b5cf6":LV)+'" stroke-width="1.6" stroke-linecap="round"/>';});
+  return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block">'+o+dot(12,12,3)+'</svg>';
+}
 function edge1kBtn(b,on){
   var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="";b.title="1k";b.setAttribute("aria-label","1k");var g=document.createElement("img");g.alt="";g.src=edge1kCss.g||(edge1kCss.g=vtxSprite().toDataURL());g.width=g.height=27;g.style.cssText="display:inline-block;vertical-align:middle;margin:-7px 0;pointer-events:none;";if(!on){b.appendChild(g);return;}
   edge1kCss();
@@ -10764,7 +10908,7 @@ function tmbLegendKey(chartDiv,btn){
       +row(dash,"S1","Dashed","dashed tail = 1k swing coming")
       +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
       +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>');
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>'+'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="display:flex;align-items:center;gap:8px">'+[3,1,2,5].map(function(k){return edgeK1Icon(k,'h');}).join('')+'</div><div style="color:#ffffff">Top-left icons: dotted star = coming, gray star = str 1, comet = str 2, galaxy = str 5. Dot: green = high, red = low.</div>');
     for(var el=left.querySelector("#k1-head").previousElementSibling;el;el=el.nextElementSibling)[el].concat([].slice.call(el.querySelectorAll("[style]"))).forEach(function(x){x.setAttribute("style",x.getAttribute("style").replace(/#1a3260|#1e3d73/g,"rgba(196,181,253,0.35)"));});
     var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
     cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
@@ -11576,7 +11720,7 @@ function rangeChartTab(){
 
 
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
-  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
+  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=false,lvS={d:[],w:[],sig:""};
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
   var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,ntGoneAt=0,cloudRows=[];
@@ -11667,7 +11811,7 @@ function rangeChartTab(){
   }
   function gone(){return myTok!==_chartLoadToken||State.tab!=="chart"||!chartDiv.isConnected;}
 
-  // ── Matrix indicators on the 400R chart: EMA 8/14/50, swing lines + stars, round numbers, previous day/week levels, bar timer ──
+  // ── Matrix indicators on the 400R chart: EMA 8/28/50 drawn (the 14 is only used for the T / M / B trend), swing lines + stars, round numbers, previous day/week levels, bar timer ──
   function emaOf(src,L){var k=2/(L+1),out=new Array(src.length),sum=0,v=0;for(var i=0;i<src.length;i++){if(i+1<L){sum+=src[i];out[i]=null;}else if(i+1===L){sum+=src[i];v=sum/L;out[i]=v;}else{v=src[i]*k+v*(1-k);out[i]=v;}}return out;}
   function ntSwing(cs,s,eps){
     var n=cs.length;while(n>0&&!cs[n-1].done)n--;
@@ -11897,7 +12041,7 @@ function rangeChartTab(){
   function ovInit(){
     if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#7e22ce",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};laneAttach();fvgAttach();emaFwdAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
     fvgAttach();sessAttach();
-    OV={e14:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
+    OV={e28:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}), // the 14 is not drawn any more (still worked out below for the T / M / B bright-dim trend); the 28 is drawn in the 14's colour
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e8:chart.addLineSeries({color:"#2f80ff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         hi:[],lo:[],lv:[],tg:{},last:{}};
@@ -11906,7 +12050,7 @@ function rangeChartTab(){
     laneAttach();ovRounds(250,1500);k1Attach();
   }
   // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen; their price lines only while on screen
-  var k1Base=null,k1Px=null,k1Sw={}; // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
+  var k1Base=null,k1Px=null,k1Sw={},k1Lv=(function(){try{var c=JSON.parse(localStorage.getItem("edge_k1_lv_last")||"null");return c&&isFinite(c.h)&&isFinite(c.l)&&isFinite(c.m)&&c.id?c:null;}catch(e){return null;}})(),k1LvRepaint=null; // k1Lv: previous completed 1k bar {h,l,m} + the 400R row where the forming 1k bar opened // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
   function k1Load(){rangeFetchBig().then(function(rows){if(gone()||!rows.length)return;rangeStoreBig(rows);k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
   function k1Calc(){
     if(!k1Base||!cloudRows.length)return;
@@ -11914,6 +12058,11 @@ function rangeChartTab(){
     var src=ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),bars=rangeAgg(src,1000);
     k1Sw=k1Swings(src,bars);
     k1Px=[[13,"#ffffff","#c4b5fd"],[50,"#7e22ce","#7e22ce"]].map(function(e){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(e[0]+1);});return {p:Math.round(v*4)/4,c:e[1],l:e[2]};});
+    // previous 1k candle: the last closed 1k bar (the last one in the list is always the forming one). When a 1k bar closes, the new one is forming and these three move to the bar that just closed.
+    var nb=bars.length;k1Lv=null;
+    if(nb>1&&bars[nb-2].done){var pb=bars[nb-2];k1Lv={h:pb.h,l:pb.l,m:Math.round((pb.h+pb.l)/2*4)/4,id:String(bars[nb-1].id).slice(1).split("_")[0]};}
+    try{if(k1Lv)localStorage.setItem("edge_k1_lv_last",JSON.stringify(k1Lv));}catch(e){_dbg(e);} // last levels: painted at once next time, before the big history has loaded
+    if(k1LvRepaint)k1LvRepaint();
   }
   // The 1k chart's swings (same rules as swing1k), each placed on the 400R bar that made it. Those are always 250 pt comets:
   // strength 1 (newest high and newest low only, unbroken, not yet strength 2) colours the tail, strength 2 colours tail and glow.
@@ -11934,6 +12083,54 @@ function rangeChartTab(){
     var n=ab.length;while(n>0&&!ab[n-1].done)n--;var j=n-1,f=ab[n]; // strength 1 coming: newest closed 1k bar, the one before it inside, the forming one not through it
     if(j>0&&f){if(ab[j-1].high<ab[j].high-0.125&&f.high<=ab[j].high+0.125)put(j,true,3);if(ab[j-1].low>ab[j].low+0.125&&f.low>=ab[j].low-0.125)put(j,false,3);}
     return out;
+  }
+  // ── 1k status icons, top left of the 400R: the newest 1k swing of each kind (coming / strength 1 / strength 2 / strength 5) and side that price has not broken yet.
+  // A newer swing of the same kind replaces it, a broken one disappears, and the X clears what shows (kept in localStorage "edge_k1_dis", synced in app_settings.k1_dis).
+  var k1icBox=null,k1icSig=null,K1_IC_NAMES={3:"1k strength 1 coming",1:"1k strength 1",2:"1k strength 2",5:"1k strength 5"};
+  function k1Dis(){try{var o=JSON.parse(localStorage.getItem("edge_k1_dis")||"{}");return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}catch(e){window._dbg&&_dbg(e);return {};}}
+  var k1icBusy=false;
+  function k1DisLink(){ // desktop only: the GPU chart keeps the same cleared icons (newest clear wins, "_ts" = when), through the local server
+    if(!window._edgeDesktop||k1icBusy)return;k1icBusy=true;
+    var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);
+    fetch("http://127.0.0.1:7882/k1dis",{method:"POST",body:localStorage.getItem("edge_k1_dis")||"{}",cache:"no-store",signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("k1dis "+r.status);return r.json();}).then(function(g){
+      if(g&&g._ts>(k1Dis()._ts||0)){try{localStorage.setItem("edge_k1_dis",JSON.stringify(g));}catch(e){_dbg(e);}k1icSig=null;k1IconsPaint();syncToCloud();}
+    }).catch(function(e){_dbg(e);}).then(function(){clearTimeout(tm);k1icBusy=false;});
+  }
+  function k1IcList(){
+    var out=[];if(!RB.length||!k1Sw)return out;
+    var at={},cand={},live={};RB.forEach(function(b,i){at[b.time]=i;});
+    Object.keys(k1Sw).forEach(function(key){
+      var v=k1Sw[key],sd=key.slice(-1),t=+(v===5?key.slice(1,-1):key.slice(0,-1)); // strength 5 keys carry a leading "5"
+      if((v!==1&&v!==2&&v!==3&&v!==5)||(sd!=="h"&&sd!=="l")||!isFinite(t))return;
+      (cand[v+sd]=cand[v+sd]||[]).push(t);
+    });
+    Object.keys(cand).forEach(function(k){
+      var sd=k.slice(-1),ts=cand[k].sort(function(a,b){return b-a;});
+      for(var n=0;n<ts.length;n++){
+        var i=at[ts[n]];if(i===undefined)continue;
+        var p=sd==="h"?RB[i].high:RB[i].low,broken=false;
+        for(var j=i+1;j<RB.length;j++){if(sd==="h"?RB[j].high>p+0.125:RB[j].low<p-0.125){broken=true;break;}}
+        if(!broken)live[k]=ts[n];
+        break; // only the newest one counts: once it is broken there is nothing to show for this kind
+      }
+    });
+    ["h","l"].forEach(function(sd){var taken={};[5,2,1,3].forEach(function(kd){var t=live[kd+sd];if(t===undefined||taken[t])return;taken[t]=1;out.push({k:kd,s:sd,t:t});});}); // one swing shows only its strongest kind
+    var ord={3:0,1:1,2:2,5:3},dis=k1Dis();
+    out.sort(function(a,b){return ord[a.k]-ord[b.k]||(a.s==="h"?-1:1);});
+    return out.filter(function(o){return dis[o.k+o.s]!==o.t;});
+  }
+  function k1IconsPaint(){
+    if(!k1icBox||!k1icBox.isConnected)return;
+    var L=k1IcList(),sig=L.map(function(o){return o.k+o.s+o.t;}).join("|");
+    if(k1icSig!==null&&sig===k1icSig)return;k1icSig=sig;
+    k1icBox.innerHTML="";
+    L.forEach(function(o){var sp=document.createElement("span");sp.style.cssText="display:flex;align-items:center;";sp.title=K1_IC_NAMES[o.k]+(o.s==="h"?", high":", low");sp.innerHTML=edgeK1Icon(o.k,o.s);k1icBox.appendChild(sp);});
+    if(L.length){
+      var x=h("button",{className:"btn"});x.textContent="✕";x.title="Clear these icons (new 1k swings show again)";
+      x.style.cssText="padding:6px 8px;font-size:11px;font-weight:700;touch-action:manipulation;border-color:var(--border2);color:var(--text3);background:#040d1acc;";
+      x.addEventListener("click",function(){var d=k1Dis();L.forEach(function(o){d[o.k+o.s]=o.t;});d._ts=Date.now();try{localStorage.setItem("edge_k1_dis",JSON.stringify(d));}catch(e){_dbg(e);}k1icSig=null;k1IconsPaint();syncToCloud();k1DisLink();});
+      k1icBox.appendChild(x);
+    }
   }
   function k1Attach(){
     function spots(H,h){ // y of each box: on its price, held inside the pane (above the timer strip), never on top of each other
@@ -11973,6 +12170,25 @@ function rangeChartTab(){
     }};}};}
     var pv=[view(false)],av=[view(true)];
     series.attachPrimitive({paneViews:function(){return pv;},priceAxisPaneViews:function(){return av;},updateAllViews:function(){}});
+    // 1kH / 1kM / 1kL: from the 400R bar where the forming 1k bar opened to the right edge. "normal" layer = above the candles, below the EMA series (added later) and below the DOM price tags.
+    var lvv=[{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
+      if(!k1Lv||!k1LvOn())return;
+      target.useMediaCoordinateSpace(function(sc){
+        var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,x0=0,k=idIdx[k1Lv.id];
+        if(k!==undefined&&RB[k]){var cx=chart.timeScale().timeToCoordinate(RB[k].time);if(cx!=null)x0=Math.max(0,cx);}
+        if(x0>=W)return;
+        if(!vtxImg)vtxImg=vtxSprite();
+        ctx.save();ctx.strokeStyle="#c4b5fd";ctx.fillStyle="#c4b5fd";ctx.lineWidth=1.5;
+        [[k1Lv.h,"H",[9,3,2,3]],[k1Lv.m,"M",[2,4]],[k1Lv.l,"L",[9,3,2,3]]].forEach(function(d){
+          var y=series.priceToCoordinate(d[0]);if(y==null||y<-24||y>H+24)return;y=Math.round(y)+0.5;
+          ctx.setLineDash(d[2]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(W,y);ctx.stroke();ctx.setLineDash([]);
+          var lx=W-78;if(lx<x0)return; // no room between the start of the line and the price tags
+          ctx.drawImage(vtxImg,lx,y-23,22,22);ctx.font="bold 13px 'Courier New',monospace";ctx.textAlign="left";ctx.textBaseline="alphabetic";ctx.fillText(d[1],lx+23,y-8);
+        });
+        ctx.restore();
+      });
+    }};}}];
+    series.attachPrimitive({attached:function(p){k1LvRepaint=p.requestUpdate;},detached:function(){k1LvRepaint=null;},paneViews:function(){return lvv;},updateAllViews:function(){}});
   }
   function ovRounds(step,pad){
     var lo=Infinity,hi=-Infinity;RB.forEach(function(c){if(c.low<lo)lo=c.low;if(c.high>hi)hi=c.high;});
@@ -12098,14 +12314,14 @@ function rangeChartTab(){
     if(!OV)ovInit();
     if(is1k){[["e14",13],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===13?"#ffffff":"#7e22ce",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
     k1Calc();
-    var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e50=emaOf(cl,50),e8=emaOf(cl,8),d14=[],d50=[],d8=[],i;
+    var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e28=emaOf(cl,28),e50=emaOf(cl,50),e8=emaOf(cl,8),d28=[],d50=[],d8=[],i; // e14 stays: the T / M / B trend filter reads it
     for(i=0;i<n;i++){
-      if(e14[i]!=null)d14.push({time:RB[i].time,value:e14[i]});
+      if(e28[i]!=null)d28.push({time:RB[i].time,value:e28[i]});
       if(e50[i]!=null)d50.push({time:RB[i].time,value:e50[i]});
       if(e8[i]!=null)d8.push({time:RB[i].time,value:e8[i],color:cl[i]>=e8[i]?"#2f80ff":"#c42222"}); // blue while the candle closes above the 8, red below
     }
-    OV.e14.setData(d14);OV.e50.setData(d50);OV.e8.setData(d8);
-    OV.last={e14:d14.length?{v:d14[d14.length-1].value,c:"#ffb020"}:null,e50:d50.length?{v:d50[d50.length-1].value,c:"#00ff55"}:null,e8:d8.length?{v:d8[d8.length-1].value,c:d8[d8.length-1].color}:null};
+    OV.e28.setData(d28);OV.e50.setData(d50);OV.e8.setData(d8);
+    OV.last={e28:d28.length?{v:d28[d28.length-1].value,c:"#ffb020"}:null,e50:d50.length?{v:d50[d50.length-1].value,c:"#00ff55"}:null,e8:d8.length?{v:d8[d8.length-1].value,c:d8[d8.length-1].color}:null};
     var big=ntSwing(RB,5,0.125),sm=ntSwing(RB,2,0.125),hs=[],ls=[];
     if(swingExt){
       big.ph.forEach(function(k){var v=RB[k].high,e=n-1;for(var j=k+1;j<n;j++)if(RB[j].high>=v){e=j;break;}hs.push({a:k,b:e,v:v});});
@@ -12296,10 +12512,14 @@ function rangeChartTab(){
     var fb=h("button",{className:"btn"});fb.textContent="FVG";fb.title="Show open 3-candle fair value gaps";
     function sty2(){fb.style.cssText=bs+(showFvg?"border-color:#ff2bd6;color:#ff2bd6;background:#ff2bd618;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State.range_fvg=showFvg;sty2();if(fvgRepaint)fvgRepaint();});
-    var nb=h("button",{className:"btn"});nb.textContent="#";nb.title=hideNums?"Show round numbers":"Hide round numbers";
-    function sty3(){nb.style.cssText=bs+(hideNums?"border-color:var(--border2);color:var(--text3);background:#040d1acc;":"border-color:var(--accent);color:var(--accent);background:#040d1acc;");}
-    sty3();nb.addEventListener("click",function(){hideNums=!hideNums;State.range_hide_nums=hideNums;sty3();nb.title=hideNums?"Show round numbers":"Hide round numbers";numLines.forEach(function(l){l.applyOptions({lineVisible:!hideNums,axisLabelVisible:!hideNums&&!l._big});});});
-    box.appendChild(nb);box.appendChild(fb);box.appendChild(xb);
+    var kb=h("button",{className:"btn"});kb.textContent="1K";
+    function sty4(){kb.title=k1LvOn()?"Hide the previous 1k candle high / mid / low":"Show the previous 1k candle high / mid / low";kb.style.cssText="padding:6px 8px;font-size:11px;font-weight:700;touch-action:manipulation;"+(k1LvOn()?"border-color:#c4b5fd;color:#c4b5fd;background:#c4b5fd1f;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
+    sty4();kb.addEventListener("click",function(){try{localStorage.setItem("edge_k1_lv",k1LvOn()?"0":"1");}catch(e){_dbg(e);}sty4();if(k1LvRepaint)k1LvRepaint();syncToCloud();});
+    if(!is1k)box.appendChild(kb);
+    box.appendChild(fb);box.appendChild(xb);
+    box.style.flexWrap="wrap";box.style.maxWidth="calc(100% - 96px)";
+    if(!is1k){k1icBox=document.createElement("div");k1icBox.style.cssText="display:flex;align-items:center;gap:6px;margin-left:4px;";box.appendChild(k1icBox);k1icSig=null;k1IconsPaint();
+      var k1icN=0,k1icT=setInterval(function(){if(gone()){clearInterval(k1icT);return;}k1IconsPaint();if(++k1icN%3===0)k1DisLink();},1500);k1DisLink();} // the 400R bars and the cloud copy of the cleared icons change on their own
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
