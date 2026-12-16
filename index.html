@@ -12675,7 +12675,7 @@ function rangeChartTab(){
     }).catch(function(e){
       _dbg(e);failed=true;if(gone()) return;
       setTimeout(function(){if(!gone())loadFresh();},5000);
-      if(series){try{livePaint(false);}catch(x){window._dbg&&_dbg(x);}}
+      if(series){try{livePaintFn&&livePaintFn(false);}catch(x){window._dbg&&_dbg(x);}}
       else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
   }
