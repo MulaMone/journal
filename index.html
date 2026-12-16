@@ -10760,7 +10760,7 @@ function tmbLegendKey(chartDiv,btn){
   function show(){
     if(card||!btn.isConnected)return;
     card=document.createElement("div");
-    card.id="tmb-legend-card";
+    card.id="tmb-legend-card";if(!document.getElementById("tmb-key-css")){var kcs=document.createElement("style");kcs.id="tmb-key-css";kcs.textContent="#tmb-legend-card.kc div[style*=\"padding:4px 0\"]{padding:1px 0!important}";document.head.appendChild(kcs);}
     var stop='<svg width="31.25" height="20" viewBox="0 0 25 16" style="flex:none;margin-right:-13.25px"><line x1="0" y1="3" x2="25" y2="3" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="8" x2="25" y2="8" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="13" x2="25" y2="13" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
     card.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">TMB</div>'
       +row(arrow("#5a4bff"),"T","Turn","swing holds, next bar closes back through")
@@ -10800,13 +10800,13 @@ function tmbLegendKey(chartDiv,btn){
     if(!card||!btn.isConnected)return;
     var c=chartDiv.getBoundingClientRect();block.style.left=c.left+"px";block.style.top=c.top+"px";block.style.width=c.width+"px";block.style.height=c.height+"px";
     var r=btn.getBoundingClientRect(),lim=Math.min(window.innerHeight-8,key.getBoundingClientRect().top-4);
-    function fit(wrap){ // one line per row (wide) or descriptions wrapped to the window (taller); whichever lets the card stay larger
-      card.style.maxWidth=wrap?"calc(100vw - 16px)":"none";[].forEach.call(card.querySelectorAll("[data-kd]"),function(x){x.style.whiteSpace=wrap?"normal":"";});
+    function fit(mode){ // 0: one line per row, 1: descriptions wrapped to the window, 2: wrapped and tighter rows. Mode 0 is wide, 1 and 2 are taller or denser.
+      card.style.maxWidth=mode?"calc(100vw - 16px)":"none";card.classList.toggle("kc",mode===2);[].forEach.call(card.querySelectorAll("[data-kd]"),function(x){x.style.whiteSpace=mode?"normal":"";});
       var w=card.offsetWidth,ht=card.offsetHeight,top=Math.round(Math.max(8,Math.min(r.bottom+6,lim-ht))); // moves up when it would not fit below the button
-      return {wrap:wrap,w:w,top:top,k:Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-top)/ht))};
+      return {mode:mode,w:w,top:top,k:Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-top)/ht))};
     }
-    var a=fit(false),b=fit(true),f=b.k>a.k+0.001?b:a;
-    if(f!==b)fit(false);
+    var f=null;for(var m=0;m<3;m++){var c=fit(m);if(!f||c.k>f.k+0.001)f=c;if(c.k>=0.999)break;} // first layout that fits at full size, else the largest
+    fit(f.mode);
     card.style.transform="scale("+f.k+")";
     card.style.left=Math.round(Math.max(8,Math.min(r.right-f.w*f.k,window.innerWidth-8-f.w*f.k)))+"px";
     card.style.top=f.top+"px";
