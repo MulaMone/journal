@@ -10676,7 +10676,7 @@ function tmbSwingsColumn(){
   ["1k ring",sv(rg(11,"#c4b5fd")+rg(33,"#c4b5fd")),"Lavender ring = 1k swing, strength 1."],
   ["1k line",sv(ln(10,"#c4b5fd",2,"",0,26)+rg(33,"#c4b5fd")),"All lavender = 1k swing, strength 2."]);
  const N=document.createElement("div");N.style.cssText="border-left:1px solid #1a3260;padding-left:12px;min-width:0";
- N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:84px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c;white-space:normal;min-width:0">'+r[2]+'</span></div>').join("")
+ N.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">SWINGS</div>'+rows.map((r,i)=>'<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(i<rows.length-1?'border-bottom:1px solid #12264a;':'')+'white-space:nowrap">'+r[1]+'<span style="color:#e8f0ff;font-weight:700;width:84px">'+r[0]+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span data-kd="1" style="color:#c9a84c;min-width:0">'+r[2]+'</span></div>').join("")
  +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">Behind = candles in a row before it with lower<br>highs (higher lows for a low).<br>Formed = next candle closes past its other end.<br><span style="color:#ffaaaa">Pink</span> / <span style="color:#ff2a2a">red</span> = high. <span style="color:#96ffbe">Mint</span> / <span style="color:#1fe05a">green</span> = low.</div>';
  return N;
 }
@@ -10754,7 +10754,7 @@ function tmbLegendKey(chartDiv,btn){
   var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render
   var oldB=document.getElementById("tmb-legend-block");if(oldB&&oldB.parentNode)oldB.parentNode.removeChild(oldB);
   function arrow(c){return '<svg width="18" height="20" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
-  function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:18px">'+k+'</span><span style="color:#e8f0ff;width:107px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span style="color:#c9a84c;white-space:normal;min-width:0">'+d+'</span></div>';}
+  function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:18px">'+k+'</span><span style="color:#e8f0ff;width:107px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span data-kd="1" style="color:#c9a84c;min-width:0">'+d+'</span></div>';}
   function onEsc(e){if(e.key!=="Escape")return;window._tmbKeyOpen=false;hide();} // Esc closes the open card
   function hide(){if(chk){clearInterval(chk);chk=0;}window.removeEventListener("keydown",onEsc,true);window.removeEventListener("resize",place);if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;if(block&&block.parentNode)block.parentNode.removeChild(block);block=null;paintKey();}
   function show(){
@@ -10786,7 +10786,7 @@ function tmbLegendKey(chartDiv,btn){
     var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
     cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
     card.appendChild(tmbProcessStrip(cols));card.appendChild(cols);
-    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box;";
+    card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:9101;background:#040d1af2;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:14px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
     block=document.createElement("div");block.id="tmb-legend-block";block.style.cssText="position:fixed;z-index:9100;";
     [block,card].forEach(function(x){x.addEventListener("contextmenu",function(e){e.preventDefault();});});
@@ -10799,10 +10799,17 @@ function tmbLegendKey(chartDiv,btn){
   function place(){
     if(!card||!btn.isConnected)return;
     var c=chartDiv.getBoundingClientRect();block.style.left=c.left+"px";block.style.top=c.top+"px";block.style.width=c.width+"px";block.style.height=c.height+"px";
-    var r=btn.getBoundingClientRect(),w=card.offsetWidth,ht=card.offsetHeight,lim=Math.min(window.innerHeight-8,key.getBoundingClientRect().top-4),top=Math.round(Math.max(8,Math.min(r.bottom+6,lim-ht))),k=Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-top)/ht)); // moves up when it would not fit under the button
-    card.style.transform="scale("+k+")";
-    card.style.left=Math.round(Math.max(8,Math.min(r.right-w*k,window.innerWidth-8-w*k)))+"px";
-    card.style.top=top+"px";
+    var r=btn.getBoundingClientRect(),lim=Math.min(window.innerHeight-8,key.getBoundingClientRect().top-4);
+    function fit(wrap){ // one line per row (wide) or descriptions wrapped to the window (taller); whichever lets the card stay larger
+      card.style.maxWidth=wrap?"calc(100vw - 16px)":"none";[].forEach.call(card.querySelectorAll("[data-kd]"),function(x){x.style.whiteSpace=wrap?"normal":"";});
+      var w=card.offsetWidth,ht=card.offsetHeight,top=Math.round(Math.max(8,Math.min(r.bottom+6,lim-ht))); // moves up when it would not fit below the button
+      return {wrap:wrap,w:w,top:top,k:Math.max(0.5,Math.min(1,(window.innerWidth-16)/w,(lim-top)/ht))};
+    }
+    var a=fit(false),b=fit(true),f=b.k>a.k+0.001?b:a;
+    if(f!==b)fit(false);
+    card.style.transform="scale("+f.k+")";
+    card.style.left=Math.round(Math.max(8,Math.min(r.right-f.w*f.k,window.innerWidth-8-f.w*f.k)))+"px";
+    card.style.top=f.top+"px";
   }
   var key=document.createElement("button");key.textContent="\u24d8 KEY";
   function paintKey(){key.style.cssText="position:absolute;left:8px;bottom:3px;z-index:"+(card?9102:7)+";font:bold 13px 'Courier New',monospace;padding:2px 10px;cursor:pointer;border:1px solid #00e67699;border-radius:3px;color:#00e676;background:"+(card?"#0a2f24":"#040d1a")+";";}
