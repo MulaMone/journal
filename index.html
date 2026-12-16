@@ -1599,7 +1599,7 @@ function _uploadNow(id){
       gh_token:ls("gh_token",""),
       logins:ls("logins",[]),
       energy:{hubpx:ls("en_hubpx",{}),hubbasis:ls("en_hubbasis",{}),hubmode:ls("en_hubmode",{}),corr:ls("en_corr",{}),hr:ls("en_hr",10.5),thr:ls("en_thr",1500),rules:ls("en_rules",{}),notices:ls("en_notices",[])},
-      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null},
+      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null},
       accounts:State.accounts,
       cg:State.cg,
       nt_det:State.ntDet,
@@ -1727,7 +1727,7 @@ function loadFromCloud(syncId,callback){
       if(s.gh_token) ss("gh_token",s.gh_token);
       if(Array.isArray(s.logins)) ss("logins",s.logins);
       if(s.energy&&typeof s.energy==="object"){var _en2=s.energy;[["hubpx","en_hubpx"],["hubbasis","en_hubbasis"],["hubmode","en_hubmode"],["corr","en_corr"],["hr","en_hr"],["thr","en_thr"],["rules","en_rules"],["notices","en_notices"]].forEach(function(m){if(_en2[m[0]]!==undefined&&_en2[m[0]]!==null)try{localStorage.setItem("edge_"+m[1],JSON.stringify(_en2[m[0]]));}catch(e){_dbg(e);}});}
-      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);}
+      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);}
       if(s.accounts&&s.accounts.length){var _localAccts=State.accounts||[];var _merged=s.accounts.map(function(ca){var la=_localAccts.find(function(x){return x.id===ca.id;})||null;var comms=ca.commissions!==undefined?ca.commissions:(la&&la.commissions!==undefined?la.commissions:undefined);var comm=ca.commission!==undefined?ca.commission:(la&&la.commission!==undefined?la.commission:undefined);var out=Object.assign({},ca);if(comms!==undefined)out.commissions=comms;if(comm!==undefined)out.commission=comm;return out;});State.accounts=_merged;ss("accounts",_merged);}
       if(s.cg&&typeof s.cg==="object"&&(s.cg.at||0)>(State.cg.at||0)){State.cg=_cgNorm(s.cg);try{localStorage.setItem("edge_cg",JSON.stringify(State.cg));}catch(e){_dbg(e);}}
       if(s.nt_det&&typeof s.nt_det==="object"&&Array.isArray(s.nt_det.list)&&(s.nt_det.at||0)>(State.ntDet.at||0)){State.ntDet=s.nt_det;try{localStorage.setItem("edge_ntDet",JSON.stringify(State.ntDet));}catch(e){_dbg(e);}}
@@ -10685,6 +10685,21 @@ function tmbSwingsColumn(){
 function k1LvOn(){try{return localStorage.getItem("edge_k1_lv")!=="0";}catch(e){window._dbg&&_dbg(e);return true;}}
 // 1k timeframe button: lavender outline; selected adds three rising range bars and a light orbiting the border (no solid fill)
 function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}@keyframes edge1korbit{to{transform:rotate(360deg)}}";document.head.appendChild(st);}}
+// 1k status icons: dotted gray star = 1k strength 1 coming (3), gray star = strength 1 (1), comet = strength 2 (2), galaxy = strength 5 (5).
+// side "h" = a 1k swing high (green dot), "l" = a 1k swing low (red dot). Used by the 400R top-left row and the KEY card.
+function edgeK1Icon(kind,side){
+  var P="12,2 14.47,8.6 21.51,8.91 16,13.3 17.88,20.09 12,16.2 6.12,20.09 8,13.3 2.49,8.91 9.53,8.6",col=side==="h"?"#26a69a":"#ef5350",GR="#8b94a7",LV="#c4b5fd";
+  function dot(cx,cy,r){return '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="'+col+'" stroke="#040d1a" stroke-width="1"/>';}
+  if(kind===3)return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block"><polygon points="'+P+'" fill="none" stroke="'+GR+'" stroke-width="1.9" stroke-dasharray="0.01 2.8" stroke-linecap="round" stroke-linejoin="round"/>'+dot(12,12.6,3)+'</svg>';
+  if(kind===1)return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block"><polygon points="'+P+'" fill="'+GR+'" stroke="'+GR+'" stroke-width="1" stroke-linejoin="round"/>'+dot(12,12.6,3)+'</svg>';
+  if(kind===2){
+    var id="k1ic"+(edgeK1Icon.n=(edgeK1Icon.n||0)+1),tr=side==="h"?' transform="translate(0 24) scale(1 -1)"':''; // a high's tail goes up-left, a low's down-left, like the comets on the chart
+    return '<svg width="72" height="31.5" viewBox="0 -2 64 28" style="flex:none;display:block;margin:-3px 0"><defs><linearGradient id="'+id+'" x1="0" x2="1"><stop offset="0" stop-color="'+LV+'" stop-opacity="0"/><stop offset="1" stop-color="'+LV+'" stop-opacity=".85"/></linearGradient></defs><g'+tr+'><path d="M2,21 Q30,22 50,6.5 L52,17 Q32,20 2,21 Z" fill="url(#'+id+')"/></g><circle cx="52" cy="12" r="10" fill="rgba(196,181,253,0.35)"/><g transform="translate(52 12.4) scale(0.8) translate(-12 -12)"><polygon points="'+P+'" fill="'+LV+'" stroke="'+LV+'" stroke-width="1" stroke-linejoin="round"/></g>'+dot(52,12.4,2.7)+'</svg>';
+  }
+  var ta=-28*Math.PI/180,c=Math.cos(ta),sn=Math.sin(ta),o='<circle cx="12" cy="12" r="11" fill="rgba(150,110,255,0.3)"/>';
+  [0,1].forEach(function(k){var d="";for(var i=0;i<40;i++){var f=i/39,t=f*4+k*Math.PI,r=1.5+f*8.5,x=r*Math.cos(t),y=r*Math.sin(t)*0.55;d+=(i?"L":"M")+(12+x*c-y*sn).toFixed(2)+" "+(12+x*sn+y*c).toFixed(2);}o+='<path d="'+d+'" fill="none" stroke="'+(k?"#8b5cf6":LV)+'" stroke-width="1.6" stroke-linecap="round"/>';});
+  return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block">'+o+dot(12,12,3)+'</svg>';
+}
 function edge1kBtn(b,on){
   var c="#c4b5fd";b.style.borderColor=c;b.style.color=c;b.style.background="transparent";b.textContent="";b.title="1k";b.setAttribute("aria-label","1k");var g=document.createElement("img");g.alt="";g.src=edge1kCss.g||(edge1kCss.g=vtxSprite().toDataURL());g.width=g.height=27;g.style.cssText="display:inline-block;vertical-align:middle;margin:-7px 0;pointer-events:none;";if(!on){b.appendChild(g);return;}
   edge1kCss();
@@ -10766,7 +10781,7 @@ function tmbLegendKey(chartDiv,btn){
       +row(dash,"S1","Dashed","dashed tail = 1k swing coming")
       +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
       +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>');
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>'+'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="display:flex;align-items:center;gap:8px">'+[3,1,2,5].map(function(k){return edgeK1Icon(k,'h');}).join('')+'</div><div style="color:#ffffff">Top-left icons: dotted star = coming, gray star = str 1, comet = str 2, galaxy = str 5. Dot: green = high, red = low.</div>');
     for(var el=left.querySelector("#k1-head").previousElementSibling;el;el=el.nextElementSibling)[el].concat([].slice.call(el.querySelectorAll("[style]"))).forEach(function(x){x.setAttribute("style",x.getAttribute("style").replace(/#1a3260|#1e3d73/g,"rgba(196,181,253,0.35)"));});
     var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
     cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
@@ -11578,7 +11593,7 @@ function rangeChartTab(){
 
 
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
-  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.range_hide_nums===true,lvS={d:[],w:[],sig:""};
+  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=false,lvS={d:[],w:[],sig:""};
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
   var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,ntGoneAt=0,cloudRows=[];
@@ -11941,6 +11956,54 @@ function rangeChartTab(){
     var n=ab.length;while(n>0&&!ab[n-1].done)n--;var j=n-1,f=ab[n]; // strength 1 coming: newest closed 1k bar, the one before it inside, the forming one not through it
     if(j>0&&f){if(ab[j-1].high<ab[j].high-0.125&&f.high<=ab[j].high+0.125)put(j,true,3);if(ab[j-1].low>ab[j].low+0.125&&f.low>=ab[j].low-0.125)put(j,false,3);}
     return out;
+  }
+  // ── 1k status icons, top left of the 400R: the newest 1k swing of each kind (coming / strength 1 / strength 2 / strength 5) and side that price has not broken yet.
+  // A newer swing of the same kind replaces it, a broken one disappears, and the X clears what shows (kept in localStorage "edge_k1_dis", synced in app_settings.k1_dis).
+  var k1icBox=null,k1icSig=null,K1_IC_NAMES={3:"1k strength 1 coming",1:"1k strength 1",2:"1k strength 2",5:"1k strength 5"};
+  function k1Dis(){try{var o=JSON.parse(localStorage.getItem("edge_k1_dis")||"{}");return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}catch(e){window._dbg&&_dbg(e);return {};}}
+  var k1icBusy=false;
+  function k1DisLink(){ // desktop only: the GPU chart keeps the same cleared icons (newest clear wins, "_ts" = when), through the local server
+    if(!window._edgeDesktop||k1icBusy)return;k1icBusy=true;
+    var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);
+    fetch("http://127.0.0.1:7882/k1dis",{method:"POST",body:localStorage.getItem("edge_k1_dis")||"{}",cache:"no-store",signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("k1dis "+r.status);return r.json();}).then(function(g){
+      if(g&&g._ts>(k1Dis()._ts||0)){try{localStorage.setItem("edge_k1_dis",JSON.stringify(g));}catch(e){_dbg(e);}k1icSig=null;k1IconsPaint();syncToCloud();}
+    }).catch(function(e){_dbg(e);}).then(function(){clearTimeout(tm);k1icBusy=false;});
+  }
+  function k1IcList(){
+    var out=[];if(!RB.length||!k1Sw)return out;
+    var at={},cand={},live={};RB.forEach(function(b,i){at[b.time]=i;});
+    Object.keys(k1Sw).forEach(function(key){
+      var v=k1Sw[key],sd=key.slice(-1),t=+(v===5?key.slice(1,-1):key.slice(0,-1)); // strength 5 keys carry a leading "5"
+      if((v!==1&&v!==2&&v!==3&&v!==5)||(sd!=="h"&&sd!=="l")||!isFinite(t))return;
+      (cand[v+sd]=cand[v+sd]||[]).push(t);
+    });
+    Object.keys(cand).forEach(function(k){
+      var sd=k.slice(-1),ts=cand[k].sort(function(a,b){return b-a;});
+      for(var n=0;n<ts.length;n++){
+        var i=at[ts[n]];if(i===undefined)continue;
+        var p=sd==="h"?RB[i].high:RB[i].low,broken=false;
+        for(var j=i+1;j<RB.length;j++){if(sd==="h"?RB[j].high>p+0.125:RB[j].low<p-0.125){broken=true;break;}}
+        if(!broken)live[k]=ts[n];
+        break; // only the newest one counts: once it is broken there is nothing to show for this kind
+      }
+    });
+    ["h","l"].forEach(function(sd){var taken={};[5,2,1,3].forEach(function(kd){var t=live[kd+sd];if(t===undefined||taken[t])return;taken[t]=1;out.push({k:kd,s:sd,t:t});});}); // one swing shows only its strongest kind
+    var ord={3:0,1:1,2:2,5:3},dis=k1Dis();
+    out.sort(function(a,b){return ord[a.k]-ord[b.k]||(a.s==="h"?-1:1);});
+    return out.filter(function(o){return dis[o.k+o.s]!==o.t;});
+  }
+  function k1IconsPaint(){
+    if(!k1icBox||!k1icBox.isConnected)return;
+    var L=k1IcList(),sig=L.map(function(o){return o.k+o.s+o.t;}).join("|");
+    if(k1icSig!==null&&sig===k1icSig)return;k1icSig=sig;
+    k1icBox.innerHTML="";
+    L.forEach(function(o){var sp=document.createElement("span");sp.style.cssText="display:flex;align-items:center;";sp.title=K1_IC_NAMES[o.k]+(o.s==="h"?", high":", low");sp.innerHTML=edgeK1Icon(o.k,o.s);k1icBox.appendChild(sp);});
+    if(L.length){
+      var x=h("button",{className:"btn"});x.textContent="✕";x.title="Clear these icons (new 1k swings show again)";
+      x.style.cssText="padding:6px 8px;font-size:11px;font-weight:700;touch-action:manipulation;border-color:var(--border2);color:var(--text3);background:#040d1acc;";
+      x.addEventListener("click",function(){var d=k1Dis();L.forEach(function(o){d[o.k+o.s]=o.t;});d._ts=Date.now();try{localStorage.setItem("edge_k1_dis",JSON.stringify(d));}catch(e){_dbg(e);}k1icSig=null;k1IconsPaint();syncToCloud();k1DisLink();});
+      k1icBox.appendChild(x);
+    }
   }
   function k1Attach(){
     function spots(H,h){ // y of each box: on its price, held inside the pane (above the timer strip), never on top of each other
@@ -12322,14 +12385,14 @@ function rangeChartTab(){
     var fb=h("button",{className:"btn"});fb.textContent="FVG";fb.title="Show open 3-candle fair value gaps";
     function sty2(){fb.style.cssText=bs+(showFvg?"border-color:#ff2bd6;color:#ff2bd6;background:#ff2bd618;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State.range_fvg=showFvg;sty2();if(fvgRepaint)fvgRepaint();});
-    var nb=h("button",{className:"btn"});nb.textContent="#";nb.title=hideNums?"Show round numbers":"Hide round numbers";
-    function sty3(){nb.style.cssText=bs+(hideNums?"border-color:var(--border2);color:var(--text3);background:#040d1acc;":"border-color:var(--accent);color:var(--accent);background:#040d1acc;");}
-    sty3();nb.addEventListener("click",function(){hideNums=!hideNums;State.range_hide_nums=hideNums;sty3();nb.title=hideNums?"Show round numbers":"Hide round numbers";numLines.forEach(function(l){l.applyOptions({lineVisible:!hideNums,axisLabelVisible:!hideNums&&!l._big});});});
     var kb=h("button",{className:"btn"});kb.textContent="1K";
     function sty4(){kb.title=k1LvOn()?"Hide the previous 1k candle high / mid / low":"Show the previous 1k candle high / mid / low";kb.style.cssText="padding:6px 8px;font-size:11px;font-weight:700;touch-action:manipulation;"+(k1LvOn()?"border-color:#c4b5fd;color:#c4b5fd;background:#c4b5fd1f;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty4();kb.addEventListener("click",function(){try{localStorage.setItem("edge_k1_lv",k1LvOn()?"0":"1");}catch(e){_dbg(e);}sty4();if(k1LvRepaint)k1LvRepaint();syncToCloud();});
     if(!is1k)box.appendChild(kb);
-    box.appendChild(nb);box.appendChild(fb);box.appendChild(xb);
+    box.appendChild(fb);box.appendChild(xb);
+    box.style.flexWrap="wrap";box.style.maxWidth="calc(100% - 96px)";
+    if(!is1k){k1icBox=document.createElement("div");k1icBox.style.cssText="display:flex;align-items:center;gap:6px;margin-left:4px;";box.appendChild(k1icBox);k1icSig=null;k1IconsPaint();
+      var k1icN=0,k1icT=setInterval(function(){if(gone()){clearInterval(k1icT);return;}k1IconsPaint();if(++k1icN%3===0)k1DisLink();},1500);k1DisLink();} // the 400R bars and the cloud copy of the cleared icons change on their own
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
