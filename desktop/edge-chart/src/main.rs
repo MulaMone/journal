@@ -26,7 +26,8 @@ const BODY_RATIO: f32 = 0.70; // body width as a share of the bar spacing (Ninja
 const WICK_PTS: f32 = 1.0; // wick + outline thickness in points (1px at 100% scaling, 2px at 150-200%)
 const RIGHT_GAP_BARS: f32 = 8.0;
 const RANGE_TICKS: f64 = 400.0; // the "400R" chart: every bar spans this many ticks (NQ/ES tick = 0.25 -> 100 points)
-const EMA_FAST: usize = 14;
+const EMA_FAST: usize = 14; // range chart: not drawn any more, still the T / M / B trend filter (14 vs 50); also the 2m EMA 14
+const EMA_MID: usize = 28; // range chart: drawn in the 14's old colour
 const EMA_SLOW: usize = 50;
 const D_EMA_FAST: usize = 14; // daily chart, shown with the FVG button: blue (purple on the intraday chart)
 const D_EMA_SLOW: usize = 31; // red
@@ -6246,10 +6247,10 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ range chart: 14 / 50 EMA of the bar closes (50 green) ═════════
+            // ═════════ range chart: 28 / 50 EMA of the bar closes (28 orange, 50 green; the 14 is only used for the T / M / B trend) ═════════
             if is_range {
                 let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
-                for (len, col) in [(EMA_FAST, 0xffb020u32), (EMA_SLOW, 0x00ff55)] {
+                for (len, col) in [(EMA_MID, 0xffb020u32), (EMA_SLOW, 0x00ff55)] {
                     let em = ema_of(&closes, len);
                     let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(n - 1))
                         .filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v))))
