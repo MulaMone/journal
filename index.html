@@ -10687,9 +10687,9 @@ function k1LvOn(){try{return localStorage.getItem("edge_k1_lv")!=="0";}catch(e){
 // 1k timeframe button: lavender outline; selected adds three rising range bars and a light orbiting the border (no solid fill)
 function edge1kCss(){if(!document.getElementById("edge-1k-css")){var st=document.createElement("style");st.id="edge-1k-css";st.textContent="@keyframes edge1k{0%{opacity:.25}50%{opacity:1}}@keyframes edge1korbit{to{transform:rotate(360deg)}}";document.head.appendChild(st);}}
 // 1k status icons: dotted gray star = 1k strength 1 coming (3), gray star = strength 1 (1), comet = strength 2 (2), galaxy = strength 5 (5).
-// side "h" = a 1k swing high (green dot), "l" = a 1k swing low (red dot). Used by the 400R top-left row and the KEY card.
+// side "h" = a 1k swing high (red dot, like the chart's high marks), "l" = a 1k swing low (green dot). Used by the 400R top-left row and the KEY card.
 function edgeK1Icon(kind,side){
-  var P="12,2 14.47,8.6 21.51,8.91 16,13.3 17.88,20.09 12,16.2 6.12,20.09 8,13.3 2.49,8.91 9.53,8.6",col=side==="h"?"#26a69a":"#ef5350",GR="#8b94a7",LV="#c4b5fd";
+  var P="12,2 14.47,8.6 21.51,8.91 16,13.3 17.88,20.09 12,16.2 6.12,20.09 8,13.3 2.49,8.91 9.53,8.6",col=side==="h"?"#ff2a2a":"#1fe05a",GR="#8b94a7",LV="#c4b5fd";
   function dot(cx,cy,r){return '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="'+col+'" stroke="#040d1a" stroke-width="1"/>';}
   if(kind===3)return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block"><polygon points="'+P+'" fill="none" stroke="'+GR+'" stroke-width="1.9" stroke-dasharray="0.01 2.8" stroke-linecap="round" stroke-linejoin="round"/>'+dot(12,12.6,3)+'</svg>';
   if(kind===1)return '<svg width="24" height="24" viewBox="0 0 24 24" style="flex:none;display:block"><polygon points="'+P+'" fill="'+GR+'" stroke="'+GR+'" stroke-width="1" stroke-linejoin="round"/>'+dot(12,12.6,3)+'</svg>';
@@ -10783,7 +10783,7 @@ function tmbLegendKey(chartDiv,btn){
       +row(dash,"S1","Dashed","dashed tail = 1k swing coming")
       +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
       +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>'+'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="display:flex;align-items:center;gap:8px">'+[3,1,2,5].map(function(k){return edgeK1Icon(k,'h');}).join('')+'</div><div style="color:#ffffff">Top-left icons: dotted star = coming, gray star = str 1,<br>comet = str 2, galaxy = str 5. Dot: green = high, red = low.</div>');
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>'+'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="display:flex;align-items:center;gap:8px">'+[3,1,2,5].map(function(k){return edgeK1Icon(k,'h');}).join('')+'</div><div style="color:#ffffff">Top-left icons: dotted star = coming, gray star = str 1,<br>comet = str 2, galaxy = str 5. Dot: red = high, green = low.</div>');
     for(var el=left.querySelector("#k1-head").previousElementSibling;el;el=el.nextElementSibling)[el].concat([].slice.call(el.querySelectorAll("[style]"))).forEach(function(x){x.setAttribute("style",x.getAttribute("style").replace(/#1a3260|#1e3d73/g,"rgba(196,181,253,0.35)"));});
     var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
     cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
