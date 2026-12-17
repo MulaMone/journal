@@ -3572,7 +3572,7 @@ fn k1_icon_w(kind: u8) -> f32 {
 }
 /// Paints one icon centred in `r`: the swing's mark with a green dot (high) or red dot (low) in the middle.
 fn k1_icon_paint(p: &egui::Painter, r: Rect, kind: u8, high: bool) {
-    let dotc = if high { rgb(0x26a69a) } else { rgb(0xef5350) };
+    let dotc = if high { rgb(0xff2a2a) } else { rgb(0x1fe05a) };
     let gray = rgb(0x8b94a7);
     let lav = rgb(0xc4b5fd);
     let star_pts = |c: Pos2, rad: f32| -> Vec<Pos2> {
