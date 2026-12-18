@@ -1724,7 +1724,7 @@ function loadFromCloud(syncId,callback){
       if(s.sdesc_overrides){ss("sdesc_overrides",s.sdesc_overrides);Object.keys(s.sdesc_overrides).forEach(function(k){SDESC[k]=s.sdesc_overrides[k];});}
       if(s.rbatr&&typeof s.rbatr==="object"){try{localStorage.setItem("edge_rbatr",JSON.stringify(s.rbatr));}catch(e){_dbg(e);}}
       if(s.atrsltp&&typeof s.atrsltp==="object"){try{localStorage.setItem("edge_atrsltp",JSON.stringify(s.atrsltp));}catch(e){_dbg(e);}}
-      if(s.rsi_cfg&&typeof s.rsi_cfg==="object"){try{localStorage.setItem("edge_rsi_cfg",JSON.stringify(s.rsi_cfg));}catch(e){_dbg(e);}}
+      if(s.rsi_cfg&&typeof s.rsi_cfg==="object"){try{localStorage.setItem("edge_rsi_cfg",JSON.stringify(s.rsi_cfg));if(window.rsiGpuSync) rsiGpuSync();}catch(e){_dbg(e);}}
       if(s.oanda_token) ss("oanda_token",s.oanda_token);
       if(s.gh_token) ss("gh_token",s.gh_token);
       if(Array.isArray(s.logins)) ss("logins",s.logins);
@@ -2300,6 +2300,11 @@ function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 b
   }
   return out;
 }
+function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one
+  if(!window._edgeDesktop||window._edgeDetached) return;
+  try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(rsiCfg()),cache:"no-store",signal:ac.signal}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
+}
+if(window._edgeDesktop&&!window._edgeDetached){setTimeout(rsiGpuSync,2500);setInterval(rsiGpuSync,30000);} // again every 30 s: the GPU chart may start after this page
 function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned to cs (null until there is enough history)
   var L=14,n=cs.length,r=[],m=[],g=0,l=0,i,j,d,u,w,s;
   for(i=0;i<n;i++){r.push(null);m.push(null);}
@@ -6067,7 +6072,7 @@ function settingsUI(host,onClose){
   // ── RSI (daily / weekly chart, with the FVG button on) ──
   body.appendChild(sectionLabel("RSI (D, W and 1k charts, with FVG on)"));
   (function(){
-    function cfgSet(k,v){var c=rsiCfg();c[k]=v;ss("rsi_cfg",c);if(window._rsiRepaint) window._rsiRepaint();}
+    function cfgSet(k,v){var c=rsiCfg();c[k]=v;ss("rsi_cfg",c);rsiGpuSync();if(window._rsiRepaint) window._rsiRepaint();}
     var box=document.createElement("div");
     box.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;align-items:center;";
     function cell(label,tip,ctl){

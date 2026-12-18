@@ -1873,6 +1873,13 @@ fn ray_http(mut st: std::net::TcpStream) {
         } else {
             format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
         }
+    } else if path == "/rsi" && method == "POST" {
+        if trade_origin_ok(&head) {
+            let b = rsi_cfg_save(&body);
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{cors}Content-Length: {}\r\n\r\n{b}", b.len())
+        } else {
+            format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
+        }
     } else if path == "/k1dis" && method == "POST" {
         if trade_origin_ok(&head) {
             let b = k1_dis_http(&body);
@@ -2653,13 +2660,85 @@ fn lum_text(col: u32) -> Color32 {
 // ───────────────────────── RSI pane (D / W, only while the FVG button is on) ─────────────────────────
 // Same look as the Edge web chart's RSI lane: RSI 14 (Wilder) with its 14-bar average, a 30-70 band, green shade above 70 and red below 30
 // that is strongest at the extreme and fades toward the level. Colours are the Edge defaults (Edge cyan line, orange average).
-const RSI_LINE: u32 = 0x00e5ff;
-const RSI_MA: u32 = 0xff9f1a;
 const RSI_OB: u32 = 0x00e676; // above 70
 const RSI_OS: u32 = 0xff4444; // below 30
-const RSI_SHADE: f32 = 0.60;
-const RSI_DIV: bool = true; // Bull / Bear divergence signals on the RSI pane
 const RSI_AUTO: bool = true; // fit the pane to the visible RSI like TradingView (false = fixed 0-100)
+
+/// The RSI settings of the Edge web chart (Settings > RSI), so this pane looks and behaves the same. The web page POSTs them to 127.0.0.1:7882/rsi whenever they change;
+/// they are kept in a small file next to the rays, and every window re-reads it when it changes. Until the web has sent any, these are the web defaults.
+#[derive(Clone, Copy)]
+struct RsiCfg {
+    line: u32,
+    ma: u32,
+    band: u32, // colour of the 30-70 band
+    l50: u8,   // 0 subtle, 1 clear, 2 bold
+    sh: f32,   // overbought / oversold shade strength, 0.10 - 0.90
+    dv: bool,  // Bull / Bear divergence signals
+    fm: u8,    // the still-forming candle: 0 live, 1 live but dashed with a dot until it closes, 2 hidden (the RSI stops at the last closed candle)
+}
+impl Default for RsiCfg {
+    fn default() -> Self {
+        RsiCfg { line: 0x00e5ff, ma: 0xff9f1a, band: 0x00e5ff, l50: 1, sh: 0.60, dv: true, fm: 0 }
+    }
+}
+fn rsi_cfg_from(v: &serde_json::Value) -> RsiCfg {
+    let mut c = RsiCfg::default();
+    match v["p"].as_str().unwrap_or("cyan") {
+        "gold" => (c.line, c.ma, c.band) = (0xffd54a, 0xe8f0ff, 0xffd54a),
+        "white" => (c.line, c.ma, c.band) = (0xffffff, 0x00e5ff, 0x8fa3c7),
+        "orange" => (c.line, c.ma, c.band) = (0xff9f1a, 0x00e5ff, 0xff9f1a),
+        _ => {}
+    }
+    c.l50 = match v["l50"].as_str().unwrap_or("clear") {
+        "subtle" => 0,
+        "bold" => 2,
+        _ => 1,
+    };
+    if let Some(x) = v["sh"].as_f64() {
+        c.sh = (x / 100.0).clamp(0.10, 0.90) as f32;
+    }
+    if let Some(b) = v["dv"].as_bool() {
+        c.dv = b;
+    }
+    c.fm = match v["fm"].as_str().unwrap_or("live") {
+        "dash" => 1,
+        "hide" => 2,
+        _ => if v["cl"].as_bool() == Some(true) { 2 } else { 0 }, // an older web build saved "Closed bars only" as cl
+    };
+    c
+}
+fn rsi_cfg_path() -> PathBuf {
+    cache_dir().join("rsi-cfg.json")
+}
+static RSI_CACHE: Mutex<Option<(Option<SystemTime>, RsiCfg)>> = Mutex::new(None);
+fn rsi_cfg() -> RsiCfg {
+    let mt = std::fs::metadata(rsi_cfg_path()).and_then(|m| m.modified()).ok();
+    let mut g = RSI_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, c)) = *g {
+        if t == mt {
+            return c;
+        }
+    }
+    let c = std::fs::read_to_string(rsi_cfg_path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).map_or(RsiCfg::default(), |v| rsi_cfg_from(&v));
+    *g = Some((mt, c));
+    c
+}
+/// POST /rsi from the web page: keep the settings (only when they parse as a JSON object).
+fn rsi_cfg_save(body: &[u8]) -> String {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else { return "{}".to_string() };
+    if !v.is_object() {
+        return "{}".to_string();
+    }
+    let _ = std::fs::create_dir_all(cache_dir());
+    let (p, tmp) = (rsi_cfg_path(), rsi_cfg_path().with_extension("tmp"));
+    if std::fs::read_to_string(&p).map_or(false, |t| t == v.to_string()) {
+        return "{}".to_string(); // unchanged: leave the file (and its time) alone
+    }
+    if std::fs::write(&tmp, v.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+    "{}".to_string()
+}
 
 /// RSI 14 of the closes and its 14-bar average, one entry per candle (None until there is enough history).
 fn rsi_calc(cs: &[Candle]) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
@@ -2692,7 +2771,7 @@ fn rsi_calc(cs: &[Candle]) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
 }
 
 /// Shade between the RSI line and a level (70 above / 30 below), strongest at the extreme and fading to a faint tint at the level.
-fn rsi_shade(clip: &egui::Painter, pts: &[(f32, f64)], level: f64, above: bool, col: u32, y: &dyn Fn(f64) -> f32) {
+fn rsi_shade(clip: &egui::Painter, pts: &[(f32, f64)], level: f64, above: bool, col: u32, sh: f32, y: &dyn Fn(f64) -> f32) {
     let inside = |v: f64| if above { v >= level } else { v <= level };
     let mut seq: Vec<(f32, f64)> = Vec::with_capacity(pts.len() + 8);
     for k in 0..pts.len() {
@@ -2707,7 +2786,7 @@ fn rsi_shade(clip: &egui::Painter, pts: &[(f32, f64)], level: f64, above: bool, 
     }
     let alpha = |v: f64| {
         let d = if above { v - level } else { level - v };
-        RSI_SHADE * (0.06 + 0.94 * ((d / 25.0).clamp(0.0, 1.0) as f32))
+        sh * (0.06 + 0.94 * ((d / 25.0).clamp(0.0, 1.0) as f32))
     };
     let by = y(level);
     let mut m = egui::Mesh::default();
@@ -2789,7 +2868,15 @@ fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usi
         return None;
     }
     let start = i0.saturating_sub(300); // Wilder smoothing has settled long before this
-    let (rv, mv) = rsi_calc(&cs[start..]);
+    let cfg = rsi_cfg();
+    let n_all = cs.len();
+    let forming = !cs[n_all - 1].done;
+    let hold = cfg.fm == 2 && forming && n_all - 1 > start; // hidden: left out of the RSI until it closes
+    let (mut rv, mut mv) = if hold { rsi_calc(&cs[start..n_all - 1]) } else { rsi_calc(&cs[start..]) };
+    if hold {
+        rv.push(None);
+        mv.push(None);
+    }
     let (mut lo, mut hi) = (0.0f64, 100.0f64);
     if RSI_AUTO {
         lo = 30.0; // 30 and 70 always stay in view
@@ -2809,29 +2896,58 @@ fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usi
     let clip = painter.with_clip_rect(r);
     let small = FontId::monospace(10.0);
     let dim = Color32::from_rgb(0x8f, 0xa3, 0xc7);
-    clip.rect_filled(Rect::from_min_max(Pos2::new(r.left(), y(70.0)), Pos2::new(r.right(), y(30.0))), 0.0, hexc(RSI_LINE, 0.10));
-    // levels: 70 / 30 dashed, the 50 line brighter and dashed longer ("Clear")
+    clip.rect_filled(Rect::from_min_max(Pos2::new(r.left(), y(70.0)), Pos2::new(r.right(), y(30.0))), 0.0, hexc(cfg.band, 0.10));
+    // levels: 70 / 30 dashed; the 50 line follows the web "50 line" setting (subtle / clear / bold)
+    let l50 = match cfg.l50 {
+        0 => (Stroke::new(hair, hexc(0x8fa3c7, 0.35)), 1.0, 4.0, dim),
+        2 => (Stroke::new(hair * 1.5, hexc(0xe8f0ff, 0.90)), 0.0, 0.0, AXIS_TXT),
+        _ => (Stroke::new(hair, hexc(0xe8f0ff, 0.70)), 6.0, 3.0, AXIS_TXT),
+    };
     for (lv, st, dash, gap, lab_col) in [
         (70.0, Stroke::new(hair, hexc(0x8fa3c7, 0.75)), 5.0, 4.0, dim),
-        (50.0, Stroke::new(hair, hexc(0xe8f0ff, 0.70)), 6.0, 3.0, AXIS_TXT),
+        (50.0, l50.0, l50.1, l50.2, l50.3),
         (30.0, Stroke::new(hair, hexc(0x8fa3c7, 0.75)), 5.0, 4.0, dim),
     ] {
         let yy = y(lv);
-        clip.extend(egui::Shape::dashed_line(&[Pos2::new(r.left(), yy), Pos2::new(r.right(), yy)], st, dash, gap));
+        if dash > 0.0 {
+            clip.extend(egui::Shape::dashed_line(&[Pos2::new(r.left(), yy), Pos2::new(r.right(), yy)], st, dash, gap));
+        } else {
+            clip.line_segment([Pos2::new(r.left(), yy), Pos2::new(r.right(), yy)], st);
+        }
         painter.text(Pos2::new(r.right() + 6.0, yy), Align2::LEFT_CENTER, format!("{}", lv as i32), small.clone(), lab_col);
     }
     let pts_of = |v: &Vec<Option<f64>>| -> Vec<(f32, f64)> { (i0..=i1).filter_map(|i| v[i - start].map(|q| (x_of(i), q))).collect() };
     let (pr, pm) = (pts_of(&rv), pts_of(&mv));
-    rsi_shade(&clip, &pr, 70.0, true, RSI_OB, &y);
-    rsi_shade(&clip, &pr, 30.0, false, RSI_OS, &y);
+    rsi_shade(&clip, &pr, 70.0, true, RSI_OB, cfg.sh, &y);
+    rsi_shade(&clip, &pr, 30.0, false, RSI_OS, cfg.sh, &y);
     let line = |pts: &[(f32, f64)], col: u32, w: f32| {
         if pts.len() >= 2 {
             clip.add(egui::Shape::line(pts.iter().map(|&(x, v)| Pos2::new(x, y(v))).collect(), Stroke::new(w, rgb(col))));
         }
     };
-    line(&pm, RSI_MA, 1.5);
-    line(&pr, RSI_LINE, 1.8);
-    if RSI_DIV {
+    // dashed mode: the newest, still-forming candle's segment is drawn dashed and dimmed with a dot at the live value
+    let x_new = x_of(n_all - 1);
+    let at_new = |p: &(f32, f64)| (p.0 - x_new).abs() < 0.5;
+    let dashed = cfg.fm == 1 && forming && i1 == n_all - 1 && pr.last().map_or(false, at_new);
+    let pr_s: &[(f32, f64)] = if dashed { &pr[..pr.len() - 1] } else { &pr[..] };
+    let pm_s: &[(f32, f64)] = if dashed && pm.last().map_or(false, at_new) { &pm[..pm.len() - 1] } else { &pm[..] };
+    line(pm_s, cfg.ma, 1.5);
+    line(pr_s, cfg.line, 1.8);
+    if dashed {
+        let seg = |s: &[(f32, f64)], full: &[(f32, f64)], col: u32, w: f32| {
+            if let (Some(a), Some(b)) = (s.last(), full.last()) {
+                if s.len() < full.len() {
+                    clip.extend(egui::Shape::dashed_line(&[Pos2::new(a.0, y(a.1)), Pos2::new(b.0, y(b.1))], Stroke::new(w, hexc(col, 0.5)), 4.0, 3.0));
+                }
+            }
+        };
+        seg(pm_s, &pm, cfg.ma, 1.5);
+        seg(pr_s, &pr, cfg.line, 1.8);
+        if let Some(p) = pr.last() {
+            clip.circle_filled(Pos2::new(p.0, y(p.1)), 2.5, rgb(cfg.line));
+        }
+    }
+    if cfg.dv {
         for (a, b, bear) in rsi_div(&cs[start..], &rv) {
             let (ai, bi) = (a + start, b + start);
             if bi < i0 || ai > i1 {
@@ -2857,8 +2973,8 @@ fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usi
         let ty = r.top() + 11.0;
         clip.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 24.0, r.top() + 4.0), Vec2::new(w1 + w2 + w3 + 8.0, 14.0)), 0.0, hexc(0x040d1a, 0.75));
         clip.text(Pos2::new(r.left() + 28.0, ty), Align2::LEFT_CENTER, &t1, small.clone(), dim);
-        clip.text(Pos2::new(r.left() + 28.0 + w1, ty), Align2::LEFT_CENTER, &t2, small.clone(), rgb(RSI_LINE));
-        clip.text(Pos2::new(r.left() + 28.0 + w1 + w2, ty), Align2::LEFT_CENTER, &t3, small.clone(), rgb(RSI_MA));
+        clip.text(Pos2::new(r.left() + 28.0 + w1, ty), Align2::LEFT_CENTER, &t2, small.clone(), rgb(cfg.line));
+        clip.text(Pos2::new(r.left() + 28.0 + w1 + w2, ty), Align2::LEFT_CENTER, &t3, small.clone(), rgb(cfg.ma));
     }
     Some((top, h, lo, hi))
 }
@@ -6110,7 +6226,7 @@ impl eframe::App for App {
                             sets.push((Per::Week, "PW", std_cols, 2.0, ["", "PWH", "PWL"], 0));
                         }
                         if is_range {
-                            sets.push((Per::Week, "PW", std_cols, 2.0, ["PWC", "PWH", "PWL"], 0)); // the web 400R chart shows the previous week too
+                            sets.push((Per::Week, "PW", alt_cols, 1.0, ["PWC", "PWH", "PWL"], 0)); // the web 400R chart shows the previous week too: lime high / coral low / violet close, 1px like PD
                         }
                     }
                 }
@@ -6840,7 +6956,7 @@ impl eframe::App for App {
                             let (xa, xb) = (x_of(g.i as f32).max(plot.left()), x_of(g.end as f32).min(plot.right()));
                             if y >= plot.top() && y <= plot.bottom() && xb > xa {
                                 let base = if g.is_t { 0x5a4bffu32 } else { 0xc878ffu32 };
-                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, if g.br { rgb(base) } else { hexc(base, 0.3) }));
+                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(1.0, if g.br { rgb(base) } else { hexc(base, 0.3) }));
                             }
                         }
                     }
@@ -6854,7 +6970,7 @@ impl eframe::App for App {
                             let y = y_of(stop);
                             let (xa, xb) = (x_of(b.i as f32).max(plot.left()), x_of(hit.unwrap_or(n - 1) as f32).min(plot.right()));
                             if y >= plot.top() && y <= plot.bottom() && xb > xa {
-                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(2.0, if b.br { rgb(0xffffff) } else { hexc(0xffffff, 0.3) }));
+                                dash_h(&clip, xa, xb, y, 6.0, 4.0, Stroke::new(1.0, if b.br { rgb(0xffffff) } else { hexc(0xffffff, 0.3) }));
                             }
                         }
                     }
