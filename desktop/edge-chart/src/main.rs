@@ -1120,6 +1120,7 @@ fn order_stream() {
 }
 
 fn order_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
+    let mut fails = 0u32; // polls in a row that got no answer (slow or busy NinjaTrader): keep the orders on screen until it is clearly gone
     loop {
         wait_poll(1500);
         let sym = shared.lock().unwrap().ord_sym.clone();
@@ -1129,6 +1130,14 @@ fn order_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let url = format!("http://127.0.0.1:7881/orders?sym={sym}&from={}&to={}", now - 259200, now + 120);
         let res = ureq::get(&url).timeout(Duration::from_secs(2)).call().ok().and_then(|r| r.into_json::<serde_json::Value>().ok());
+        if res.is_none() {
+            fails += 1;
+            if fails < 4 {
+                continue;
+            }
+        } else {
+            fails = 0;
+        }
         let mut live: Vec<LiveOrd> = vec![];
         let mut pos_e: Vec<(f64, f64, f64, f64, String, String)> = vec![];
         if let Some(v) = res {

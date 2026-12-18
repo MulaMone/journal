@@ -10963,7 +10963,7 @@ function edgeMeasureAttach(chart,series,chartDiv,sym,durOf){
 }
 // ── NinjaTrader orders on a chart (lines, drag, X / reverse, hotkeys, order ticket). Used by the regular and 400R charts. isFut = the chart shows futures prices. ──
 function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
-            var es=null,want=false;var per=periodSec,lines=[],sigL="",busy=false,fails=0,iv=null,labs=[],liveArr=[],curBs=0,sigD="";
+            var es=null,want=false;var per=periodSec,lines=[],sigL="",busy=false,fails=0,iv=null,labs=[],liveArr=[],curBs=0,sigD="",dsMiss=0;
             var TK=({ES:0.25,NQ:0.25,CL:0.01,GC:0.1,NG:0.001})[sym]||0.25;try{var _sp=ntSpecs()[sym];if(_sp&&_sp.tick>0) TK=_sp.tick;}catch(e){window._dbg&&_dbg(e);}
             var closing={};var drag=null,pend=null,toast=null,hoverId="",lastClose=0,rects=[],pressX=null,ghost=null,lt=null;var pushT=0,raf=0;var curLast=null,multi=false,lastHk=0,BE_PTS=10; // Alt+E puts the stop this many points past your entry
             function clearLines(){lines.forEach(function(l){try{series.removePriceLine(l);}catch(e){window._dbg&&_dbg(e);}});lines=[];sigL="";}
@@ -11302,8 +11302,9 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                 });
                 var _nw=Date.now();live=live.filter(function(o){return !(closing[o.acct]&&_nw-closing[o.acct]<2500);});
                 if(isFut) ds=lastFut==null?[]:[0]; // the chart is already on futures prices: no offset
-                if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;}else curLast=null; // known with or without orders: the order ticket needs them
-                if(!live.length||!ds.length){clearL();return;}
+                if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;dsMiss=0;}else if(++dsMiss>=4||!liveArr.length) curLast=null; // known with or without orders: the order ticket needs them
+                if(!live.length){clearL();return;}
+                if(!ds.length){if(dsMiss>=4||!liveArr.length) clearL();return;} // no futures bar to line up with for a moment: keep the lines that are up instead of wiping them
                 var accSet={};live.forEach(function(o){accSet[o.acct]=1;});multi=Object.keys(accSet).length>1;
                 liveArr=live;
                 // a move we sent: done once NinjaTrader shows the order there; after 4 s say it did not take
