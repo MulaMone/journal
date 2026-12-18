@@ -4217,14 +4217,14 @@ function edgeRaysAttach(o){
   chartDiv.addEventListener("pointerdown",function(e){
     rayFlag=false;
     if(e.isPrimary===false){rTap=null;return;} // second finger: a pinch, not a tap
-    rTap=null;chartDiv._rayTouch=chartDiv._rayClick=false;
+    rTap=null;chartDiv._rayTouch=chartDiv._rayClick=chartDiv._rayGrab=false;
     if(dead||inUi(e.target)||(e.pointerType==="mouse"&&e.button!==0)) return;
     var isT=e.pointerType&&e.pointerType!=="mouse",q=rel(e),tol=isT?22:6;
     var r=hit(q[0],q[1],tol);
     // tell the chart's tap handlers this press belongs to a ray (no crosshair flip / double-tap recenter)
     if(isT) chartDiv._rayTouch=!!r;else chartDiv._rayClick=!!(r||rSel);
     if(r&&r.id===rSel&&!r.lk){
-      rayFlag=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
+      rayFlag=true;chartDiv._rayGrab=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
       if(isT) chartDiv.style.touchAction="none";
       rDrag={r:r,x:q[0],y:q[1],moved:false,touch:isT,sx:r.ext?null:rayX(r)};
       return;
@@ -12710,14 +12710,21 @@ function rangeChartTab(){
       // crosshair shown = chart locked (like TradingView): a one-finger touch on the plot never reaches the library, so it can't pan / scroll; the crosshair follows the finger instead.
       // A second finger is let through, so pinch-zoom still works.
       chartDiv.addEventListener("touchstart",function(e){
-        if(!pin||window._xhairOff||chartDiv._rayTouch||!e.touches||e.touches.length!==1)return;
+        if(!pin||window._xhairOff||chartDiv._rayGrab||!e.touches||e.touches.length!==1)return;
         var t=e.touches[0],tg=e.target;
         if(!tg||!tg.closest||tg.closest("button,.zoom-bar")||!tg.closest(".tv-lightweight-charts")||!inPlot(t.clientX,t.clientY))return;
         e.preventDefault();e.stopPropagation(); // preventDefault also stops the emulated mouse events that would move the library's crosshair to the tap
       },{capture:true,passive:false});
       function plotBox(){try{var r=chartDiv.getBoundingClientRect();return {w:r.width-(chart.priceScale("right").width()||0),h:r.height-(chart.timeScale().height()||0)};}catch(e){_dbg(e);return null;}}
-      function followFinger(){raf=0;if(!touching||multi||!pin||chartDiv._rayTouch)return;var b=plotBox();if(!b)return;pin={x:Math.max(0,Math.min(b.w-1,apx+fx-ax)),y:Math.max(0,Math.min(b.h-1,apy+fy-ay))};applyPin();}
+      function followFinger(){raf=0;if(!touching||multi||!pin||chartDiv._rayGrab)return;var b=plotBox();if(!b)return;pin={x:Math.max(0,Math.min(b.w-1,apx+fx-ax)),y:Math.max(0,Math.min(b.h-1,apy+fy-ay))};applyPin();}
       function queueFollow(e){fx=e.clientX;fy=e.clientY;if(!raf)raf=requestAnimationFrame(followFinger);}
+
+      // after a pinch the remaining finger must not pan the chart while the crosshair is shown (the library keeps the 2nd finger as its pan touch)
+      (function(){var pinched=false;
+        chartDiv.addEventListener("touchstart",function(e){if(pin&&e.touches&&e.touches.length>1) pinched=true;},{capture:true,passive:true});
+        chartDiv.addEventListener("touchmove",function(e){if(pinched&&pin&&!window._xhairOff&&e.touches&&e.touches.length===1&&!chartDiv._rayGrab){e.preventDefault();e.stopPropagation();}},{capture:true,passive:false});
+        ["touchend","touchcancel"].forEach(function(n){chartDiv.addEventListener(n,function(e){if(!e.touches||!e.touches.length) pinched=false;},{capture:true,passive:true});});
+      })();
       function flipLines(){
         window._xhairOff=!window._xhairOff;
         try{if(State.chart_link&&_edgeLinkBC)_edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xhoff",off:!!window._xhairOff});}catch(e){window._dbg&&_dbg(e);}
@@ -16847,7 +16854,7 @@ function expiryEvents(sym){
         // Crosshair shown = chart locked (like TradingView): a one-finger touch on the plot never reaches the library, so it can't pan / scroll;
         // the crosshair follows the finger instead. A second finger is let through, so pinch-zoom still works.
         chartDiv.addEventListener("touchstart",function(e){
-          if(!pin||window._xhairOff||chartDiv._rayTouch||!e.touches||e.touches.length!==1) return;
+          if(!pin||window._xhairOff||chartDiv._rayGrab||!e.touches||e.touches.length!==1) return;
           var t=e.touches[0],tg=e.target;
           if(!tg||!tg.closest||tg.closest("button,.zoom-bar")||!tg.closest(".tv-lightweight-charts")||!inPlot(t.clientX,t.clientY)) return;
           e.preventDefault();e.stopPropagation(); // preventDefault also stops the emulated mouse events that would move the library's crosshair to the tap
@@ -16855,7 +16862,7 @@ function expiryEvents(sym){
         // While the crosshair is shown, a drag moves it by the finger's movement (relative, like a trackpad) and it stays where you lift.
         function followFinger(){
           raf=0;
-          if(!touching||multi||!pin||chartDiv._rayTouch) return;
+          if(!touching||multi||!pin||chartDiv._rayGrab) return;
           var b=plotBox();if(!b) return;
           pin={x:Math.max(0,Math.min(b.w-1,apx+fx-ax)),y:Math.max(0,Math.min(b.h-1,apy+fy-ay))};
           applyPin();
@@ -16864,6 +16871,13 @@ function expiryEvents(sym){
           fx=e.clientX;fy=e.clientY;
           if(!raf) raf=requestAnimationFrame(followFinger);
         }
+
+      // after a pinch the remaining finger must not pan the chart while the crosshair is shown (the library keeps the 2nd finger as its pan touch)
+      (function(){var pinched=false;
+        chartDiv.addEventListener("touchstart",function(e){if(pin&&e.touches&&e.touches.length>1) pinched=true;},{capture:true,passive:true});
+        chartDiv.addEventListener("touchmove",function(e){if(pinched&&pin&&!window._xhairOff&&e.touches&&e.touches.length===1&&!chartDiv._rayGrab){e.preventDefault();e.stopPropagation();}},{capture:true,passive:false});
+        ["touchend","touchcancel"].forEach(function(n){chartDiv.addEventListener(n,function(e){if(!e.touches||!e.touches.length) pinched=false;},{capture:true,passive:true});});
+      })();
         function flipLines(){
           window._xhairOff=!window._xhairOff;
           try{if(State.chart_link&&_edgeLinkBC) _edgeLinkBC.postMessage({id:_edgeLinkId,g:State.chart_link,t:"xhoff",off:!!window._xhairOff});}catch(e){window._dbg&&_dbg(e);} // linked windows turn the crosshair lines on/off together
