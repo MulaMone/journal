@@ -7278,8 +7278,8 @@ impl eframe::App for App {
             // With two accounts in the same symbol every label carries its account name.
             // On the CFD chart the orders still come from NinjaTrader (futures prices): shift them by the futures->CFD difference
             // (CFD last price minus NinjaTrader's last price) so they sit where they belong on the CFD candles.
-            let cfd_basis: Option<f64> = if src_nt {
-                Some(0.0)
+            let cfd_basis: Option<f64> = if src_nt || is_range {
+                Some(0.0) // the 400R chart is on futures prices (NinjaTrader's or Supabase's): no gap to add, even while the data source reads OANDA
             } else {
                 let s = self.shared.lock().unwrap();
                 if s.force_cfd && s.nt_conns.get(&self.sym).copied().unwrap_or(0) > 0 {

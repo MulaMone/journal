@@ -11270,7 +11270,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
               var lastU=candles[candles.length-1].u;
               Promise.all([
                 fetch("http://127.0.0.1:7881/orders?sym="+sym+"&from="+(now-259200)+"&to="+(now+120),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("o");return r.json();}),
-                fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+Math.max(lastU-per*6,now-172800)+"&to="+(now+per),{signal:ac.signal}).then(function(r){if(!r.ok){var x=new Error("b");x._edgeLogged=r.status===404;throw x;}return r.json();})
+                fetch("http://127.0.0.1:7881/bars?sym="+sym+"&from="+Math.max(lastU-per*6,now-172800)+"&to="+(now+per),{signal:ac.signal}).then(function(r){if(!r.ok){var x=new Error("b");x._edgeLogged=r.status===404;throw x;}return r.json();}).catch(function(__e){if(!isFut) throw __e;window._dbg&&_dbg(__e);return {bars:[]};}) /* a futures-priced chart (400R / 1k) needs no bars to place its orders: a slow or missing bars answer must not hide them */
               ]).then(function(rs){
                 clearTimeout(tmo);fails=0;
                 // live = an order whose latest event is still "working"
@@ -11301,7 +11301,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                   live.push({k:"E",id:"E|"+q[0],px:q[3],kk2:q[1]*q[4]*q[2],usd:up2,name:(q[1]>0?"LONG ":"SHORT ")+q[2],acct:q[0]});
                 });
                 var _nw=Date.now();live=live.filter(function(o){return !(closing[o.acct]&&_nw-closing[o.acct]<2500);});
-                if(isFut) ds=lastFut==null?[]:[0]; // the chart is already on futures prices: no offset
+                if(isFut) ds=[0]; // the chart is already on futures prices: no offset, and no bars needed to know that
                 if(ds.length){ds.sort(function(a,b){return a-b;});curBs=ds[Math.floor(ds.length/2)];curLast=lastFut;dsMiss=0;}else if(++dsMiss>=4||!liveArr.length) curLast=null; // known with or without orders: the order ticket needs them
                 if(!live.length){clearL();return;}
                 if(!ds.length){if(dsMiss>=4||!liveArr.length) clearL();return;} // no futures bar to line up with for a moment: keep the lines that are up instead of wiping them
