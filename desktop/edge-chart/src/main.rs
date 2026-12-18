@@ -2650,6 +2650,237 @@ fn lum_text(col: u32) -> Color32 {
     if l > 150.0 { rgb(0x041018) } else { Color32::WHITE }
 }
 
+// ───────────────────────── RSI pane (D / W, only while the FVG button is on) ─────────────────────────
+// Same look as the Edge web chart's RSI lane: RSI 14 (Wilder) with its 14-bar average, a 30-70 band, green shade above 70 and red below 30
+// that is strongest at the extreme and fades toward the level. Colours are the Edge defaults (Edge cyan line, orange average).
+const RSI_LINE: u32 = 0x00e5ff;
+const RSI_MA: u32 = 0xff9f1a;
+const RSI_OB: u32 = 0x00e676; // above 70
+const RSI_OS: u32 = 0xff4444; // below 30
+const RSI_SHADE: f32 = 0.60;
+const RSI_DIV: bool = true; // Bull / Bear divergence signals on the RSI pane
+const RSI_AUTO: bool = true; // fit the pane to the visible RSI like TradingView (false = fixed 0-100)
+
+/// RSI 14 of the closes and its 14-bar average, one entry per candle (None until there is enough history).
+fn rsi_calc(cs: &[Candle]) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+    const L: usize = 14;
+    let n = cs.len();
+    let (mut r, mut m) = (vec![None; n], vec![None; n]);
+    let (mut g, mut l) = (0.0f64, 0.0f64);
+    for i in 1..n {
+        let d = cs[i].c - cs[i - 1].c;
+        let (u, w) = (d.max(0.0), (-d).max(0.0));
+        if i <= L {
+            g += u / L as f64;
+            l += w / L as f64;
+            if i < L {
+                continue;
+            }
+        } else {
+            g = (g * (L as f64 - 1.0) + u) / L as f64;
+            l = (l * (L as f64 - 1.0) + w) / L as f64;
+        }
+        r[i] = Some(if l == 0.0 { if g == 0.0 { 50.0 } else { 100.0 } } else { 100.0 - 100.0 / (1.0 + g / l) });
+    }
+    for i in (2 * L - 1)..n {
+        let w = &r[i + 1 - L..=i];
+        if w.iter().all(|v| v.is_some()) {
+            m[i] = Some(w.iter().flatten().sum::<f64>() / L as f64);
+        }
+    }
+    (r, m)
+}
+
+/// Shade between the RSI line and a level (70 above / 30 below), strongest at the extreme and fading to a faint tint at the level.
+fn rsi_shade(clip: &egui::Painter, pts: &[(f32, f64)], level: f64, above: bool, col: u32, y: &dyn Fn(f64) -> f32) {
+    let inside = |v: f64| if above { v >= level } else { v <= level };
+    let mut seq: Vec<(f32, f64)> = Vec::with_capacity(pts.len() + 8);
+    for k in 0..pts.len() {
+        if k > 0 {
+            let (a, b) = (pts[k - 1], pts[k]);
+            if inside(a.1) != inside(b.1) && a.1 != b.1 {
+                let t = ((level - a.1) / (b.1 - a.1)) as f32; // the line crosses the level between these two bars
+                seq.push((a.0 + (b.0 - a.0) * t, level));
+            }
+        }
+        seq.push(pts[k]);
+    }
+    let alpha = |v: f64| {
+        let d = if above { v - level } else { level - v };
+        RSI_SHADE * (0.06 + 0.94 * ((d / 25.0).clamp(0.0, 1.0) as f32))
+    };
+    let by = y(level);
+    let mut m = egui::Mesh::default();
+    for k in 1..seq.len() {
+        let (a, b) = (seq[k - 1], seq[k]);
+        if !(inside(a.1) && inside(b.1)) {
+            continue;
+        }
+        let n0 = m.vertices.len() as u32;
+        m.colored_vertex(Pos2::new(a.0, y(a.1)), hexc(col, alpha(a.1)));
+        m.colored_vertex(Pos2::new(b.0, y(b.1)), hexc(col, alpha(b.1)));
+        m.colored_vertex(Pos2::new(b.0, by), hexc(col, alpha(level)));
+        m.colored_vertex(Pos2::new(a.0, by), hexc(col, alpha(level)));
+        m.add_triangle(n0, n0 + 1, n0 + 2);
+        m.add_triangle(n0, n0 + 2, n0 + 3);
+    }
+    if !m.vertices.is_empty() {
+        clip.add(egui::Shape::mesh(m));
+    }
+}
+
+/// The RSI pane under the candles. `r` is the pane inside the plot; the value tags and level numbers go in the price axis column to its right.
+/// `hov` = the bar under the pointer (the title shows its values). Returns (top, height, low, high) of the pane's scale so the crosshair can read a value off a pixel row.
+/// Regular RSI divergences, TradingView rules: RSI pivots with 5 bars each side, previous pivot 5 to 60 bars back.
+/// Returns (earlier pivot, later pivot, is_bear). Bear = price higher high with RSI lower high; Bull = price lower low with RSI higher low.
+fn rsi_div(cs: &[Candle], r: &[Option<f64>]) -> Vec<(usize, usize, bool)> {
+    const LB: usize = 5;
+    let (mut out, n) = (vec![], cs.len().min(r.len()));
+    let (mut pl, mut ph): (Option<usize>, Option<usize>) = (None, None);
+    if n <= 2 * LB {
+        return out;
+    }
+    for i in LB..(n - LB) {
+        let Some(v) = r[i] else { continue };
+        let (mut lo, mut hi) = (true, true);
+        for j in (i - LB)..=(i + LB) {
+            match r[j] {
+                None => {
+                    lo = false;
+                    hi = false;
+                    break;
+                }
+                Some(w) => {
+                    if w < v {
+                        lo = false;
+                    }
+                    if w > v {
+                        hi = false;
+                    }
+                }
+            }
+        }
+        if lo {
+            if let Some(p) = pl {
+                if i - p >= 5 && i - p <= 60 && v > r[p].unwrap_or(f64::MAX) && cs[i].l < cs[p].l {
+                    out.push((p, i, false));
+                }
+            }
+            pl = Some(i);
+        }
+        if hi {
+            if let Some(p) = ph {
+                if i - p >= 5 && i - p <= 60 && v < r[p].unwrap_or(f64::MIN) && cs[i].h > cs[p].h {
+                    out.push((p, i, true));
+                }
+            }
+            ph = Some(i);
+        }
+    }
+    out
+}
+
+fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usize, x_of: &dyn Fn(usize) -> f32, hair: f32, axis_w: f32, hov: Option<usize>) -> Option<(f32, f32, f64, f64)> {
+    if cs.is_empty() || i1 >= cs.len() || i0 > i1 {
+        return None;
+    }
+    let (top, h) = (r.top() + 8.0, r.height() - 16.0);
+    if h < 20.0 {
+        return None;
+    }
+    let start = i0.saturating_sub(300); // Wilder smoothing has settled long before this
+    let (rv, mv) = rsi_calc(&cs[start..]);
+    let (mut lo, mut hi) = (0.0f64, 100.0f64);
+    if RSI_AUTO {
+        lo = 30.0; // 30 and 70 always stay in view
+        hi = 70.0;
+        for i in i0..=i1 {
+            for v in [rv[i - start], mv[i - start]].into_iter().flatten() {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        let pd = (hi - lo) * 0.06;
+        lo = (lo - pd).max(0.0);
+        hi = (hi + pd).min(100.0);
+    }
+    let y = |v: f64| top + ((hi - v) / (hi - lo)) as f32 * h;
+    painter.rect_filled(r, 0.0, Color32::from_rgb(5, 5, 5));
+    let clip = painter.with_clip_rect(r);
+    let small = FontId::monospace(10.0);
+    let dim = Color32::from_rgb(0x8f, 0xa3, 0xc7);
+    clip.rect_filled(Rect::from_min_max(Pos2::new(r.left(), y(70.0)), Pos2::new(r.right(), y(30.0))), 0.0, hexc(RSI_LINE, 0.10));
+    // levels: 70 / 30 dashed, the 50 line brighter and dashed longer ("Clear")
+    for (lv, st, dash, gap, lab_col) in [
+        (70.0, Stroke::new(hair, hexc(0x8fa3c7, 0.75)), 5.0, 4.0, dim),
+        (50.0, Stroke::new(hair, hexc(0xe8f0ff, 0.70)), 6.0, 3.0, AXIS_TXT),
+        (30.0, Stroke::new(hair, hexc(0x8fa3c7, 0.75)), 5.0, 4.0, dim),
+    ] {
+        let yy = y(lv);
+        clip.extend(egui::Shape::dashed_line(&[Pos2::new(r.left(), yy), Pos2::new(r.right(), yy)], st, dash, gap));
+        painter.text(Pos2::new(r.right() + 6.0, yy), Align2::LEFT_CENTER, format!("{}", lv as i32), small.clone(), lab_col);
+    }
+    let pts_of = |v: &Vec<Option<f64>>| -> Vec<(f32, f64)> { (i0..=i1).filter_map(|i| v[i - start].map(|q| (x_of(i), q))).collect() };
+    let (pr, pm) = (pts_of(&rv), pts_of(&mv));
+    rsi_shade(&clip, &pr, 70.0, true, RSI_OB, &y);
+    rsi_shade(&clip, &pr, 30.0, false, RSI_OS, &y);
+    let line = |pts: &[(f32, f64)], col: u32, w: f32| {
+        if pts.len() >= 2 {
+            clip.add(egui::Shape::line(pts.iter().map(|&(x, v)| Pos2::new(x, y(v))).collect(), Stroke::new(w, rgb(col))));
+        }
+    };
+    line(&pm, RSI_MA, 1.5);
+    line(&pr, RSI_LINE, 1.8);
+    if RSI_DIV {
+        for (a, b, bear) in rsi_div(&cs[start..], &rv) {
+            let (ai, bi) = (a + start, b + start);
+            if bi < i0 || ai > i1 {
+                continue;
+            }
+            let (Some(va), Some(vb)) = (rv[a], rv[b]) else { continue };
+            let col = if bear { 0xff3b3b } else { 0x00c853 };
+            let (pa, pb) = (Pos2::new(x_of(ai), y(va)), Pos2::new(x_of(bi), y(vb)));
+            clip.line_segment([pa, pb], Stroke::new(2.0_f32, rgb(col)));
+            let ly = if bear { (pb.y - 14.0).max(r.top() + 10.0) } else { (pb.y + 14.0).min(r.bottom() - 10.0) };
+            let lb = Rect::from_center_size(Pos2::new(pb.x, ly), Vec2::new(34.0, 14.0));
+            clip.rect_filled(lb, 3.0, rgb(col));
+            clip.text(lb.center(), Align2::CENTER_CENTER, if bear { "Bear" } else { "Bull" }, FontId::monospace(10.0), Color32::WHITE);
+        }
+    }
+    // value tags in the axis column (newest bar) and the title
+    let (lr, lm) = (rv.last().copied().flatten(), mv.last().copied().flatten());
+    if let Some(lr) = lr {
+        let mut tags: Vec<(f64, u32, Color32)> = vec![(lr, RSI_LINE, Color32::from_rgb(4, 16, 24))];
+        if let Some(lm) = lm {
+            tags.push((lm, RSI_MA, Color32::from_rgb(26, 17, 0)));
+        }
+        let mut ys: Vec<f32> = tags.iter().map(|t| y(t.0)).collect();
+        if ys.len() == 2 && (ys[0] - ys[1]).abs() < 14.0 {
+            let mid = (ys[0] + ys[1]) / 2.0;
+            let sg = if ys[0] <= ys[1] { -1.0 } else { 1.0 };
+            ys[0] = mid + sg * 7.5;
+            ys[1] = mid - sg * 7.5;
+        }
+        for (k, t) in tags.iter().enumerate() {
+            painter.rect_filled(Rect::from_min_size(Pos2::new(r.right(), ys[k] - 7.0), Vec2::new(axis_w, 14.0)), 0.0, rgb(t.1));
+            painter.text(Pos2::new(r.right() + 6.0, ys[k]), Align2::LEFT_CENTER, format!("{:.2}", t.0), small.clone(), t.2);
+        }
+    }
+    let hh = hov.map_or(cs.len() - 1, |i| i.clamp(start, cs.len() - 1)); // the title shows the bar under the pointer, else the newest
+    if let Some(tr) = rv[hh - start] {
+        let tm = mv[hh - start];
+        let (t1, t2) = ("RSI 14  ".to_string(), format!("{:.2}  ", tr));
+        let t3 = tm.map(|v| format!("{:.2}", v)).unwrap_or_default();
+        let (w1, w2, w3) = (text_w(painter, &t1, &small), text_w(painter, &t2, &small), text_w(painter, &t3, &small));
+        let ty = r.top() + 11.0;
+        clip.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 24.0, r.top() + 4.0), Vec2::new(w1 + w2 + w3 + 8.0, 14.0)), 0.0, hexc(0x040d1a, 0.75));
+        clip.text(Pos2::new(r.left() + 28.0, ty), Align2::LEFT_CENTER, &t1, small.clone(), dim);
+        clip.text(Pos2::new(r.left() + 28.0 + w1, ty), Align2::LEFT_CENTER, &t2, small.clone(), rgb(RSI_LINE));
+        clip.text(Pos2::new(r.left() + 28.0 + w1 + w2, ty), Align2::LEFT_CENTER, &t3, small.clone(), rgb(RSI_MA));
+    }
+    Some((top, h, lo, hi))
+}
+
 // ───────────────────────── FVG ─────────────────────────
 struct Zone {
     i0: usize,
@@ -4989,7 +5220,11 @@ impl eframe::App for App {
             };
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
             let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
-            let entry_h = if entry_on { ((full.height() - AXIS_H) * 0.29).round() } else { 0.0 };
+            // RSI pane: daily / weekly charts, only while the FVG button is on (like the D 14 / D 31 EMAs); it uses the same bottom pane as ENTRY
+            let rsi_on = self.show_fvg && (self.tf == "D" || self.tf == "W") && cs.len() > 30;
+            let pane_on = entry_on || rsi_on;
+            let mut rsi_map: Option<(f32, f32, f64, f64)> = None; // the RSI pane's scale, for the crosshair tag
+            let entry_h = if pane_on { ((full.height() - AXIS_H) * if rsi_on { 0.27 } else { 0.29 }).round() } else { 0.0 };
             let plot = Rect::from_min_max(full.min, Pos2::new(full.max.x - AXIS_W, full.max.y - AXIS_H - entry_h));
             let mut cs = cs;
             // The view is kept as a bar INDEX. When a different series is swapped in without a view reset (saved candles replaced by NinjaTrader's longer
@@ -5483,7 +5718,7 @@ impl eframe::App for App {
                         } else {
                             d.format("%H:%M").to_string()
                         };
-                        if entry_on {
+                        if pane_on {
                             painter.line_segment([Pos2::new(x, plot.bottom()), Pos2::new(x, plot.bottom() + entry_h)], Stroke::new(hair, GRID));
                         }
                         painter.text(Pos2::new(x, plot.bottom() + entry_h + 6.0), Align2::CENTER_TOP, label, axis_font.clone(), AXIS_TXT);
@@ -5492,9 +5727,17 @@ impl eframe::App for App {
                 i += every;
             }
             painter.rect_stroke(plot, 0.0, Stroke::new(hair, grid_col), egui::StrokeKind::Inside);
-            if entry_on && first_vis <= last_vis && last_vis < cs.len() {
+            if pane_on && first_vis <= last_vis && last_vis < cs.len() {
                 let r = Rect::from_min_max(Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.bottom() + entry_h));
-                entry_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair);
+                if rsi_on {
+                    let hov = resp
+                        .hover_pos()
+                        .filter(|p| !self.xh_off && p.x >= plot.left() && p.x <= plot.right() && p.y >= plot.top() && p.y <= plot.bottom() + entry_h)
+                        .map(|p| ((ri - (plot.right() - p.x) / sp).round() as i64).clamp(0, cs.len() as i64 - 1) as usize);
+                    rsi_map = rsi_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair, AXIS_W, hov);
+                } else {
+                    entry_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair);
+                }
                 painter.rect_stroke(r, 0.0, Stroke::new(hair, Color32::from_rgb(0x2b, 0x4a, 0x86)), egui::StrokeKind::Inside);
             }
             let clip = painter.with_clip_rect(plot);
@@ -7607,6 +7850,11 @@ impl eframe::App for App {
                         let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, pos.y - 10.0), Vec2::new(AXIS_W - 4.0, 20.0));
                         tag_box(&painter, r, tagc);
                         painter.text(r.center(), Align2::CENTER_CENTER, fmt_price(p_of(pos.y), step), FontId::monospace(13.0), wh);
+                    } else if let Some((rt, rh, rlo, rhi)) = rsi_map { // over the RSI pane: the RSI value at the pointer
+                        let v = (rhi - ((pos.y - rt) / rh) as f64 * (rhi - rlo)).clamp(0.0, 100.0);
+                        let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, pos.y - 10.0), Vec2::new(AXIS_W - 4.0, 20.0));
+                        tag_box(&painter, r, tagc);
+                        painter.text(r.center(), Align2::CENTER_CENTER, format!("{:.2}", v), FontId::monospace(13.0), wh);
                     }
                     let d = et(c.t);
                     let tl = if secs >= 86400 { d.format("%a %d %b %Y").to_string() } else { d.format("%a %d %b %Y  %H:%M").to_string() };
