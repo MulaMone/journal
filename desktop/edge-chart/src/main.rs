@@ -4345,6 +4345,9 @@ struct App {
     manual: Option<(f64, f64)>, // manual price range (after dragging the price axis / panning vertically); None = auto-fit
     drag_mode: u8,              // 1 = plot drag, 2 = price-axis drag, 3 = measure (shift + drag)
     ord_drag: Option<(String, bool, f64)>, // a stop / target being dragged: (order id, is stop, price under the pointer)
+    ord_grp: Vec<String>,                  // other orders that move together with ord_drag (a merged label dragged by its body)
+    ord_owner: String,                     // id of the label the drag started on
+    ord_pend_grp: Vec<String>,             // the same, while the move waits for NinjaTrader
     ord_pend: Option<(String, f64, std::time::Instant)>, // a move sent to NinjaTrader, held on screen until NinjaTrader shows it
     close_sent: Option<std::time::Instant>, // last X click (ignores a double click)
     rev_sent: Option<std::time::Instant>, // last reverse click (own timer, so Close right after a reverse still works)
@@ -4460,6 +4463,9 @@ impl App {
             manual: None,
             drag_mode: 0,
             ord_drag: None,
+            ord_grp: vec![],
+            ord_owner: String::new(),
+            ord_pend_grp: vec![],
             ord_pend: None,
             close_sent: None,
             rev_sent: None,
@@ -7293,8 +7299,10 @@ impl eframe::App for App {
                     let cur = orders.iter().find(|o| o.id == pid).map(|o| o.px);
                     if cur.map_or(false, |c| (c - ppx).abs() < tk * 0.5) {
                         self.ord_pend = None;
+                        self.ord_pend_grp.clear();
                     } else if t0.elapsed() > Duration::from_secs(4) {
                         self.ord_pend = None;
+                        self.ord_pend_grp.clear();
                         if cur.is_some() {
                             self.shared.lock().unwrap().toast = Some(("NinjaTrader did not accept that move".to_string(), false, now_i));
                         }
@@ -7369,9 +7377,9 @@ impl eframe::App for App {
                 let mut views: Vec<(usize, f64)> = vec![];
                 for (i, o) in orders.iter().enumerate() {
                     let mut px = o.px;
-                    if let Some(d) = self.ord_drag.as_ref().filter(|d| d.0 == o.id) {
+                    if let Some(d) = self.ord_drag.as_ref().filter(|d| d.0 == o.id || self.ord_grp.contains(&o.id)) {
                         px = d.2;
-                    } else if let Some(p) = self.ord_pend.as_ref().filter(|p| p.0 == o.id) {
+                    } else if let Some(p) = self.ord_pend.as_ref().filter(|p| p.0 == o.id || self.ord_pend_grp.contains(&o.id)) {
                         px = p.1;
                     }
                     views.push((i, px));
@@ -7453,7 +7461,43 @@ impl eframe::App for App {
                         }
                     }
                 }
-                let nmax = pnum.iter().map(|v| v.len()).max().unwrap_or(0).min(10);
+                // Stops (or targets) of one account / contract at the same price share ONE label: every contract's circle on it, the dollars added up.
+                // Drag its body = all of them move; drag one circle = only that contract's order moves (the label then splits). grp_of[lead] = the orders in it.
+                let mut grp_of: Vec<Vec<usize>> = vec![vec![]; orders.len()];
+                let mut hidden: Vec<bool> = vec![false; orders.len()];
+                for i in 0..orders.len() {
+                    let o = &orders[i];
+                    if hidden[i] || o.entry || o.val.is_none() {
+                        continue;
+                    }
+                    let mut g = vec![i];
+                    for j in (i + 1)..orders.len() {
+                        let q = &orders[j];
+                        if hidden[j] || q.entry || q.val.is_none() || q.acct != o.acct || q.inst != o.inst || q.is_stop != o.is_stop || (self.ord_drag.is_some() && q.id == self.ord_owner) {
+                            continue;
+                        }
+                        if (views[j].1 - views[i].1).abs() < tk * 0.5 {
+                            g.push(j);
+                            hidden[j] = true;
+                        }
+                    }
+                    grp_of[i] = g;
+                }
+                // contract circles shown on each visible label (all members' contracts, in number order)
+                let circ: Vec<Vec<usize>> = (0..orders.len())
+                    .map(|i| {
+                        let mut v: Vec<usize> = vec![];
+                        if !hidden[i] {
+                            for m in &grp_of[i] {
+                                v.extend(pnum[*m].iter().copied());
+                            }
+                            v.sort_by_key(|id| cons[*id].2);
+                            v.dedup();
+                        }
+                        v
+                    })
+                    .collect();
+                let nmax = circ.iter().map(|v| v.len()).max().unwrap_or(0).min(10);
                 // fixed width so the entry chip beside the labels does not jiggle while dollars change
                 let mut lw = text_w(&painter, &format!("{}TARGET   +$9999.00", pre_max), &oqf) + 52.0 + if nmax > 0 { nmax as f32 * 20.0 + 6.0 } else { 0.0 };
                 if any_pend {
@@ -7463,7 +7507,13 @@ impl eframe::App for App {
                 let mut ly: Vec<f32> = views.iter().map(|v| y_of(v.1)).collect();
                 let mut cy: Vec<f32> = ents.iter().map(|e| y_of(e.0)).collect();
                 if self.ord_drag.is_none() {
-                    spread_y(&mut ly);
+                    // labels hidden inside a merged one take no room
+                    let vis: Vec<usize> = (0..ly.len()).filter(|i| !hidden[*i]).collect();
+                    let mut sub: Vec<f32> = vis.iter().map(|i| ly[*i]).collect();
+                    spread_y(&mut sub);
+                    for (n, i) in vis.iter().enumerate() {
+                        ly[*i] = sub[n];
+                    }
                     spread_y(&mut cy);
                 }
                 // PAIRS hover: pointer on a box lights every contract in it, on one number lights just that one; dragging a box keeps its contracts lit
@@ -7471,23 +7521,25 @@ impl eframe::App for App {
                 let mut focus: Vec<usize> = vec![];
                 if !cons.is_empty() {
                     if let Some(d) = self.ord_drag.as_ref() {
-                        if let Some(i) = orders.iter().position(|o| o.id == d.0) {
-                            focus = pnum[i].clone();
+                        for (i, o) in orders.iter().enumerate() {
+                            if o.id == d.0 || self.ord_grp.contains(&o.id) {
+                                focus.extend(pnum[i].iter().copied());
+                            }
                         }
                     } else if let Some(pp) = ctx.input(|i| i.pointer.hover_pos()) {
                         for k in 0..views.len() {
-                            if pnum[k].is_empty() {
+                            if circ[k].is_empty() {
                                 continue;
                             }
                             let lr = Rect::from_min_size(Pos2::new(plot.left() + 12.0, ly[k] - 12.0), Vec2::new(lw, 24.0));
                             if !lr.contains(pp) {
                                 continue;
                             }
-                            focus = pnum[k].clone();
-                            let n = pnum[k].len().min(10);
+                            focus = circ[k].clone();
+                            let n = circ[k].len().min(10);
                             for j in 0..n {
                                 if (pp.x - badge_cx(lr, n, j)).abs() <= 10.0 {
-                                    focus = vec![pnum[k][j]];
+                                    focus = vec![circ[k][j]];
                                 }
                             }
                             break;
@@ -7569,6 +7621,9 @@ impl eframe::App for App {
                 }
                 for (k, (oi, px)) in views.iter().enumerate() {
                     let o = &orders[*oi];
+                    if hidden[*oi] {
+                        continue; // drawn inside the merged label of its lead
+                    }
                     let oy = y_of(*px);
                     if oy < plot.top() || oy > plot.bottom() {
                         continue;
@@ -7577,7 +7632,7 @@ impl eframe::App for App {
                     let stop_profit = o.is_stop && !o.entry && o.val.map_or(false, |(avg, kk)| (*px - avg) * kk >= 0.0); // stop past your entry = locked-in profit
                     let ocol: u32 = if o.entry { tan } else if o.is_stop && !stop_profit { 0xff4d4d } else { 0x2ee67a };
                     let otxt: u32 = if o.is_stop && !stop_profit { 0xff8a8a } else { 0x5cf59a };
-                    let busy = self.ord_drag.as_ref().map_or(false, |d| d.0 == o.id);
+                    let busy = self.ord_drag.as_ref().map_or(false, |d| d.0 == o.id || self.ord_grp.contains(&o.id));
                     if busy {
                         // faint line where the order still is, until you let go
                         let oy0 = y_of(o.px);
@@ -7619,7 +7674,11 @@ impl eframe::App for App {
                         }
                     } else if let Some((avg, kk)) = o.val {
                         // what this order is worth in dollars (position average to this level x contracts)
-                        let txt = label_of(o.is_stop, (*px - avg) * kk, &pre);
+                        let mut usd_sum = (*px - avg) * kk;
+                        if grp_of[*oi].len() > 1 {
+                            usd_sum = grp_of[*oi].iter().map(|m| orders[*m].val.map_or(0.0, |(a, q)| (views[*m].1 - a) * q)).sum::<f64>();
+                        }
+                        let txt = label_of(o.is_stop, usd_sum, &pre);
                         order_tag(&clip, lr, rgb(ocol), &txt, rgb(otxt), oqf.clone());
                         // three-line grip: "drag me"
                         let gx = lr.right() - 24.0;
@@ -7628,9 +7687,9 @@ impl eframe::App for App {
                             clip.line_segment([Pos2::new(gx, gy), Pos2::new(gx + 16.0, gy)], Stroke::new(1.5, if busy { Color32::WHITE } else { rgb(0x888780) }));
                         }
                         // contract numbers (white circles) this order covers
-                        let bn = pnum[*oi].len().min(10);
+                        let bn = circ[*oi].len().min(10);
                         for j in 0..bn {
-                            let id = pnum[*oi][j];
+                            let id = circ[*oi][j];
                             let c = Pos2::new(badge_cx(lr, bn, j), lr.center().y);
                             let lit = focus.contains(&id);
                             clip.circle(c, 8.0, if lit { Color32::WHITE } else { rgb(0x0a1424) }, Stroke::new(1.5, Color32::WHITE));
@@ -7644,15 +7703,41 @@ impl eframe::App for App {
                             ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
                         }
                         if rsp.drag_started() {
-                            self.ord_drag = Some((o.id.clone(), o.is_stop, *px));
+                            // pressed on one contract's circle = move just that contract's order; anywhere else on the label = every order merged into it
+                            let n = circ[*oi].len().min(10);
+                            let press = ctx.input(|i| i.pointer.press_origin().or(i.pointer.latest_pos()));
+                            let mut pick: Option<usize> = None;
+                            if let Some(po) = press {
+                                if grp_of[*oi].len() > 1 && lr.contains(po) {
+                                    for j in 0..n {
+                                        if (po.x - badge_cx(lr, n, j)).abs() <= 10.0 && (po.y - lr.center().y).abs() <= 10.0 {
+                                            pick = Some(circ[*oi][j]);
+                                        }
+                                    }
+                                }
+                            }
+                            let mut ids: Vec<String> = grp_of[*oi].iter().map(|m| orders[*m].id.clone()).collect();
+                            if let Some(c) = pick {
+                                if let Some(m) = grp_of[*oi].iter().find(|m| pnum[**m].contains(&c)) {
+                                    ids = vec![orders[*m].id.clone()];
+                                }
+                            }
+                            if ids.is_empty() {
+                                ids.push(o.id.clone());
+                            }
+                            self.ord_drag = Some((ids[0].clone(), o.is_stop, *px));
+                            self.ord_grp = ids[1..].to_vec();
+                            self.ord_owner = o.id.clone();
                             self.ord_pend = None;
+                            self.ord_pend_grp.clear();
                         }
                         if rsp.dragged() {
                             if let Some(pp) = ctx.input(|i| i.pointer.latest_pos()) {
                                 let y = pp.y.clamp(plot.top() + 2.0, plot.bottom() - 2.0);
                                 let np = ((p_of(y) / tk).round() * tk).max(tk);
+                                let mine = self.ord_owner == o.id;
                                 if let Some(d) = self.ord_drag.as_mut() {
-                                    if d.0 == o.id {
+                                    if mine {
                                         d.2 = np;
                                     }
                                 }
@@ -7660,21 +7745,27 @@ impl eframe::App for App {
                             }
                         }
                         if rsp.drag_stopped() {
-                            if let Some(d) = self.ord_drag.take() {
-                                if d.0 == o.id && (d.2 - o.px).abs() >= tk * 0.5 {
-                                    // a stop must stay on the losing side of the market and a target on the winning side (a waiting buy limit below, buy stop above ...),
-                                    // or NinjaTrader would reject it
-                                    let bad = if o.entry {
-                                        if o.buy { if o.is_stop { d.2 <= last.c } else { d.2 >= last.c } } else if o.is_stop { d.2 >= last.c } else { d.2 <= last.c }
-                                    } else {
-                                        let long = o.val.map_or(true, |(_, kk)| kk > 0.0);
-                                        if o.is_stop { if long { d.2 >= last.c } else { d.2 <= last.c } } else if long { d.2 <= last.c } else { d.2 >= last.c }
-                                    };
-                                    if bad {
-                                        self.shared.lock().unwrap().toast = Some((format!("{} can't go there - it is on the wrong side of the market", if o.entry { "Entry order" } else if o.is_stop { "Stop" } else { "Target" }), false, now_i));
-                                    } else {
-                                        self.ord_pend = Some((d.0.clone(), d.2, now_i));
-                                        send_cmd(self.shared.clone(), ctx.clone(), format!("/move?id={}&px={}", urlenc(&d.0), fpx(d.2)));
+                            if self.ord_owner == o.id {
+                                if let Some(d) = self.ord_drag.take() {
+                                    let grp = std::mem::take(&mut self.ord_grp);
+                                    if (d.2 - o.px).abs() >= tk * 0.5 {
+                                        // a stop must stay on the losing side of the market and a target on the winning side (a waiting buy limit below, buy stop above ...),
+                                        // or NinjaTrader would reject it
+                                        let bad = if o.entry {
+                                            if o.buy { if o.is_stop { d.2 <= last.c } else { d.2 >= last.c } } else if o.is_stop { d.2 >= last.c } else { d.2 <= last.c }
+                                        } else {
+                                            let long = o.val.map_or(true, |(_, kk)| kk > 0.0);
+                                            if o.is_stop { if long { d.2 >= last.c } else { d.2 <= last.c } } else if long { d.2 <= last.c } else { d.2 >= last.c }
+                                        };
+                                        if bad {
+                                            self.shared.lock().unwrap().toast = Some((format!("{} can't go there - it is on the wrong side of the market", if o.entry { "Entry order" } else if o.is_stop { "Stop" } else { "Target" }), false, now_i));
+                                        } else {
+                                            self.ord_pend = Some((d.0.clone(), d.2, now_i));
+                                            self.ord_pend_grp = grp.clone();
+                                            for id in std::iter::once(&d.0).chain(grp.iter()) {
+                                                send_cmd(self.shared.clone(), ctx.clone(), format!("/move?id={}&px={}", urlenc(id), fpx(d.2)));
+                                            }
+                                        }
                                     }
                                 }
                             }
