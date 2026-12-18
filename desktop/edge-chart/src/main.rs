@@ -1320,6 +1320,24 @@ fn usd(v: f64) -> String {
     }
     out
 }
+/// Minimum tick in points, per contract (NNQ / NES tick is 0.50, double the micro).
+fn tick_pts(ct: &str) -> Option<f64> {
+    Some(match ct {
+        "NQ" | "MNQ" | "ES" | "MES" => 0.25, "NNQ" | "NES" => 0.5,
+        "CL" | "MCL" => 0.01, "QM" => 0.025,
+        "GC" | "MGC" => 0.10, "1OZ" | "QO" => 0.25,
+        "NG" | "MNG" => 0.001, "QG" => 0.005,
+        _ => return None,
+    })
+}
+/// An ATM template is stored in ticks and EdgeFeed reports it in points of the symbol's own tick, so a contract with a bigger tick (NNQ, NES, QM, 1OZ, QG) covers more points for the same ticks.
+fn atm_tick_scale(ct: &str) -> f64 {
+    let fam = TRADE_SYMS.iter().find(|s| contracts_of(s).iter().any(|c| *c == ct));
+    match (tick_pts(ct), fam.and_then(|f| tick_pts(f))) {
+        (Some(c), Some(f)) if f > 0.0 => c / f,
+        _ => 1.0,
+    }
+}
 /// Contracts, stop (red) and target (green) with their dollar value for this contract and quantity (before commissions).
 /// With several stops / targets the split between them isn't reported, so those show dollars for one contract.
 fn atm_lines(a: &AtmInfo, ct: &str, qty: u32, plain: Color32) -> Vec<(String, Color32)> {
@@ -1328,7 +1346,9 @@ fn atm_lines(a: &AtmInfo, ct: &str, qty: u32, plain: Color32) -> Vec<(String, Co
     }
     let mut out = vec![(format!("{} contract{}", qty, if qty == 1 { "" } else { "s" }), plain)];
     let one = a.s.len() > 1 || a.t.len() > 1;
-    for (label, pts, sign, col) in [("Stop", &a.s, "−", rgb(0xff4444)), ("Target", &a.t, "+", rgb(0x00e676))] {
+    let k = atm_tick_scale(ct);
+    let (s_pts, t_pts): (Vec<f64>, Vec<f64>) = (a.s.iter().map(|x| x * k).collect(), a.t.iter().map(|x| x * k).collect());
+    for (label, pts, sign, col) in [("Stop", &s_pts, "−", rgb(0xff4444)), ("Target", &t_pts, "+", rgb(0x00e676))] {
         if pts.is_empty() {
             continue;
         }

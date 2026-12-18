@@ -24186,13 +24186,16 @@ cbS.className="cts";
 qty.type="number";qty.min="1";qty.max="100";
 // dollars per point, one contract
 var PV={NQ:20,MNQ:2,NNQ:0.2,ES:50,MES:5,NES:0.5,CL:1000,MCL:100,QM:500,GC:100,MGC:10,"1OZ":1,QO:50,NG:10000,MNG:1000,QG:2500};
+// minimum tick in points. An ATM is stored in ticks and EdgeFeed reports it in points of the symbol's own tick, so NNQ / NES / QM / 1OZ / QG (bigger tick) cover more points for the same ticks
+var TKP={NQ:.25,MNQ:.25,NNQ:.5,ES:.25,MES:.25,NES:.5,CL:.01,MCL:.01,QM:.025,GC:.1,MGC:.1,"1OZ":.25,QO:.25,NG:.001,MNG:.001,QG:.005};
 function usd(v){var c=Math.round(v*100)/100;return "$"+c.toLocaleString("en-US",{minimumFractionDigits:c%1?2:0,maximumFractionDigits:2});}
 // Contracts, stop (red) and target (green) with their dollar value for this contract and quantity (before commissions).
 // With several stops / targets the split between them isn't reported, so those show dollars for one contract.
 function atmShow(a,ct,n){
   info.textContent="";
   if(!a){info.textContent="Pick an account and an ATM";return;}
-  var s=a.s||[],t=a.t||[];
+  var k=(TKP[ct]&&TKP[sym()])?TKP[ct]/TKP[sym()]:1;
+  var s=(a.s||[]).map(function(x){return x*k;}),t=(a.t||[]).map(function(x){return x*k;});
   if(!(a.q>0)&&!s.length&&!t.length){info.textContent=a.n;return;}
   info.appendChild(document.createTextNode(n+" contract"+(n===1?"":"s")));
   var one=s.length>1||t.length>1,pv=PV[ct];
