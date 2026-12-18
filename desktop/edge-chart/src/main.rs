@@ -2894,7 +2894,7 @@ fn rsi_div(cs: &[Candle], r: &[Option<f64>]) -> Vec<(usize, usize, bool)> {
     out
 }
 
-fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usize, x_of: &dyn Fn(usize) -> f32, hair: f32, _axis_w: f32, hov: Option<usize>) -> Option<(f32, f32, f64, f64)> {
+fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usize, x_of: &dyn Fn(usize) -> f32, hair: f32, _axis_w: f32, hov: Option<usize>, closed: bool) -> Option<(f32, f32, f64, f64)> {
     if cs.is_empty() || i1 >= cs.len() || i0 > i1 {
         return None;
     }
@@ -2905,7 +2905,7 @@ fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usi
     let start = i0.saturating_sub(300); // Wilder smoothing has settled long before this
     let cfg = rsi_cfg();
     let n_all = cs.len();
-    let forming = !cs[n_all - 1].done;
+    let forming = !cs[n_all - 1].done && !closed; // market closed (no price change for 10 min): the last point is final, drawn solid
     let hold = cfg.fm == 2 && forming && n_all - 1 > start; // hidden: left out of the RSI until it closes
     let (mut rv, mut mv) = if hold { rsi_calc(&cs[start..n_all - 1]) } else { rsi_calc(&cs[start..]) };
     if hold {
@@ -5873,7 +5873,7 @@ impl eframe::App for App {
                         .hover_pos()
                         .filter(|p| !self.xh_off && p.x >= plot.left() && p.x <= plot.right() && p.y >= plot.top() && p.y <= plot.bottom() + entry_h)
                         .map(|p| ((ri - (plot.right() - p.x) / sp).round() as i64).clamp(0, cs.len() as i64 - 1) as usize);
-                    rsi_map = rsi_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair, AXIS_W, hov);
+                    rsi_map = rsi_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair, AXIS_W, hov, self.px_seen.6.elapsed() > Duration::from_secs(600));
                 } else {
                     entry_paint(&painter, r, &cs, first_vis, last_vis, &|i| x_of(i as f32), hair);
                 }
