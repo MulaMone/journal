@@ -2729,7 +2729,7 @@ fn rsi_shade(clip: &egui::Painter, pts: &[(f32, f64)], level: f64, above: bool, 
     }
 }
 
-/// The RSI pane under the candles. `r` is the pane inside the plot; the value tags and level numbers go in the price axis column to its right.
+/// The RSI pane under the candles. `r` is the pane inside the plot; the level numbers (70 / 50 / 30) go in the price axis column to its right.
 /// `hov` = the bar under the pointer (the title shows its values). Returns (top, height, low, high) of the pane's scale so the crosshair can read a value off a pixel row.
 /// Regular RSI divergences, TradingView rules: RSI pivots with 5 bars each side, previous pivot 5 to 60 bars back.
 /// Returns (earlier pivot, later pivot, is_bear). Bear = price higher high with RSI lower high; Bull = price lower low with RSI higher low.
@@ -2780,7 +2780,7 @@ fn rsi_div(cs: &[Candle], r: &[Option<f64>]) -> Vec<(usize, usize, bool)> {
     out
 }
 
-fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usize, x_of: &dyn Fn(usize) -> f32, hair: f32, axis_w: f32, hov: Option<usize>) -> Option<(f32, f32, f64, f64)> {
+fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usize, x_of: &dyn Fn(usize) -> f32, hair: f32, _axis_w: f32, hov: Option<usize>) -> Option<(f32, f32, f64, f64)> {
     if cs.is_empty() || i1 >= cs.len() || i0 > i1 {
         return None;
     }
@@ -2847,25 +2847,7 @@ fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usi
             clip.text(lb.center(), Align2::CENTER_CENTER, if bear { "Bear" } else { "Bull" }, FontId::monospace(10.0), Color32::WHITE);
         }
     }
-    // value tags in the axis column (newest bar) and the title
-    let (lr, lm) = (rv.last().copied().flatten(), mv.last().copied().flatten());
-    if let Some(lr) = lr {
-        let mut tags: Vec<(f64, u32, Color32)> = vec![(lr, RSI_LINE, Color32::from_rgb(4, 16, 24))];
-        if let Some(lm) = lm {
-            tags.push((lm, RSI_MA, Color32::from_rgb(26, 17, 0)));
-        }
-        let mut ys: Vec<f32> = tags.iter().map(|t| y(t.0)).collect();
-        if ys.len() == 2 && (ys[0] - ys[1]).abs() < 14.0 {
-            let mid = (ys[0] + ys[1]) / 2.0;
-            let sg = if ys[0] <= ys[1] { -1.0 } else { 1.0 };
-            ys[0] = mid + sg * 7.5;
-            ys[1] = mid - sg * 7.5;
-        }
-        for (k, t) in tags.iter().enumerate() {
-            painter.rect_filled(Rect::from_min_size(Pos2::new(r.right(), ys[k] - 7.0), Vec2::new(axis_w, 14.0)), 0.0, rgb(t.1));
-            painter.text(Pos2::new(r.right() + 6.0, ys[k]), Align2::LEFT_CENTER, format!("{:.2}", t.0), small.clone(), t.2);
-        }
-    }
+    // title: the RSI and MA values follow the hovered bar, else the newest
     let hh = hov.map_or(cs.len() - 1, |i| i.clamp(start, cs.len() - 1)); // the title shows the bar under the pointer, else the newest
     if let Some(tr) = rv[hh - start] {
         let tm = mv[hh - start];

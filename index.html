@@ -14323,14 +14323,7 @@ function chartTab(){
                     x.moveTo(Math.round(rsiPt.x)+0.5,pT);x.lineTo(Math.round(rsiPt.x)+0.5,pB);
                     if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
                     x.stroke();x.restore();}
-                  // value chips + title
-                  var rv=d.r[n-1],mv=d.m[n-1];
-                  if(rv!=null){
-                    var chips=[[rv,P.line,"#041018"]];if(C.ma&&mv!=null) chips.push([mv,P.ma,"#1a1100"]);
-                    var ys=chips.map(function(t){return Yr(t[0]);});
-                    if(ys.length===2&&Math.abs(ys[0]-ys[1])<14){var mid=(ys[0]+ys[1])/2,sg=ys[0]<=ys[1]?-1:1;ys[0]=mid+sg*7.5;ys[1]=mid-sg*7.5;}
-                    chips.forEach(function(t,k){x.fillStyle=t[1];x.fillRect(W-46,ys[k]-7,44,14);x.fillStyle=t[2];x.textAlign="left";x.fillText(t[0].toFixed(2),W-43,ys[k]);});
-                  }
+                  // title (the RSI and MA values follow the hovered bar)
                   var hh=rsiHov!=null?Math.min(rsiHov,n-1):n-1,tv=d.r[hh],tm=d.m[hh];
                   if(tv!=null){
                     x.font="bold 10px 'Courier New',monospace";x.textAlign="left";
