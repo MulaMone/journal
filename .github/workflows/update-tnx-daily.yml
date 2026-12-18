@@ -23,10 +23,26 @@ jobs:
       - name: Fetch ^TNX daily OHLC (3y)
         run: |
           python3 - <<'PY'
-          import json, urllib.request, datetime, zoneinfo, sys
-          url = "https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?interval=1d&range=3y"
-          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-          data = json.load(urllib.request.urlopen(req, timeout=30))
+          import json, urllib.request, datetime, zoneinfo, sys, time
+          urls = [
+              "https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?interval=1d&range=3y",
+              "https://query2.finance.yahoo.com/v8/finance/chart/%5ETNX?interval=1d&range=3y",
+          ]
+          data = None
+          for attempt in range(1, 7):  # Yahoo sometimes refuses GitHub's servers for a moment: retry, alternating hosts
+              url = urls[attempt % 2]
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                  data = json.load(urllib.request.urlopen(req, timeout=30))
+                  if data.get("chart", {}).get("result"):
+                      break
+                  print("try %d: no result: %r" % (attempt, data.get("chart", {}).get("error")))
+              except Exception as e:
+                  print("try %d failed: %s" % (attempt, e))
+              data = None
+              time.sleep(5 * attempt)
+          if data is None:
+              sys.exit("Yahoo did not answer after 6 tries")
           res = data["chart"]["result"][0]
           ts = res["timestamp"]; q = res["indicators"]["quote"][0]
           et = zoneinfo.ZoneInfo("America/New_York")
@@ -52,5 +68,11 @@ jobs:
           git add data/tnx_daily.json
           if git diff --cached --quiet -- data/tnx_daily.json; then echo "no change"; exit 0; fi
           git commit -m "Update tnx_daily.json"
-          git pull --rebase origin main
-          git push
+          # other jobs push to main too: if the push is rejected, pull again and retry
+          for i in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push; then exit 0; fi
+            echo "push try $i failed, retrying"
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 4))
+          done
+          exit 1
