@@ -2288,7 +2288,7 @@ var _edgeQ=new URLSearchParams(location.search);window._edgeDetached=_edgeQ.get(
 var _isLocal=window.location.protocol==="file:";function ss(k,v){if(window._edgeDetached)return;try{if(k==="trades"&&!_loadingFromCloud) _stampTrades(v);localStorage.setItem("edge_"+k,JSON.stringify(v));if(window._syncToCloud&&!_isLocal) window._syncToCloud();}catch(e){window._dbg&&_dbg(e);updateSyncStatus("error");var warn=document.getElementById("storage-warn");if(!warn){warn=document.createElement("div");warn.id="storage-warn";warn.style.cssText="position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#ff444420;border:1px solid #ff4444;color:#ff4444;font-family:monospace;font-size:11px;padding:8px 16px;border-radius:4px;z-index:9999;letter-spacing:1px;";warn.textContent="⚠ LOCAL STORAGE FULL — DATA NOT SAVED. Clear browser data or export trades.";document.body.appendChild(warn);}}}
 // ── RSI 14 lane on the daily / weekly chart (shown only while the FVG button is on). Settings sync through "rsi_cfg" (ss -> cloud). ──
 var RSI_PRE={cyan:{n:"Edge cyan",line:"#00e5ff",ma:"#ff9f1a",band:"0,229,255"},gold:{n:"Gold",line:"#ffd54a",ma:"#e8f0ff",band:"255,213,74"},white:{n:"White",line:"#ffffff",ma:"#00e5ff",band:"143,163,199"},orange:{n:"Orange",line:"#ff9f1a",ma:"#00e5ff",band:"255,159,26"}};
-function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
+function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,cl:false},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
 function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 bars each side, previous pivot 5 to 60 bars back
   var LB=5,out=[],n=cs.length,i,j,lo,hi,pl=-1,ph=-1;
   for(i=LB;i<n-LB;i++){
@@ -6089,6 +6089,7 @@ function settingsUI(host,onClose){
     rg.oninput=function(){cfgSet("sh",parseInt(rg.value,10));};
     cell("Shade","Overbought / oversold shade strength",rg);
     cell("Bull / Bear signals","RSI divergence: Bear = price higher high with RSI lower high, Bull = price lower low with RSI higher low",chk(c.dv,function(v){cfgSet("dv",v);}));
+    cell("Closed bars only","Leave the still-forming candle out of the RSI: the line stops at the last closed bar and only changes when a bar closes",chk(c.cl,function(v){cfgSet("cl",v);}));
     body.appendChild(box);
   })();
 
@@ -11950,7 +11951,7 @@ function rangeChartTab(){
   }
   function rsiAttach(){ // RSI 14 lane under the 1k candles while FVG is on (same lane, settings and colors as the D / W charts)
           var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiPt=null;
-          function rsiGet(){var n=RB.length,key=n+"|"+(n?RB[n-1].close:0);if(key!==rsiKey){rsiData=rsiCalc(RB);rsiData.dv=rsiDiv(RB,rsiData.r);rsiKey=key;}return rsiData;}
+          function rsiGet(){var n=RB.length,hold=rsiCfg().cl===true&&n>0&&!RB[n-1].done,key=n+"|"+(n?RB[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?RB.slice(0,n-1):RB;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}return rsiData;} // "Closed bars only": the forming bar is left out of the RSI
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
             if(!(ph>0)) return;
@@ -14348,7 +14349,7 @@ function chartTab(){
         var rsiRepaint=null,rsiApply=null;
         if((tf==="1d"||tf==="1w")&&!entryPane) (function(){
           var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiPt=null;
-          function rsiGet(){var n=candles.length,key=n+"|"+(n?candles[n-1].close:0);if(key!==rsiKey){rsiData=rsiCalc(candles);rsiData.dv=rsiDiv(candles,rsiData.r);rsiKey=key;}return rsiData;}
+          function rsiGet(){var n=candles.length,hold=rsiCfg().cl===true&&n>0&&candles[n-1].complete===false,key=n+"|"+(n?candles[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?candles.slice(0,n-1):candles;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}return rsiData;} // "Closed bars only": the forming candle is left out of the RSI
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
             if(!(ph>0)) return;
