@@ -12638,7 +12638,7 @@ function rangeChartTab(){
     chartDiv.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"||!e.isPrimary){dnOk=false;return;}dnOk=true;dnX=e.clientX;dnY=e.clientY;dnT=performance.now();},{capture:true,passive:true});
     chartDiv.addEventListener("pointerup",function(e){if(!dnOk||e.pointerType==="mouse")return;dnOk=false;if(chartDiv._rayTouch){tapT=0;return;}var t=performance.now();if(Math.hypot(e.clientX-dnX,e.clientY-dnY)>10||t-dnT>350){tapT=0;return;}
       if(t-tapT<400&&Math.hypot(e.clientX-tapX,e.clientY-tapY)<30){tapT=0;if(!(e.target&&e.target.closest&&e.target.closest(".zoom-bar"))){var t2=performance.now();if(t2-dtL>=600){dtL=t2;recenter();}}}else{tapT=t;tapX=e.clientX;tapY=e.clientY;}},{capture:true,passive:true});
-    // crosshair like the other timeframes: mouse click hides / shows the lines (double-click undoes), touch press-and-hold pins the crosshair (it follows the finger, stays where you lift, hold again without moving hides it); the price tag is a DOM label that draws over the live price
+    // crosshair like the other timeframes: mouse click hides / shows the lines (double-click undoes), touch press-and-hold pins the crosshair (the chart locks, one finger moves only the crosshair, it stays where you lift, a tap hides it and unlocks); the price tag is a DOM label that draws over the live price
     (function(){
       function fmtP(v){try{var q=Number(v);return isFinite(q)?series.priceFormatter().format(q):v;}catch(e){window._dbg&&_dbg(e);return v;}}
       function setXhair(on){try{chart.applyOptions({crosshair:{vertLine:{visible:on,labelVisible:on},horzLine:{visible:on,labelVisible:false}}});}catch(e){_dbg(e);}if(!on)lbl.style.display="none";}
@@ -12703,6 +12703,17 @@ function rangeChartTab(){
         chip.style.right=(w+8)+"px";chip.style.top=pin.y+"px";chip.style.display="flex";
       }
       function applyPin(){if(!pin){chip.style.display="none";return;}try{var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);if(li==null||pr==null)return;var idx=Math.max(0,Math.min(RB.length-1,Math.round(li)));chart.setCrosshairPosition(pr,RB[idx].time,series);}catch(e){_dbg(e);}placeChip();}
+      function hidePin(){pin=null;touching=false;try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}lbl.style.display="none";placeChip();}
+      // plot area = the chart minus the price axis (right) and the time axis (bottom): those stay free to drag-scale while the crosshair is shown
+      function inPlot(cx,cy){try{var r=chartDiv.getBoundingClientRect(),pw=chart.priceScale("right").width()||0,th=chart.timeScale().height()||0;return cx-r.left<r.width-pw&&cy-r.top<r.height-th;}catch(e){_dbg(e);return false;}}
+      // crosshair shown = chart locked (like TradingView): a one-finger touch on the plot never reaches the library, so it can't pan / scroll; the crosshair follows the finger instead.
+      // A second finger is let through, so pinch-zoom still works.
+      chartDiv.addEventListener("touchstart",function(e){
+        if(!pin||window._xhairOff||chartDiv._rayTouch||!e.touches||e.touches.length!==1)return;
+        var t=e.touches[0],tg=e.target;
+        if(!tg||!tg.closest||tg.closest("button,.zoom-bar")||!tg.closest(".tv-lightweight-charts")||!inPlot(t.clientX,t.clientY))return;
+        e.preventDefault();e.stopPropagation(); // preventDefault also stops the emulated mouse events that would move the library's crosshair to the tap
+      },{capture:true,passive:false});
       function followFinger(){raf=0;if(!touching||multi||!pin)return;var r=chartDiv.getBoundingClientRect();pin={x:fx-r.left,y:fy-r.top};applyPin();}
       function queueFollow(e){fx=e.clientX;fy=e.clientY;if(!raf)raf=requestAnimationFrame(followFinger);}
       function flipLines(){
@@ -12721,12 +12732,13 @@ function rangeChartTab(){
         if(!e.isPrimary||(e.target.closest&&e.target.closest("button"))){dn=null;return;}
         dn={x:e.clientX,y:e.clientY,t:performance.now(),touch:e.pointerType!=="mouse"};
         tracked=false;trackStart=null;lastTrack=null;
-        if(dn.touch&&pin){touching=true;queueFollow(e);}
+        if(dn.touch&&pin&&inPlot(e.clientX,e.clientY)){touching=true;queueFollow(e);}
       },{capture:true,passive:true});
       chartDiv.addEventListener("pointermove",function(e){if(touching&&e.isPrimary&&e.pointerType!=="mouse")queueFollow(e);},{capture:true,passive:true});
       chartDiv.addEventListener("pointerup",function(e){
         down=Math.max(0,down-1);var wasMulti=multi;if(down===0)multi=false;
         if(e.pointerType!=="mouse")touching=false;
+        if(dn&&dn.touch&&pin&&!wasMulti&&!window._xhairOff&&!chartDiv._rayTouch&&!chartDiv._rayClick&&inPlot(dn.x,dn.y)&&performance.now()-dn.t<350&&Math.hypot(e.clientX-dn.x,e.clientY-dn.y)<10){hidePin();dn=null;return;} // tap while the crosshair is shown: hide it (chart unlocks)
         if(!dn||wasMulti||dn.touch||chartDiv._rayClick)return;
         var d=dn,n=performance.now();dn=null;
         if(n-d.t>350||Math.abs(e.clientX-d.x)>10||Math.abs(e.clientY-d.y)>10)return;
@@ -12738,9 +12750,7 @@ function rangeChartTab(){
         if(e.touches&&e.touches.length)return;
         var d=dn;dn=null;
         if(d&&d.touch&&tracked&&lastTrack&&!multi){
-          var moved=Math.abs(lastTrack.x-trackStart.x)>6||Math.abs(lastTrack.y-trackStart.y)>6;
-          if(pin&&!moved)pin=null; // hold again without moving: hide
-          else pin={x:lastTrack.x,y:lastTrack.y}; // hold: show here and keep it
+          pin={x:lastTrack.x,y:lastTrack.y}; // hold: show here and keep it (a tap hides it)
         }
         setTimeout(applyPin,0);requestAnimationFrame(applyPin); // the library clears the crosshair after this handler: re-apply it
       },{passive:true});
@@ -16712,8 +16722,8 @@ function expiryEvents(sym){
       })();
 
       // ── Crosshair ────────────────────────────────────────────────
-      // Touch: press-and-hold SHOWS the crosshair and it stays after you lift. While it is shown it follows your
-      // finger (also while you pan) and stays where you lift. Press-and-hold again without moving HIDES it. (The library clears the crosshair on every touch
+      // Touch: press-and-hold SHOWS the crosshair and it stays after you lift. While it is shown the chart is LOCKED (no pan): one finger
+      // moves only the crosshair, pinch still zooms, the axes still scale. A tap HIDES it and unlocks. (The library clears the crosshair on every touch
       // end from a document-level handler, so the shown crosshair is re-applied right after it.)
       // Mouse: it follows the pointer as usual; click hides / shows the lines (double-click recenter = no change).
       (function(){
@@ -16818,7 +16828,23 @@ function expiryEvents(sym){
           }catch(e){_dbg(e);}
           placeChip();
         }
-        // While the crosshair is shown, it follows the finger (also while you pan) and stays where you lift.
+        function hidePin(){
+          pin=null;touching=false;
+          try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}
+          xhLbl.style.display="none";
+          applyPin(); // no pin: hides the chip and the RSI-lane crosshair
+        }
+        // plot area = the chart minus the price axis (right) and the time axis (bottom): those stay free to drag-scale while the crosshair is shown
+        function inPlot(cx,cy){try{var r=chartDiv.getBoundingClientRect(),pw=chart.priceScale("right").width()||0,th=chart.timeScale().height()||0;return cx-r.left<r.width-pw&&cy-r.top<r.height-th;}catch(e){_dbg(e);return false;}}
+        // Crosshair shown = chart locked (like TradingView): a one-finger touch on the plot never reaches the library, so it can't pan / scroll;
+        // the crosshair follows the finger instead. A second finger is let through, so pinch-zoom still works.
+        chartDiv.addEventListener("touchstart",function(e){
+          if(!pin||window._xhairOff||chartDiv._rayTouch||!e.touches||e.touches.length!==1) return;
+          var t=e.touches[0],tg=e.target;
+          if(!tg||!tg.closest||tg.closest("button,.zoom-bar")||!tg.closest(".tv-lightweight-charts")||!inPlot(t.clientX,t.clientY)) return;
+          e.preventDefault();e.stopPropagation(); // preventDefault also stops the emulated mouse events that would move the library's crosshair to the tap
+        },{capture:true,passive:false});
+        // While the crosshair is shown, it follows the finger and stays where you lift.
         function followFinger(){
           raf=0;
           if(!touching||multi||!pin) return;
@@ -16856,7 +16882,7 @@ function expiryEvents(sym){
           if(!e.isPrimary||(e.target.closest&&e.target.closest("button"))){dn=null;return;}
           dn={x:e.clientX,y:e.clientY,t:performance.now(),touch:e.pointerType!=="mouse"};
           tracked=false;trackStart=null;lastTrack=null;
-          if(dn.touch&&pin){touching=true;queueFollow(e);}
+          if(dn.touch&&pin&&inPlot(e.clientX,e.clientY)){touching=true;queueFollow(e);}
         },{capture:true,passive:true});
         chartDiv.addEventListener("pointermove",function(e){
           if(touching&&e.isPrimary&&e.pointerType!=="mouse") queueFollow(e);
@@ -16866,6 +16892,7 @@ function expiryEvents(sym){
           var wasMulti=multi;
           if(down===0) multi=false;
           if(e.pointerType!=="mouse") touching=false;
+          if(dn&&dn.touch&&pin&&!wasMulti&&!window._xhairOff&&!chartDiv._rayTouch&&!chartDiv._rayClick&&inPlot(dn.x,dn.y)&&performance.now()-dn.t<350&&Math.hypot(e.clientX-dn.x,e.clientY-dn.y)<10){hidePin();dn=null;return;} // tap while the crosshair is shown: hide it (chart unlocks)
           if(!dn||wasMulti||dn.touch||chartDiv._rayClick) return;
           // mouse click = hide / show the lines
           var d=dn;dn=null;
@@ -16880,9 +16907,7 @@ function expiryEvents(sym){
           if(e.touches&&e.touches.length) return; // another finger is still down
           var d=dn;dn=null;
           if(d&&d.touch&&tracked&&lastTrack&&!multi){
-            var moved=Math.abs(lastTrack.x-trackStart.x)>6||Math.abs(lastTrack.y-trackStart.y)>6;
-            if(pin&&!moved) pin=null;                                  // hold again without moving: hide
-            else pin={x:lastTrack.x,y:lastTrack.y};                    // hold: show here and keep it
+            pin={x:lastTrack.x,y:lastTrack.y};                         // hold: show here and keep it (a tap hides it)
           }
           // The library clears the crosshair after this handler, so re-apply it (now+0ms and next frame).
           setTimeout(applyPin,0);
