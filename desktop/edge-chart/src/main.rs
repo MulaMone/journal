@@ -1227,7 +1227,13 @@ fn send_cmd(shared: Arc<Mutex<Shared>>, ctx: egui::Context, path: String) {
         let (ok, msg) = match rq.call() {
             Ok(r) => {
                 let v = r.into_json::<serde_json::Value>().unwrap_or_default();
-                (v["ok"].as_bool().unwrap_or(false), v["err"].as_str().unwrap_or("NinjaTrader did not answer").to_string())
+                if path.starts_with("/reverse") && v["ok"].as_bool() == Some(true) && v["rev"].as_bool() == Some(false) {
+                    // EdgeFeed cancelled the stop and target first; if NinjaTrader then refused the reverse it puts them back and says so
+                    let m = if v["restored"].as_bool() == Some(true) { "NinjaTrader refused the reverse (margin?). Your old stop and target were put back" } else { "Reverse not confirmed: check NinjaTrader (the old stop and target were cancelled)" };
+                    (false, m.to_string())
+                } else {
+                    (v["ok"].as_bool().unwrap_or(false), v["err"].as_str().unwrap_or("NinjaTrader did not answer").to_string())
+                }
             }
             Err(ureq::Error::Status(_, r)) => {
                 let v = r.into_json::<serde_json::Value>().unwrap_or_default();
