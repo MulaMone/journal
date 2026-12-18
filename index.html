@@ -12437,7 +12437,7 @@ function rangeChartTab(){
           line(Math.max(0,x1),W,y,d.hi?"#c27095":"#12a594",2,[8,3,2,3]);
           if(cx!=null&&x1>0)line(Math.max(0,cx-4),x1,y,d.hi?"#ffaaaa":"#96ffbe",3.5,[]);
         });
-        dimSp.forEach(function(d){var x0=ts.timeToCoordinate(d.a),x1=ts.timeToCoordinate(d.b),y=series.priceToCoordinate(d.v);if(x0==null||x1==null||y==null||x1<0||x0>W)return;line(x0,x1,y,d.c,2,[6,4]);});
+        dimSp.forEach(function(d){var x0=ts.timeToCoordinate(d.a),x1=ts.timeToCoordinate(d.b),y=series.priceToCoordinate(d.v);if(x0==null||x1==null||y==null||x1<0||x0>W)return;line(x0,x1,y,d.c,1,[6,4]);});
         starTop.forEach(function(d){
           var x=ts.timeToCoordinate(d.t),y=series.priceToCoordinate(d.v);if(x==null||y==null||x<-16||x>W+16)return;
           y+=d.hi?-12:12;var c=d.hi?"#ff2a2a":"#1fe05a";
@@ -12480,7 +12480,7 @@ function rangeChartTab(){
     var sgAll=ntSignals(RB,e14,e50,0.125,1e9),sg=sgAll; // M / T trade signals: arrow on the trigger bar (every loaded bar). Stop lines: bright = newest bright T and M, out to the bar that hit its stop (to the newest bar while open), until the next bright one; dim = newest dim T and newest dim M (a new dim one of the same type replaces it), faded line out to the bar that hit its stop (to the newest bar while open), painted by the top-layer primitive. Any B removes the T / M lines pointing the other way. B line: reversal B only (opposite to the B before), at the far end of its candle, out to the bar that hit it, until the next reversal B; while unhit an opposite bright T / M removes it
     var brk=ntBreaks(RB,e14,e50,0.125),gone=function(g){return brk.some(function(b){return b.d===-g.d&&b.i>g.i;});};
     if(!OV.sp)OV.sp={T:null,M:null};
-    var spOpt=function(c){return {color:c,lineWidth:2,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}};};
+    var spOpt=function(c){return {color:c,lineWidth:1,lineStyle:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}};};
     var spData=function(g){return [{time:RB[g.i].time,value:g.stop},{time:RB[g.end].time,value:g.stop}];};
     ["T","M"].forEach(function(kd){ // stop line takes its marker's colour: T indigo, M purple
       if(!OV.sp[kd])OV.sp[kd]=chart.addLineSeries(spOpt(kd==="T"?"#5a4bff":"#c878ff"));
@@ -12528,10 +12528,10 @@ function rangeChartTab(){
     var sig=lvKey(gD)+"|"+lvKey(gW);
     if(sig!==lvS.sig){
       lvS.d.concat(lvS.w).forEach(function(x){try{chart.removeSeries(x.s);}catch(e){window._dbg&&_dbg(e);}});lvS.d=[];lvS.w=[];lvS.sig=sig;
-      [["w",gW,"PW",2],["d",gD,"PD",1]].forEach(function(t){
+      [["w",gW,"PW",1],["d",gD,"PD",1]].forEach(function(t){
         t[1].forEach(function(g,gi){
           if(gi===0&&false)return;
-          [["c","#b8c4d9",t[2]+"C"],["h","#00b862",t[2]+"H"],["l","#ff4444",t[2]+"L"]].forEach(function(fl){
+          (t[0]==="w"?[["c","#8a3ffc",t[2]+"C"],["h","#a3e635",t[2]+"H"],["l","#ff7a59",t[2]+"L"]]:[["c","#b8c4d9",t[2]+"C"],["h","#00b862",t[2]+"H"],["l","#ff4444",t[2]+"L"]]).forEach(function(fl){
             if(g[fl[0]]==null||!isFinite(g[fl[0]]))return;
             var cur=gi===t[1].length-1;
             var sr=chart.addLineSeries({color:fl[1],lineWidth:t[3],lineStyle:LightweightCharts.LineStyle.Dashed,title:cur?fl[2]:"",lastValueVisible:cur,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
