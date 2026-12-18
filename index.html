@@ -6057,32 +6057,32 @@ function settingsUI(host,onClose){
   body.appendChild(sectionLabel("RSI (D and W charts, with FVG on)"));
   (function(){
     function cfgSet(k,v){var c=rsiCfg();c[k]=v;ss("rsi_cfg",c);if(window._rsiRepaint) window._rsiRepaint();}
-    function row(label,desc,ctl){
-      var r=document.createElement("div");
-      r.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
-      var info=document.createElement("div");info.style.cssText="min-width:0;";
-      var l=document.createElement("div");l.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";l.textContent=label;info.appendChild(l);
-      if(desc){var d=document.createElement("div");d.style.cssText="font-size:10px;color:var(--text3);";d.textContent=desc;info.appendChild(d);}
-      ctl.style.flexShrink="0";r.appendChild(info);r.appendChild(ctl);return r;
+    var box=document.createElement("div");
+    box.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;align-items:center;";
+    function cell(label,tip,ctl){
+      var w=document.createElement("label");w.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text);min-width:0;";
+      if(tip) w.title=tip;
+      var l=document.createElement("span");l.textContent=label;w.appendChild(l);w.appendChild(ctl);box.appendChild(w);
     }
     function sel(opts,cur,on){
       var e=document.createElement("select");
-      e.style.cssText="background:var(--panel3);border:1px solid var(--border2);color:var(--text);font-family:'Courier New',monospace;font-size:11px;padding:5px 8px;border-radius:3px;";
+      e.style.cssText="background:var(--panel3);border:1px solid var(--border2);color:var(--text);font-family:'Courier New',monospace;font-size:11px;padding:3px 6px;border-radius:3px;";
       opts.forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];if(o[0]===cur) op.selected=true;e.appendChild(op);});
       e.onchange=function(){on(e.value);};return e;
     }
     function chk(cur,on){var c=document.createElement("input");c.type="checkbox";c.checked=cur;c.onchange=function(){on(c.checked);};return c;}
     var c=rsiCfg();
-    body.appendChild(row("RSI colors","Line and MA colors",sel(Object.keys(RSI_PRE).map(function(k){return [k,RSI_PRE[k].n];}),c.p,function(v){cfgSet("p",v);})));
-    body.appendChild(row("RSI scale","Auto fits the visible RSI like TradingView; Fixed is 0 to 100",sel([["auto","Auto"],["fixed","Fixed 0-100"]],c.sc,function(v){cfgSet("sc",v);})));
-    body.appendChild(row("50 line","Look of the middle line",sel([["subtle","Subtle"],["clear","Clear"],["bold","Bold"]],c.l50,function(v){cfgSet("l50",v);})));
-    body.appendChild(row("MA line","14-bar average of the RSI",chk(c.ma,function(v){cfgSet("ma",v);})));
-    body.appendChild(row("30-70 band","Tinted band between the levels",chk(c.band,function(v){cfgSet("band",v);})));
-    body.appendChild(row("Green above 70, red below 30","Off: red above 70, green below 30",chk(c.flip,function(v){cfgSet("flip",v);})));
-    body.appendChild(row("Fade the shade","Strong at the extreme, fading toward the level",chk(c.fade,function(v){cfgSet("fade",v);})));
-    var rg=document.createElement("input");rg.type="range";rg.min="10";rg.max="90";rg.step="5";rg.value=String(c.sh);rg.style.width="120px";
+    cell("Colors","Line and MA colors",sel(Object.keys(RSI_PRE).map(function(k){return [k,RSI_PRE[k].n];}),c.p,function(v){cfgSet("p",v);}));
+    cell("Scale","Auto fits the visible RSI like TradingView; Fixed is 0 to 100",sel([["auto","Auto"],["fixed","Fixed 0-100"]],c.sc,function(v){cfgSet("sc",v);}));
+    cell("50 line","Look of the middle line",sel([["subtle","Subtle"],["clear","Clear"],["bold","Bold"]],c.l50,function(v){cfgSet("l50",v);}));
+    var rg=document.createElement("input");rg.type="range";rg.min="10";rg.max="90";rg.step="5";rg.value=String(c.sh);rg.style.cssText="width:90px;";
     rg.oninput=function(){cfgSet("sh",parseInt(rg.value,10));};
-    body.appendChild(row("Shade strength","Overbought / oversold shade",rg));
+    cell("Shade","Overbought / oversold shade strength",rg);
+    cell("MA line","14-bar average of the RSI",chk(c.ma,function(v){cfgSet("ma",v);}));
+    cell("30-70 band","Tinted band between the levels",chk(c.band,function(v){cfgSet("band",v);}));
+    cell("Green above 70","On: green above 70, red below 30. Off: the other way round",chk(c.flip,function(v){cfgSet("flip",v);}));
+    cell("Fade","Shade is strongest at the extreme and fades toward the level",chk(c.fade,function(v){cfgSet("fade",v);}));
+    body.appendChild(box);
   })();
 
   // ── RISK ──
@@ -14219,7 +14219,7 @@ function chartTab(){
         //    (the same hook the ENTRY pane uses), so the crosshair, labels, rays and zoom buttons already stay above it. ──
         var rsiRepaint=null,rsiApply=null;
         if((tf==="1d"||tf==="1w")&&!entryPane) (function(){
-          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null;
+          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiPt=null;
           function rsiGet(){var n=candles.length,key=n+"|"+(n?candles[n-1].close:0);if(key!==rsiKey){rsiData=rsiCalc(candles);rsiKey=key;}return rsiData;}
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
@@ -14241,10 +14241,12 @@ function chartTab(){
             var v=rsiMap.hi-(py-rsiMap.pT-8)/(rsiMap.eh-16)*(rsiMap.hi-rsiMap.lo);
             return Math.max(0,Math.min(100,v));
           };
-          chart.subscribeCrosshairMove(function(pm){ // the title shows the values of the bar under the pointer, like TradingView
-            var nh=null;
-            if(showFvg&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff) nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));
-            if(nh!==rsiHov){rsiHov=nh;if(rsiRepaint) rsiRepaint();}
+          chart.subscribeCrosshairMove(function(pm){ // title values + crosshair lines inside the lane (the lane paints over the library's lines)
+            var nh=null,np=null;
+            if(showFvg&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff){nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));np=pm.point;}
+            var chg=nh!==rsiHov||(np&&rsiPt?(np.x!==rsiPt.x||np.y!==rsiPt.y):np!==rsiPt);
+            rsiHov=nh;rsiPt=np?{x:np.x,y:np.y}:null;
+            if(chg&&rsiRepaint) rsiRepaint();
           });
           series.attachPrimitive({
             attached:function(param){rsiRepaint=param.requestUpdate;},
@@ -14297,6 +14299,11 @@ function chartTab(){
                   var stroke=function(pts,col,w){if(pts.length<2) return;x.strokeStyle=col;x.lineWidth=w;x.lineJoin="round";x.beginPath();pts.forEach(function(q,k){if(k) x.lineTo(q[0],q[1]);else x.moveTo(q[0],q[1]);});x.stroke();};
                   if(C.ma) stroke(pm,P.ma,1.5);
                   stroke(pr,P.line,1.8);
+                  // crosshair inside the lane: vertical line always, horizontal line when the pointer is over the lane
+                  if(rsiPt&&!window._xhairOff){x.save();x.beginPath();x.rect(0,pT,W,eh);x.clip();x.strokeStyle="rgba(143,163,199,0.85)";x.lineWidth=1;x.setLineDash([4,4]);x.beginPath();
+                    x.moveTo(Math.round(rsiPt.x)+0.5,pT);x.lineTo(Math.round(rsiPt.x)+0.5,pB);
+                    if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
+                    x.stroke();x.restore();}
                   // value chips + title
                   var rv=d.r[n-1],mv=d.m[n-1];
                   if(rv!=null){
