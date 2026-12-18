@@ -3002,7 +3002,7 @@ fn rsi_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: usi
     let hh = hov.map_or(cs.len() - 1, |i| i.clamp(start, cs.len() - 1)); // the title shows the bar under the pointer, else the newest
     if let Some(tr) = rv[hh - start] {
         let tm = mv[hh - start];
-        let (t1, t2) = ("RSI 14  ".to_string(), format!("{:.2}  ", tr));
+        let (t1, t2) = (String::new(), format!("{:.2}  ", tr));
         let t3 = tm.map(|v| format!("{:.2}", v)).unwrap_or_default();
         let (w1, w2, w3) = (text_w(painter, &t1, &small), text_w(painter, &t2, &small), text_w(painter, &t3, &small));
         let ty = r.top() + 11.0;
