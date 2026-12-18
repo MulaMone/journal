@@ -6065,7 +6065,7 @@ function settingsUI(host,onClose){
   body.appendChild(toggleRow("Opening Bell 9:30 ET","Rings the bell at the stock market open (weekdays, not holidays) while Edge is open","edge_bell930",true));
 
   // ── RSI (daily / weekly chart, with the FVG button on) ──
-  body.appendChild(sectionLabel("RSI (D and W charts, with FVG on)"));
+  body.appendChild(sectionLabel("RSI (D, W and 1k charts, with FVG on)"));
   (function(){
     function cfgSet(k,v){var c=rsiCfg();c[k]=v;ss("rsi_cfg",c);if(window._rsiRepaint) window._rsiRepaint();}
     var box=document.createElement("div");
@@ -11660,6 +11660,7 @@ function rangeChartTab(){
 
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.range_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=false,lvS={d:[],w:[],sig:""};
+  var rsiRepaint=null,rsiApply=null,rsiH=0;
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
   var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,ntGoneAt=0,cloudRows=[];
@@ -11947,6 +11948,121 @@ function rangeChartTab(){
       updateAllViews:function(){}
     });
   }
+  function rsiAttach(){ // RSI 14 lane under the 1k candles while FVG is on (same lane, settings and colors as the D / W charts)
+          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiPt=null;
+          function rsiGet(){var n=RB.length,key=n+"|"+(n?RB[n-1].close:0);if(key!==rsiKey){rsiData=rsiCalc(RB);rsiData.dv=rsiDiv(RB,rsiData.r);rsiKey=key;}return rsiData;}
+          rsiApply=function(){
+            var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
+            if(!(ph>0)) return;
+            var eh=(showFvg&&RB.length>2*14)?Math.round(ph*0.27):0;
+            if(eh!==lastEh||ph!==lastPh){
+              lastEh=eh;lastPh=ph;rsiH=eh;chartDiv._entryH=eh;
+              series.priceScale().applyOptions({scaleMargins:eh?{top:0.08,bottom:eh/ph+0.04}:{top:0.2,bottom:0.1}});
+            }
+            chartDiv.querySelectorAll(".zoom-bar").forEach(function(b){ // every call: the zoom bar is only added after the first ovRefresh
+              if(b.dataset.rb0===undefined) b.dataset.rb0=b.style.bottom;
+              var bt=rsiH?(th+rsiH+8)+"px":b.dataset.rb0;if(b.style.bottom!==bt) b.style.bottom=bt;
+            });
+            if(rsiRepaint) rsiRepaint();
+          };
+          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};
+          chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label)
+            if(!rsiMap||!showFvg||!rsiH) return null;
+            var v=rsiMap.hi-(py-rsiMap.pT-8)/(rsiMap.eh-16)*(rsiMap.hi-rsiMap.lo);
+            return Math.max(0,Math.min(100,v));
+          };
+          chart.subscribeCrosshairMove(function(pm){ // title values + crosshair lines inside the lane (the lane paints over the library's lines)
+            var nh=null,np=null;
+            if(showFvg&&rsiH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff){nh=Math.max(0,Math.min(RB.length-1,Math.round(pm.logical)));np=pm.point;}
+            var chg=nh!==rsiHov||(np&&rsiPt?(np.x!==rsiPt.x||np.y!==rsiPt.y):np!==rsiPt);
+            rsiHov=nh;rsiPt=np?{x:np.x,y:np.y}:null;
+            if(chg&&rsiRepaint) rsiRepaint();
+          });
+          series.attachPrimitive({
+            attached:function(param){rsiRepaint=param.requestUpdate;},
+            detached:function(){rsiRepaint=null;if(window._rsiRepaint) window._rsiRepaint=null;},
+            paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
+              if(!showFvg||!rsiH) return;
+              target.useMediaCoordinateSpace(function(scope){
+                try{
+                  var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=rsiH,pT=H-eh,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=RB.length;
+                  if(eh<30||H<80||!n) return;
+                  var lr=ts.getVisibleLogicalRange();if(!lr) return;
+                  var i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i;
+                  var lo=0,hi=100;
+                  if(C.sc!=="fixed"){ // fit the visible RSI (always keeping 30 and 70 in view), like TradingView's auto scale
+                    lo=30;hi=70;
+                    for(i=i0;i<=i1;i++){if(d.r[i]!=null){if(d.r[i]<lo) lo=d.r[i];if(d.r[i]>hi) hi=d.r[i];}if(C.ma&&d.m[i]!=null){if(d.m[i]<lo) lo=d.m[i];if(d.m[i]>hi) hi=d.m[i];}}
+                    var pd=(hi-lo)*0.06;lo=Math.max(0,lo-pd);hi=Math.min(100,hi+pd);
+                  }
+                  rsiMap={pT:pT,eh:eh,lo:lo,hi:hi};
+                  var Yr=function(v){return pT+8+(hi-v)/(hi-lo)*(eh-16);};
+                  var line=function(arr){var o=[],px;for(i=i0;i<=i1;i++){if(arr[i]==null) continue;px=ts.timeToCoordinate(RB[i].time);if(px==null) continue;o.push([px,Yr(arr[i])]);}return o;};
+                  var pr=line(d.r),pm=C.ma?line(d.m):[];
+                  x.save();
+                  x.fillStyle="#030a14";x.fillRect(0,pT,W,eh);
+                  x.strokeStyle="#2a4a86";x.lineWidth=1;x.beginPath();x.moveTo(0,pT+.5);x.lineTo(W,pT+.5);x.stroke();
+                  x.beginPath();x.rect(0,pT+1,W,eh-1);x.clip();
+                  if(C.band){x.fillStyle="rgba("+P.band+",0.10)";x.fillRect(0,Yr(70),W,Yr(30)-Yr(70));}
+                  var L50={subtle:[[1,4],"rgba(143,163,199,0.35)",1,"#8fa3c7",false],clear:[[6,3],"rgba(232,240,255,0.7)",1,"#e8f0ff",false],bold:[[],"rgba(232,240,255,0.9)",1.5,"#e8f0ff",true]}[C.l50];
+                  x.font="10px 'Courier New',monospace";x.textBaseline="middle";x.textAlign="left";
+                  [[70,[5,4],"rgba(143,163,199,0.75)",1,"#8fa3c7",false],[50,L50[0],L50[1],L50[2],L50[3],L50[4]],[30,[5,4],"rgba(143,163,199,0.75)",1,"#8fa3c7",false]].forEach(function(l){
+                    var yy=Math.round(Yr(l[0]))+.5;
+                    x.strokeStyle=l[2];x.lineWidth=l[3];x.setLineDash(l[1]);x.beginPath();x.moveTo(0,yy);x.lineTo(W,yy);x.stroke();x.setLineDash([]);x.lineWidth=1;
+                    x.fillStyle=l[5]?"#2a4a86":"rgba(3,10,20,0.9)";x.fillRect(2,yy-7,20,14);
+                    x.fillStyle=l[4];x.fillText(String(l[0]),5,yy);
+                  });
+                  // overbought / oversold shade: strongest at the extreme, fading toward the 70 / 30 line
+                  if(pr.length>1){
+                    var GN="0,230,118",RD="255,68,68",obc=C.flip?GN:RD,osc=C.flip?RD:GN,sh=C.sh/100;
+                    [[70,0,obc],[30,1,osc]].forEach(function(b){
+                      x.save();x.beginPath();
+                      if(b[1]) x.rect(0,Yr(30),W,pB-Yr(30)); else x.rect(0,pT,W,Yr(70)-pT);
+                      x.clip();x.beginPath();x.moveTo(pr[0][0],b[1]?pT:pB);
+                      pr.forEach(function(q){x.lineTo(q[0],q[1]);});
+                      x.lineTo(pr[pr.length-1][0],b[1]?pT:pB);x.closePath();
+                      if(C.fade){var g=x.createLinearGradient(0,Yr(b[1]?30:70),0,Yr(b[1]?5:95));g.addColorStop(0,"rgba("+b[2]+","+(sh*0.06)+")");g.addColorStop(1,"rgba("+b[2]+","+sh+")");x.fillStyle=g;}
+                      else x.fillStyle="rgba("+b[2]+","+(sh*0.7)+")";
+                      x.fill();x.restore();
+                    });
+                  }
+                  var stroke=function(pts,col,w){if(pts.length<2) return;x.strokeStyle=col;x.lineWidth=w;x.lineJoin="round";x.beginPath();pts.forEach(function(q,k){if(k) x.lineTo(q[0],q[1]);else x.moveTo(q[0],q[1]);});x.stroke();};
+                  if(C.ma) stroke(pm,P.ma,1.5);
+                  stroke(pr,P.line,1.8);
+                  if(C.dv&&d.dv){ // Bull / Bear divergence signals: a line joining the two pivots and a label on the later one
+                    d.dv.forEach(function(s){
+                      if(s.b<i0||s.a>i1) return;
+                      var xa=ts.timeToCoordinate(RB[s.a].time),xb=ts.timeToCoordinate(RB[s.b].time);
+                      if(xa==null||xb==null) return;
+                      var bear=s.k==="bear",col=bear?"#ff3b3b":"#00c853",yb=Yr(d.r[s.b]),ly=bear?Math.max(pT+10,yb-14):Math.min(pB-10,yb+14);
+                      x.strokeStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(xa,Yr(d.r[s.a]));x.lineTo(xb,yb);x.stroke();
+                      x.font="bold 10px 'Courier New',monospace";x.textAlign="center";x.textBaseline="middle";
+                      x.fillStyle=col;x.fillRect(xb-17,ly-7,34,14);x.fillStyle="#ffffff";x.fillText(bear?"Bear":"Bull",xb,ly);
+                    });
+                    x.textAlign="left";
+                  }
+                  // crosshair inside the lane: vertical line always, horizontal line when the pointer is over the lane
+                  if(rsiPt&&!window._xhairOff){x.save();x.beginPath();x.rect(0,pT,W,eh);x.clip();x.strokeStyle="rgba(143,163,199,0.85)";x.lineWidth=1;x.setLineDash([4,4]);x.beginPath();
+                    x.moveTo(Math.round(rsiPt.x)+0.5,pT);x.lineTo(Math.round(rsiPt.x)+0.5,pB);
+                    if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
+                    x.stroke();x.restore();}
+                  // title (the RSI and MA values follow the hovered bar)
+                  var hh=rsiHov!=null?Math.min(rsiHov,n-1):n-1,tv=d.r[hh],tm=d.m[hh];
+                  if(tv!=null){
+                    x.font="bold 10px 'Courier New',monospace";x.textAlign="left";
+                    var t1="RSI 14  ",t2=tv.toFixed(2)+"  ",t3=(C.ma&&tm!=null)?tm.toFixed(2):"",w1=x.measureText(t1).width,w2=x.measureText(t2).width,w3=x.measureText(t3).width;
+                    x.fillStyle="rgba(4,13,26,0.75)";x.fillRect(28,pT+4,w1+w2+w3+8,14);
+                    x.fillStyle="#8fa3c7";x.fillText(t1,32,pT+11);x.fillStyle=P.line;x.fillText(t2,32+w1,pT+11);x.fillStyle=P.ma;x.fillText(t3,32+w1+w2,pT+11);
+                  }
+                  x.restore();
+                }catch(e){window._dbg&&_dbg(e);}
+              });
+            }};}}];},
+            updateAllViews:function(){}
+          });
+          var _rq=0;if(typeof ResizeObserver!=="undefined"){try{new ResizeObserver(function(){if(_rq) return;_rq=requestAnimationFrame(function(){_rq=0;try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});}).observe(chartDiv);}catch(e){window._dbg&&_dbg(e);}}
+          requestAnimationFrame(function(){try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});
+  }
   var ACC=(function(){try{return (getComputedStyle(document.documentElement).getPropertyValue("--accent")||"").trim()||"#2ec4b6";}catch(e){window._dbg&&_dbg(e);return "#2ec4b6";}})();
   function sessAttach(){
     series.attachPrimitive({
@@ -11978,7 +12094,7 @@ function rangeChartTab(){
     });
   }
   function ovInit(){
-    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#7e22ce",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};laneAttach();fvgAttach();emaFwdAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
+    if(is1k){OV={e14:chart.addLineSeries({color:"#ffffff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),e50:chart.addLineSeries({color:"#7e22ce",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),hi:[],lo:[],rc:[],tg:{},last:{},pl:{}};laneAttach();fvgAttach();emaFwdAttach();rsiAttach();ovRounds(1250,5000);return;} // 1000 pt: a level every 1,250
     fvgAttach();sessAttach();
     OV={e28:chart.addLineSeries({color:"#ffb020",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}), // the 14 is not drawn any more (still worked out below for the T / M / B bright-dim trend); the 28 is drawn in the 14's colour
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
@@ -12251,7 +12367,7 @@ function rangeChartTab(){
   function ovRefresh(){
     if(!chart||!RB.length)return;
     if(!OV)ovInit();
-    if(is1k){[["e14",13],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===13?"#ffffff":"#7e22ce",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();return;} // drawn from the first bar, as NinjaTrader does
+    if(is1k){[["e14",13],["e50",50]].forEach(function(e){var v=null;OV[e[0]].setData(RB.map(function(c){v=v===null?c.close:v+(c.close-v)*2/(e[1]+1);return {time:c.time,value:v};}));var px=Math.round(v*4)/4;if(OV.pl[e[0]])OV.pl[e[0]].applyOptions({price:px});else OV.pl[e[0]]=series.createPriceLine({price:px,color:e[1]===13?"#ffffff":"#7e22ce",lineWidth:1,lineVisible:false,axisLabelVisible:true,title:""});});swing1k();fvgCalc();if(fvgRepaint)fvgRepaint();if(rsiApply)rsiApply();return;} // drawn from the first bar, as NinjaTrader does
     k1Calc();
     var n=RB.length,cl=RB.map(function(c){return c.close;}),e14=emaOf(cl,14),e28=emaOf(cl,28),e50=emaOf(cl,50),e8=emaOf(cl,8),d28=[],d50=[],d8=[],i; // e14 stays: the T / M / B trend filter reads it
     for(i=0;i<n;i++){
@@ -12450,7 +12566,7 @@ function rangeChartTab(){
     sty();xb.addEventListener("click",function(){swingExt=!swingExt;State.range_swing_ext=swingExt;sty();ovRefresh();});
     var fb=h("button",{className:"btn"});fb.textContent="FVG";fb.title="Show open 3-candle fair value gaps";
     function sty2(){fb.style.cssText=bs+(showFvg?"border-color:#ff2bd6;color:#ff2bd6;background:#ff2bd618;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
-    sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State.range_fvg=showFvg;sty2();if(fvgRepaint)fvgRepaint();});
+    sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State.range_fvg=showFvg;sty2();if(fvgRepaint)fvgRepaint();if(rsiApply)rsiApply();});
     var kb=h("button",{className:"btn"});kb.textContent="1K";
     function sty4(){kb.title=k1LvOn()?"Hide the previous 1k candle high / mid / low":"Show the previous 1k candle high / mid / low";kb.style.cssText="padding:6px 8px;font-size:11px;font-weight:700;touch-action:manipulation;"+(k1LvOn()?"border-color:#c4b5fd;color:#c4b5fd;background:#c4b5fd1f;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty4();kb.addEventListener("click",function(){try{localStorage.setItem("edge_k1_lv",k1LvOn()?"0":"1");}catch(e){_dbg(e);}sty4();if(k1LvRepaint)k1LvRepaint();syncToCloud();});
@@ -12514,6 +12630,11 @@ function rangeChartTab(){
       }
       chart.subscribeCrosshairMove(function(pm){
         if(window._xhairOff||!pm||!pm.point||pm.point.y==null){lbl.style.display="none";return;}
+        if(rsiH&&pm.point.y>chartDiv.clientHeight-chart.timeScale().height()-rsiH){ // over the RSI lane: show the RSI value there
+          var rvx=chartDiv._rsiValAt?chartDiv._rsiValAt(pm.point.y):null;
+          if(rvx==null){lbl.style.display="none";return;}
+          lbl.textContent=rvx.toFixed(2);var w0=chart.priceScale("right").width();if(w0)lbl.style.width=w0+"px";lbl.style.top=pm.point.y+"px";lbl.style.display="";return;
+        }
         var pr=series.coordinateToPrice(pm.point.y);if(pr==null){lbl.style.display="none";return;}
         lbl.textContent=fmtP(pr);var w=chart.priceScale("right").width();if(w)lbl.style.width=w+"px";lbl.style.top=pm.point.y+"px";lbl.style.display="";
       });
