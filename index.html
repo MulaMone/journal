@@ -15052,8 +15052,8 @@ function expiryEvents(sym){
                     var tw=Math.ceil(cx.measureText(p.l).width)+16,bx=p.x+6;
                     if(bx+tw>W-4) bx=p.x-6-tw;
                     if(bx>lastR+4||bx+tw<p.x){
-                      cx.fillStyle="#0a1424";cx.fillRect(bx,8,tw,22);cx.lineWidth=1;cx.strokeStyle=p.c;cx.strokeRect(bx+0.5,8.5,tw-1,21);
-                      cx.fillStyle=p.c==="#ff4d4d"?"#ff8a8a":"#ebcb9c";cx.textAlign="left";cx.fillText(p.l,bx+8,19);
+                      cx.globalAlpha=1;cx.fillStyle="#0a1424";cx.fillRect(bx,8,tw,22);cx.globalAlpha=0.5;cx.lineWidth=1;cx.strokeStyle=p.c;cx.strokeRect(bx+0.5,8.5,tw-1,21);
+                      cx.fillStyle=p.c==="#ff4d4d"?"#ff8a8a":"#ebcb9c";cx.textAlign="left";cx.fillText(p.l,bx+8,19);cx.globalAlpha=1;
                       if(bx>p.x) lastR=bx+tw;
                     }
                   });
