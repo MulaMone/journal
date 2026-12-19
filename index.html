@@ -13332,7 +13332,7 @@ function chartTab(){
     pivBtn.title=intraday?"Show / hide the weekly, monthly and quarterly pivots (tagged W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
       var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
-      pivBtn.style.cssText=bs+(showPiv?"border-color:#00d4d4;color:#00d4d4;background:#00d4d418;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
+      pivBtn.style.cssText=bs+(showPiv?"border-color:#cc5500;color:#cc5500;background:#cc550018;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
     };
     stylePiv();
     pivBtn.addEventListener("click",function(){
@@ -15698,7 +15698,7 @@ function expiryEvents(sym){
           :wantQ
           ?function(c){return qOf(c.time+anchorShift+2*86400);} // weekly bar -> quarter, same rule as the PQ lines (a bar straddling a boundary counts where most of it sits)
           :function(c){return Math.floor((Math.floor(dayT(c)/86400)+3)/7);}; // Monday-start trading week, same split as the PWC lines
-        var PIVC=[["R3","#ff4444",1],["R2","#ff4444",0],["R1","#ff4444",0],["P","#00d4d4",0],["S1","#00e676",0],["S2","#00e676",0],["S3","#00e676",1]];
+        var PIVC=[["R3","#ff4444",1],["R2","#ff4444",0],["R1","#ff4444",0],["P","#cc5500",0],["S1","#00e676",0],["S2","#00e676",0],["S3","#00e676",1]];
         var AHEAD=10; // bars the lines run past the newest candle
         var pivL=null,startIdx=0,dsQ=null,curQK=null; // dsQ / curQK: weekly chart only (daily bars + the current quarter, for the R2 / S2 touch test)
         function levelsOf(h,l,c){var p=(h+l+c)/3;return {R3:h+2*(p-l),R2:p+(h-l),R1:2*p-l,P:p,S1:2*p-h,S2:p-(h-l),S3:l-2*(h-p)};}
@@ -15847,7 +15847,7 @@ function expiryEvents(sym){
             var set={keyFn:keyFn,ck:ck,hit:false,r2:P+rg,s2:P-rg};
             pivSets.push(set);
             [["R3",H+2*(P-Lw),1],["R2",P+rg,0],["R1",2*P-Lw,0],["P",P,0],["S1",2*P-H,0],["S2",P-rg,0],["S3",Lw-2*(H-P),1]].forEach(function(r){
-              var n=r[0],col=n==="P"?"#00d4d4":n[0]==="R"?"#ff4444":"#00e676";
+              var n=r[0],col=n==="P"?"#cc5500":n[0]==="R"?"#ff4444":"#00e676";
               lv.push({rank:rank,k:pre+" "+n,price:r[1],col:col,piv:true,x3:!!r[2],set:set,w:n==="P"?2:1});
             });
           }
