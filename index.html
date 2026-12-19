@@ -2434,7 +2434,7 @@ function tfbPaint(){
     }
     h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);"><span style="width:26px;font-size:13px;font-weight:700;">'+k+'</span><span style="flex:1;font-size:10px;color:var(--text3);line-height:1.5;">'+mid+'</span>'+chip+'</div>';
   });
-  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'Swing '+TFB_SW["D"]+' (1K '+TFB_SW["1K"]+') \u00b7 RSI 14':'synced')+'</span></div>';
+  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'':'synced')+'</span></div>';
   el.innerHTML=h;
   el.querySelector("#tfb-x").onclick=tfbClose;
   el.querySelectorAll("[data-m]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.mode=d.getAttribute("data-m");tfbSet(c);if(c.mode==="auto")tfbRefresh();tfbPaint();};});
