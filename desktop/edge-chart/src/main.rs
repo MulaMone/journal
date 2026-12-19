@@ -3220,7 +3220,7 @@ fn intraday_pivots(ds: &[Candle], cs: &[Candle], cur_e: i64, anchor: i64, utc: b
             if x3 && !hit {
                 continue;
             }
-            let col = if n == "P" { 0xcc5500 } else if n.starts_with('R') { 0xff4444 } else { 0x00e676 };
+            let col = if n == "P" { 0x00d4d4 } else if n.starts_with('R') { 0xff4444 } else { 0x00e676 };
             out.push(Lv { rank, k: format!("{pre} {n}"), price: v, col, piv: true, w: if n == "P" { 2.0 } else { 1.0 } });
         }
     }
@@ -6404,7 +6404,7 @@ impl eframe::App for App {
                         }
                         pv.push(("R2", r2, red, 1.0));
                         pv.push(("R1", r1, red, 1.0));
-                        pv.push(("P", p, 0xcc5500, 2.0)); // burnt orange: not one of the round-number colours
+                        pv.push(("P", p, 0x00d4d4, 2.0));
                         pv.push(("S1", s1, grn, 1.0));
                         pv.push(("S2", s2, grn, 1.0));
                         if hit {
