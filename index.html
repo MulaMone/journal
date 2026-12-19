@@ -2412,7 +2412,7 @@ function tfbPlace(){
 function tfbPaint(){
   var el=TFB_ST.el;if(!el||!TFB_ST.open) return;
   var cfg=tfbCfg(),auto=cfg.mode==="auto",C={b:"#00e676",r:"#ff4444",n:"#ffab00"},L={b:"BULL",r:"BEAR",n:"NEUT"},cnt={b:0,r:0,n:0};
-  var h='<div id="tfb-hd" title="Drag to move" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;cursor:grab;touch-action:none;user-select:none;"><span>\u22ee\u22ee TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;padding:0 4px;">\u00d7</span></div>'
+  var h='<div id="tfb-hd" title="Drag to move" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;cursor:grab;touch-action:none;user-select:none;"><span>\u22ee\u22ee TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;'+(typeof isMobile==="function"&&isMobile()?"font-size:24px;padding:10px 12px;margin:-14px -8px;":"padding:0 4px;")+'">\u00d7</span></div>'
    +'<div style="display:flex;background:var(--bg2);border:1px solid var(--border);border-radius:3px;margin-bottom:8px;">'
    +["auto","manual"].map(function(m){var on=cfg.mode===m;return '<div data-m="'+m+'" style="flex:1;text-align:center;font-size:11px;letter-spacing:1px;padding:6px 0;cursor:pointer;'+(on?'background:var(--panel3);color:var(--accent);font-weight:700;':'color:var(--text3);')+'">'+m.toUpperCase()+'</div>';}).join("")+'</div>';
   TFB_TFS.forEach(function(k){
@@ -2450,7 +2450,13 @@ function tfbToggle(anchor){
   var el=document.createElement("div");el.id="tfb-panel";
   el.style.cssText="position:fixed;z-index:400;width:320px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:10px;font-family:'Courier New',monospace;color:var(--text);";
   document.body.appendChild(el);TFB_ST.el=el;
-  el.addEventListener("pointerdown",function(e){var hd=e.target.closest&&e.target.closest("#tfb-hd");if(!hd||e.target.id==="tfb-x"||e.button>0)return;var sx=e.clientX,sy=e.clientY,ox=TFB_ST.x,oy=TFB_ST.y;if(ox==null||oy==null)return;try{el.setPointerCapture(e.pointerId);}catch(_e){}function mv(ev){TFB_ST.moved=true;TFB_ST.x=ox+ev.clientX-sx;TFB_ST.y=oy+ev.clientY-sy;tfbPlace();}function up(){el.removeEventListener("pointermove",mv);el.removeEventListener("pointerup",up);el.removeEventListener("pointercancel",up);}el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);e.preventDefault();}); // drag by the header; closing resets it to the symbol icon
+  el.addEventListener("pointerdown",function(e){var mob=typeof isMobile==="function"&&isMobile(),hd=e.target.closest&&e.target.closest("#tfb-hd");if(e.button>0||(!mob&&(!hd||e.target.id==="tfb-x")))return;var sx=e.clientX,sy=e.clientY,ox=TFB_ST.x,oy=TFB_ST.y,go=!mob,id=e.pointerId;if(ox==null||oy==null)return;
+    if(go){try{el.setPointerCapture(id);}catch(_e){}e.preventDefault();}
+    function mv(ev){if(ev.pointerId!==id)return;if(!go){if(Math.abs(ev.clientX-sx)+Math.abs(ev.clientY-sy)<7)return;go=true;try{el.setPointerCapture(id);}catch(_e){}}TFB_ST.moved=true;TFB_ST.x=ox+ev.clientX-sx;TFB_ST.y=oy+ev.clientY-sy;tfbPlace();}
+    function up(ev){if(ev.pointerId!==id)return;if(go&&mob)TFB_ST.noClick=Date.now()+350;el.removeEventListener("pointermove",mv);el.removeEventListener("pointerup",up);el.removeEventListener("pointercancel",up);}
+    el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);}); // desktop: drag by the header; phone: drag from anywhere on the panel (after a few px, so taps still press buttons); closing resets it to the symbol icon
+  el.addEventListener("click",function(e){if(Date.now()<(TFB_ST.noClick||0)){e.stopPropagation();e.preventDefault();}},true); // the tap that ends a drag must not press a button
+  if(typeof isMobile==="function"&&isMobile()) el.style.touchAction="none";
   if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();if(tfbCfg().mode==="auto")tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
@@ -2459,7 +2465,8 @@ function tfbToggle(anchor){
 }
 function tfbHook(hd){ // call after the NQ chart title is built; the icon (or the whole title) opens the panel
   if(!hd) return;var a=hd.querySelector("[role=img]")||hd;
-  a.style.cursor="pointer";a.title="TF Bias (NQ)";a.onclick=function(e){e.stopPropagation();tfbToggle(a);};
+  a.style.cursor="pointer";a.style.touchAction="manipulation";a.title="TF Bias (NQ)";a.onclick=function(e){e.stopPropagation();tfbToggle(a);};
+  if(hd!==a&&typeof isMobile==="function"&&isMobile()){hd.style.cssText+=";cursor:pointer;touch-action:manipulation;display:inline-block;padding:12px 0;margin:-12px 0;";hd.onclick=function(e){e.stopPropagation();tfbToggle(a);};} // phone: the whole title opens it, with a taller touch area (padding and negative margin cancel, so the header keeps its size)
   if(TFB_ST.open){TFB_ST.anchor=a;TFB_ST.gone=0;var n=0;(function settle(){tfbPlace();if(++n<12&&TFB_ST.open&&TFB_ST.anchor===a)setTimeout(settle,80);})();}
 }
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&TFB_ST.open)tfbClose();});
