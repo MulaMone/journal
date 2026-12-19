@@ -13324,8 +13324,8 @@ function chartTab(){
     addPrevBtn(pwBtn);
   }
 
-  // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default and after every reload (kept only for the session in window._pivOn). Series are collected in pivSeries by the PIV block below.
-  var showPiv=window._pivOn===true,pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
+  // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default (ON by default in INTRADAY) and after every reload (kept only for the session in window._pivOn / window._pivOnI). Series are collected in pivSeries by the PIV block below.
+  var showPiv=intraday?window._pivOnI!==false:window._pivOn===true,pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
   if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||intraday)&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
     pivBtn.textContent="PIV";
@@ -13337,7 +13337,7 @@ function chartTab(){
     stylePiv();
     pivBtn.addEventListener("click",function(){
       showPiv=!showPiv;
-      window._pivOn=showPiv;
+      if(intraday)window._pivOnI=showPiv;else window._pivOn=showPiv;
       stylePiv();
       pivSeries.forEach(function(x){try{x.applyOptions({visible:showPiv&&(!x._x3||pivX3)});}catch(e){_dbg(e);}});
       if(pivRepaint)pivRepaint();
