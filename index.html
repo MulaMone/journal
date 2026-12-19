@@ -13211,7 +13211,7 @@ function chartTab(){
   // FVG toggle (3-candle fair value gaps) + prev/next open gap. Overlay on the chart, like "#".
   var showFvg=State.chart_show_fvg===true;
   var applyFvg=null,fvgLive=null;
-  var fvgBox=div();fvgBox.style.cssText="position:absolute;left:"+(useWheels?146:48)+"px;top:8px;z-index:6;display:flex;align-items:center;gap:4px;";
+  var fvgBox=div();fvgBox.style.cssText="position:absolute;left:"+(useWheels?146:(numBtnMobile?48:8))+"px;top:8px;z-index:6;display:flex;align-items:center;gap:4px;";
   var fvgBtn=h("button",{className:"btn"});
   fvgBtn.textContent="FVG";
   fvgBtn.title="Show open 3-candle fair value gaps";
@@ -13338,7 +13338,7 @@ function chartTab(){
       try{syncToCloud();}catch(e){_dbg(e);}
     });
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pivBtn.addEventListener(ev,function(e){e.stopPropagation();});});
-    if(tf==="1w"&&!useWheels){fvgBox.insertBefore(pivBtn,fvgBox.firstChild);fvgBox.style.left="8px";} // weekly desktop: first in the top-left row, in the slot the M button used to have
+    if(tf==="1w"&&!useWheels){fvgBox.insertBefore(pivBtn,fvgBox.firstChild);} // weekly desktop: first in the top-left row, in the slot the M button used to have
     else addPrevBtn(pivBtn);
   }
 
