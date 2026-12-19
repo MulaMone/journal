@@ -145,7 +145,7 @@ window._edgeLwcShim=function(){
   var cc=L0.createChart;
   L.createChart=function(el,o){
     o=Object.assign({},o);var wm=o.watermark;delete o.watermark;
-    o.layout=Object.assign({attributionLogo:false},o.layout||{});
+    o.layout=Object.assign({attributionLogo:false,panes:{separatorColor:"#1a3260",separatorHoverColor:"rgba(26,50,96,0.45)"}},o.layout||{});
     var c=cc.call(L0,el,o);
     (function(){var sc=c.subscribeCrosshairMove.bind(c),us=c.unsubscribeCrosshairMove.bind(c),mp=new Map();
       /* v5 gives point.y relative to the pane the pointer is in; the rest of Edge expects it relative to the chart, as in v4 */
