@@ -12077,7 +12077,8 @@ function rangeChartTab(){
                   }
                   // crosshair inside the lane: vertical line always, horizontal line when the pointer is over the lane
                   if(rsiPt&&!window._xhairOff){x.save();x.beginPath();x.rect(0,pT,W,eh);x.clip();x.strokeStyle="rgba(143,163,199,0.85)";x.lineWidth=1;x.setLineDash([4,4]);x.beginPath();
-                    x.moveTo(Math.round(rsiPt.x)+0.5,pT);x.lineTo(Math.round(rsiPt.x)+0.5,pB);
+                    var sx=rsiPt.x;if(rsiHov!=null){var scx=ts.timeToCoordinate(RB[Math.min(rsiHov,n-1)].time);if(scx!=null)sx=scx;} // snap to the bar like the chart crosshair
+                    x.moveTo(Math.round(sx)+0.5,pT);x.lineTo(Math.round(sx)+0.5,pB);
                     if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
                     x.stroke();x.restore();}
                   // title (the RSI and MA values follow the hovered bar)
@@ -14531,7 +14532,8 @@ function chartTab(){
                   }
                   // crosshair inside the lane: vertical line always, horizontal line when the pointer is over the lane
                   if(rsiPt&&!window._xhairOff){x.save();x.beginPath();x.rect(0,pT,W,eh);x.clip();x.strokeStyle="rgba(143,163,199,0.85)";x.lineWidth=1;x.setLineDash([4,4]);x.beginPath();
-                    x.moveTo(Math.round(rsiPt.x)+0.5,pT);x.lineTo(Math.round(rsiPt.x)+0.5,pB);
+                    var sx=rsiPt.x;if(rsiHov!=null){var scx=ts.timeToCoordinate(candles[Math.min(rsiHov,n-1)].time);if(scx!=null)sx=scx;} // snap to the bar like the chart crosshair
+                    x.moveTo(Math.round(sx)+0.5,pT);x.lineTo(Math.round(sx)+0.5,pB);
                     if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
                     x.stroke();x.restore();}
                   // title (the RSI and MA values follow the hovered bar)
@@ -23971,7 +23973,7 @@ initAutoSync();
 // when it actually changed — most polls previously re-fetched identical data. Playbook
 // images are a separate row/poll now — see pollCloudImages below.
 function pollCloud(){
-  if(document.hidden) return;
+  if(document.hidden&&!window._edgeDesktop) return; // desktop: the GPU chart may be the window in front, but the phone's cleared 1k icons must still arrive
   if(State.adding||State.editing||State.pb_adding||State.pb_editing!==undefined) return;
   if(_syncInFlight) return; // don't overwrite while upload is pending
   var currentId=getSyncId();
@@ -23988,6 +23990,19 @@ function pollCloud(){
   });
 }
 setInterval(pollCloud,10000);
+// Cleared 1k icons <-> the GPU chart. This used to run only while a web chart was open and visible, so a clear made on the phone (or on the GPU chart)
+// never crossed while the desktop web page sat behind the GPU window. Same exchange as the chart's k1DisLink: the newest clear (_ts) wins.
+var _k1gBusy=false;
+function k1GlobalLink(){
+  if(!window._edgeDesktop||_k1gBusy) return;
+  _k1gBusy=true;
+  var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);
+  fetch("http://127.0.0.1:7882/k1dis",{method:"POST",body:localStorage.getItem("edge_k1_dis")||"{}",cache:"no-store",signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("k1dis "+r.status);return r.json();}).then(function(g){
+    var cur={};try{cur=JSON.parse(localStorage.getItem("edge_k1_dis")||"{}")||{};}catch(e){}
+    if(g&&g._ts>(cur._ts||0)){try{localStorage.setItem("edge_k1_dis",JSON.stringify(g));}catch(e){window._dbg&&_dbg(e);}syncToCloud();}
+  }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);_k1gBusy=false;});
+}
+setInterval(k1GlobalLink,3000);setTimeout(k1GlobalLink,2500);
 // Catch up immediately when the tab becomes visible again, instead of waiting up to 10s
 function _resumeCatchUp(){ if(!document.hidden){ pollActiveAccount(); pollCloud(); } }
 document.addEventListener("visibilitychange",_resumeCatchUp);
