@@ -3892,10 +3892,10 @@ function alCloudSync(){
 setInterval(function(){if(!document.hidden&&alList().length)alCloudSync();},60000);
 setTimeout(alCloudSync,6000);
 // ── push: this device's subscription goes to the function; the function sends to every saved device ──
-function alFn(body){
+function alFn(body,quiet){
   return _edgeToken().then(function(tok){
     if(!tok) throw new Error("sign-in required");
-    return fetch(SUPA_URL+"/functions/v1/alert-push",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+tok},body:JSON.stringify(body)});
+    return fetch(SUPA_URL+"/functions/v1/alert-push",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+tok},body:JSON.stringify(body),_edgeQuiet:!!quiet});
   }).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||("push "+r.status));return j;});});
 }
 // only speaks up when the push service refused it (or nothing is saved); success stays silent
@@ -3928,7 +3928,7 @@ function alEnablePush(){
 setTimeout(function(){
   try{
     if(ls("push_on","")!=="1"||!("serviceWorker" in navigator)||Notification.permission!=="granted") return;
-    navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription();}).then(function(sub){if(sub)return alFn({action:"subscribe",sub:sub.toJSON(),ua:navigator.userAgent});}).catch(_dbg);
+    navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription();}).then(function(sub){if(!sub)return;var sb={action:"subscribe",sub:sub.toJSON(),ua:navigator.userAgent};return alFn(sb,true).catch(function(){return new Promise(function(ok){setTimeout(ok,30000);}).then(function(){return alFn(sb);});});}).catch(_dbg);
   }catch(e){_dbg(e);}
 },9000);
 // opened feeds when alerts exist, even before the Chart tab is visited
