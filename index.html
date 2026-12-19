@@ -2353,7 +2353,7 @@ function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned t
 // ── TF Bias floating panel (NQ): click the NQ icon in the chart title. D / W / 1k / 4H, always auto. ──
 // AUTO: structure sets the bias (last close through a confirmed swing = BOS / CHoCH, swing 5 bars each side, closed bars only);
 // RSI (Wilder 14 + the same average line as the RSI lane) only adds tags: OB/OS, MA / 50 rejection (confirm), WEAK.
-var TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
+var TFB_Z=1.5,TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
 function tfbStruct(cs,S){ // -> {bias:"b"|"r"|null, ev:"BOS"|"CHoCH"|null, dir:"up"|"down"|null}
   S=S||TFB_SWING;var n=cs.length,sh=null,sl=null,bias=null,ev=null,i,j,ok,p;
   for(i=0;i<n;i++){
@@ -2410,7 +2410,7 @@ function tfbPlace(){
 function tfbPaint(){
   var el=TFB_ST.el;if(!el||!TFB_ST.open) return;
   var C={b:"#00e676",r:"#ff4444",n:"#ffab00"},L={b:"BULL",r:"BEAR",n:"NEUT"},cnt={b:0,r:0,n:0};
-  var h='<div id="tfb-hd" title="Drag to move" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;cursor:grab;touch-action:none;user-select:none;"><span>\u22ee\u22ee TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;'+(typeof isMobile==="function"&&isMobile()?"font-size:24px;padding:10px 12px;margin:-14px -8px;":"padding:0 4px;")+'">\u00d7</span></div>';
+  var h='<div id="tfb-hd" title="Drag to move" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;cursor:grab;touch-action:none;user-select:none;"><span>\u22ee\u22ee TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;'+(typeof isMobile==="function"&&isMobile()?"font-size:16px;padding:6px 8px;margin:-6px -8px;":"padding:0 4px;")+'">\u00d7</span></div>';
   TFB_TFS.forEach(function(k){
     var bias,mid="",chip="";
     {
@@ -2430,7 +2430,7 @@ function tfbPaint(){
     h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);"><span style="width:26px;font-size:13px;font-weight:700;">'+k+'</span><span style="flex:1;font-size:10px;color:var(--text3);line-height:1.5;">'+mid+'</span>'+chip+'</div>';
   });
   h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span><span style="color:#00e676">'+cnt.b+' bull</span> \u00b7 <span style="color:#ff4444">'+cnt.r+' bear</span> \u00b7 <span style="color:#8fadd4">'+cnt.n+' neut</span></span></div>';
-  el.innerHTML=h;
+  el.innerHTML='<div style="zoom:'+TFB_Z+'">'+h+"</div>";
   el.querySelector("#tfb-x").onclick=tfbClose;
   tfbPlace();
 }
@@ -2439,7 +2439,7 @@ function tfbToggle(anchor){
   if(TFB_ST.open){tfbClose();return;}
   TFB_ST.anchor=anchor;TFB_ST.open=true;
   var el=document.createElement("div");el.id="tfb-panel";
-  el.style.cssText="position:fixed;z-index:400;width:320px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:10px;font-family:'Courier New',monospace;color:var(--text);";
+  el.style.cssText="position:fixed;z-index:400;box-sizing:border-box;width:"+Math.round(342*TFB_Z)+"px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:"+Math.round(10*TFB_Z)+"px;font-family:'Courier New',monospace;color:var(--text);";
   document.body.appendChild(el);TFB_ST.el=el;
   el.addEventListener("pointerdown",function(e){var mob=typeof isMobile==="function"&&isMobile(),hd=e.target.closest&&e.target.closest("#tfb-hd");if(e.button>0||(!mob&&(!hd||e.target.id==="tfb-x")))return;var sx=e.clientX,sy=e.clientY,ox=TFB_ST.x,oy=TFB_ST.y,go=!mob,id=e.pointerId;if(ox==null||oy==null)return;
     if(go){try{el.setPointerCapture(id);}catch(_e){}e.preventDefault();}
@@ -2447,7 +2447,7 @@ function tfbToggle(anchor){
     function up(ev){if(ev.pointerId!==id)return;if(go&&mob)TFB_ST.noClick=Date.now()+350;el.removeEventListener("pointermove",mv);el.removeEventListener("pointerup",up);el.removeEventListener("pointercancel",up);}
     el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);}); // desktop: drag by the header; phone: drag from anywhere on the panel (after a few px, so taps still press buttons); closing resets it to the symbol icon
   el.addEventListener("click",function(e){if(Date.now()<(TFB_ST.noClick||0)){e.stopPropagation();e.preventDefault();}},true); // the tap that ends a drag must not press a button
-  if(typeof isMobile==="function"&&isMobile()) el.style.touchAction="none";
+  if(typeof isMobile==="function"&&isMobile()){el.style.touchAction="none";el.style.padding="10px";} // phone: the screen is narrow, so less padding
   if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
