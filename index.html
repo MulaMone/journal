@@ -2421,7 +2421,7 @@ function tfbPaint(){
       else if(o.err){bias=null;mid='<span style="color:var(--red)" title="'+String(o.err).replace(/[<>"&]/g,"")+'">no data: '+String(o.err).replace(/[<>"&]/g,"")+'</span>';}
       else{
         bias=o.s.bias;
-        var ev=o.s.ev?o.s.ev+" "+o.s.dir:"no break yet",rs=o.r.rsi!=null?" \u00b7 RSI "+Math.round(o.r.rsi):"";
+        var ev=o.s.ev?o.s.ev+' <span style="color:'+(o.s.dir==="up"?"#00e676":"#ff4444")+'">'+o.s.dir+"</span>":"no break yet",rs=o.r.rsi!=null?' \u00b7 RSI <span style="color:#00e5ff">'+Math.round(o.r.rsi)+"</span>":"";
         mid='<span>'+ev+rs+'</span>';
         o.r.tags.forEach(function(t){var c=t[0]==="OB"?"#ff4444":t[0]==="OS"?"#00e676":(bias==="r"?"#ff4444":"#00e676");mid+='<span style="display:inline-block;font-size:9px;letter-spacing:1px;margin-left:5px;padding:0 4px;border-radius:2px;color:'+c+';border:1px solid '+c+'66;">'+t[0]+'</span>';});
         if(o.r.weak.length) mid+='<span title="'+o.r.weak.join(", ")+'" style="display:inline-block;font-size:9px;letter-spacing:1px;margin-left:5px;padding:0 4px;border-radius:2px;color:#ffab00;border:1px solid #ffab0066;">RSI WEAK</span>';
@@ -2434,7 +2434,7 @@ function tfbPaint(){
     }
     h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);"><span style="width:26px;font-size:13px;font-weight:700;">'+k+'</span><span style="flex:1;font-size:10px;color:var(--text3);line-height:1.5;">'+mid+'</span>'+chip+'</div>';
   });
-  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'':'synced')+'</span></div>';
+  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span><span style="color:#00e676">'+cnt.b+' bull</span> \u00b7 <span style="color:#ff4444">'+cnt.r+' bear</span> \u00b7 <span style="color:#8fadd4">'+cnt.n+' neut</span></span><span>'+(auto?'':'synced')+'</span></div>';
   el.innerHTML=h;
   el.querySelector("#tfb-x").onclick=tfbClose;
   el.querySelectorAll("[data-m]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.mode=d.getAttribute("data-m");tfbSet(c);if(c.mode==="auto")tfbRefresh();tfbPaint();};});
