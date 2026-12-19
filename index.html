@@ -2396,7 +2396,7 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
 function tfbRefresh(){
   if(TFB_ST.busy) return;TFB_ST.busy=true;
   Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:String((e&&e.message)||e).slice(0,40)}];});}))
-    .then(function(a){a.forEach(function(x){TFB_ST.res[x[0]]=x[1];});TFB_ST.busy=false;tfbPaint();},function(){TFB_ST.busy=false;});
+    .then(function(a){a.forEach(function(x){var o=TFB_ST.res[x[0]];if(x[1].err&&o&&!o.err)return;TFB_ST.res[x[0]]=x[1];});TFB_ST.busy=false;try{var sv={};TFB_TFS.forEach(function(k){if(TFB_ST.res[k]&&!TFB_ST.res[k].err)sv[k]=TFB_ST.res[k];});localStorage.setItem("edge_tfb_res",JSON.stringify(sv));}catch(e){window._dbg&&_dbg(e);}tfbPaint();},function(){TFB_ST.busy=false;});
 }
 function tfbPlace(){
   var el=TFB_ST.el,a=TFB_ST.anchor;if(!el) return;
@@ -2448,6 +2448,7 @@ function tfbToggle(anchor){
   var el=document.createElement("div");el.id="tfb-panel";
   el.style.cssText="position:fixed;z-index:400;width:320px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:10px;font-family:'Courier New',monospace;color:var(--text);";
   document.body.appendChild(el);TFB_ST.el=el;
+  if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();if(tfbCfg().mode==="auto")tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
     if(TFB_ST.anchor&&TFB_ST.anchor.isConnected)TFB_ST.gone=0;else if(++TFB_ST.gone>=4){tfbClose();return;} // left the NQ chart: close
@@ -15503,6 +15504,10 @@ function expiryEvents(sym){
         if(!keepView&&_w0>tagPx*3&&candles.length>1) chart.applyOptions({timeScale:{rightOffset:tagGap(_w0,zoomN?zoomN+1:candles.length)}});
       }catch(e){_dbg(e);}
       chart.timeScale().fitContent();
+      // Late layers (PIV pivots run 10 future bars ahead, PQ / PY lines) are added a second or two after the first paint. With the library default
+      // (shiftVisibleRangeOnNewBar) every one of them pans the view right into the future, so the chart jumped a few times after opening W / D.
+      // Hold the view still while the first layers load, then put the default back so live new bars still shift it.
+      try{chart.applyOptions({timeScale:{shiftVisibleRangeOnNewBar:false}});setTimeout(function(){try{if(_chartLive&&_chartLive.chart===chart)chart.applyOptions({timeScale:{shiftVisibleRangeOnNewBar:true}});}catch(e){_dbg(e);}},12000);}catch(e){_dbg(e);}
       if(zoomN){
         try{
           var _wz=chart.timeScale().width();
