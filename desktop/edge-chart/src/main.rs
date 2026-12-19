@@ -4391,6 +4391,7 @@ struct App {
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
     show_pq: bool, // D: previous-quarter lines
+    show_piv_i: bool, // intraday PIV (on by default)
     show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
     show_py: bool, // W: previous-year lines
     manual: Option<(f64, f64)>, // manual price range (after dragging the price axis / panning vertically); None = auto-fit
@@ -4510,6 +4511,7 @@ impl App {
             show_pw: false,
             show_pm: true,
             show_pq: true,
+            show_piv_i: true,
             show_piv: false,
             show_py: true,
             manual: None,
@@ -5251,8 +5253,9 @@ impl eframe::App for App {
                         "W" => ("PIV", "This quarter's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
                         _ => ("PIV", "This week's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
                     };
-                    if ui.selectable_label(self.show_piv, lbl).on_hover_text(tip).clicked() {
-                        self.show_piv = !self.show_piv;
+                    let flag = if self.intraday { &mut self.show_piv_i } else { &mut self.show_piv };
+                    if ui.selectable_label(*flag, lbl).on_hover_text(tip).clicked() {
+                        *flag = !*flag;
                     }
                 }
                 if !self.intraday {
@@ -6238,7 +6241,7 @@ impl eframe::App for App {
             let lv_font = FontId::monospace(10.0);
             if intraday {
                 let mut lv = intraday_levels(&ds, gt(&last, utc), anchor, utc);
-                if self.show_piv {
+                if self.show_piv_i {
                     lv.extend(intraday_pivots(&ds, &cs, gt(&last, utc), anchor, utc));
                     lv.sort_by(|a, b| b.rank.cmp(&a.rank)); // stable: highest timeframe first
                 }
