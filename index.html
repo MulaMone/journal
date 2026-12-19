@@ -2353,7 +2353,7 @@ function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned t
 // ── TF Bias floating panel (NQ): click the NQ icon in the chart title. D / W / 1k / 4H, always auto. ──
 // AUTO: structure sets the bias (last close through a confirmed swing = BOS / CHoCH, swing 5 bars each side, closed bars only);
 // RSI (Wilder 14 + the same average line as the RSI lane) only adds tags: OB/OS, MA / 50 rejection (confirm), WEAK.
-var TFB_Z=1.5,TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
+var TFB_Z=1.25,TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
 function tfbStruct(cs,S){ // -> {bias:"b"|"r"|null, ev:"BOS"|"CHoCH"|null, dir:"up"|"down"|null}
   S=S||TFB_SWING;var n=cs.length,sh=null,sl=null,bias=null,ev=null,i,j,ok,p;
   for(i=0;i<n;i++){
