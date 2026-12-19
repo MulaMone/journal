@@ -975,6 +975,8 @@ function _dbgLocal(url,method,msg,key){
         _dbgLocal(url,method,"Request failed  "+url+which+"  "+(abort?"no answer":(err&&err.message)||err),key);
         try{err._edgeLogged=true;}catch(x){}
       }
+      // name the request on the error itself, so a rejection nobody caught is logged with its address too
+      try{if(err&&err.message&&err.message.indexOf(url)<0){var tag="  ["+method+" "+url+"]",m0=err.message;err.message=m0+tag;if(typeof err.stack==="string"&&err.stack.indexOf(m0)>-1) err.stack=err.stack.replace(m0,m0+tag);}}catch(x){}
       throw err;
     });
   };
