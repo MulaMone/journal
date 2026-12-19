@@ -13211,7 +13211,8 @@ function chartTab(){
   // FVG toggle (3-candle fair value gaps) + prev/next open gap. Overlay on the chart, like "#".
   var showFvg=State.chart_show_fvg===true;
   var applyFvg=null,fvgLive=null;
-  var fvgBox=div();fvgBox.style.cssText="position:absolute;left:"+(useWheels?146:(numBtnMobile?48:8))+"px;top:8px;z-index:6;display:flex;align-items:center;gap:4px;";
+  var pivAbs=useWheels&&!intraday&&!eodOnly&&(tf==="1d"||tf==="1w"); // phone, 1d / 1w: no INTRADAY button, so the whole top-left row starts at the left edge: PIV, PQ / PM / PY, FVG
+  var fvgBox=div();fvgBox.style.cssText="position:absolute;left:"+(useWheels?(pivAbs?8:146):(numBtnMobile?48:8))+"px;top:8px;z-index:6;display:flex;align-items:center;gap:4px;";
   var fvgBtn=h("button",{className:"btn"});
   fvgBtn.textContent="FVG";
   fvgBtn.title="Show open 3-candle fair value gaps";
@@ -13255,7 +13256,7 @@ function chartTab(){
   }
   // Mobile: prev-level toggles (PQ / PM / PY / PW) sit in the "#" slot next to INTRADAY (left:100px) — that slot is empty outside NQ intraday mode.
   var prevWrap=div();prevWrap.style.cssText="position:absolute;left:100px;top:8px;z-index:6;display:flex;gap:4px;";
-  var addPrevBtn=function(b){if(useWheels)prevWrap.appendChild(b);else fvgBox.insertBefore(b,fvgBtn);}; // desktop: PQ / PM / PY / PW sit left of FVG, as on mobile
+  var addPrevBtn=function(b){if(useWheels&&!pivAbs)prevWrap.appendChild(b);else fvgBox.insertBefore(b,fvgBtn);}; // desktop: PQ / PM / PY / PW sit left of FVG, as on mobile
   // PQ toggle (daily only): show / hide the previous-quarter H / L / C lines. Series are collected in pqSeries by the PQ block below.
   var showPq=State.chart_show_pq!==false,pqSeries=[];
   if(tf==="1d"&&!eodOnly){
@@ -13320,13 +13321,13 @@ function chartTab(){
   }
 
   // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default and after every reload (kept only for the session in window._pivOn). Series are collected in pivSeries by the PIV block below.
-  var showPiv=window._pivOn===true,pivAbs=useWheels&&!intraday&&(tf==="1d"||tf==="1w"),pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
+  var showPiv=window._pivOn===true,pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
   if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||intraday)&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
     pivBtn.textContent="PIV";
     pivBtn.title=intraday?"Show / hide the weekly, monthly and quarterly pivots (tagged W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
-      var bs=(pivAbs?"position:absolute;left:8px;top:8px;z-index:6;":"")+"padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
+      var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
       pivBtn.style.cssText=bs+(showPiv?"border-color:#00d4d4;color:#00d4d4;background:#00d4d418;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
     };
     stylePiv();
@@ -13338,7 +13339,7 @@ function chartTab(){
       if(pivRepaint)pivRepaint();
     });
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pivBtn.addEventListener(ev,function(e){e.stopPropagation();});});
-    if(pivAbs){/* phone, 1d / 1w: takes the INTRADAY button slot (appended to the chart below) */}else if(useWheels&&!intraday)prevWrap.insertBefore(pivBtn,prevWrap.firstChild);else fvgBox.insertBefore(pivBtn,fvgBox.firstChild); // PIV is always the first button of the top-left row (before PQ / PM / PY / PW / FVG)
+    fvgBox.insertBefore(pivBtn,fvgBox.firstChild); // first in the FVG row everywhere (phone 1h / 4h: right after INTRADAY, so it no longer sits under FVG) // PIV is always the first button of the top-left row (before PQ / PM / PY / PW / FVG)
   }
 
   if(focusTs){
@@ -13444,10 +13445,10 @@ function chartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){idMob.addEventListener(ev,function(e){e.stopPropagation();},{capture:false});});
     chartDiv.appendChild(idMob);
   }
-  if(pivAbs&&pivBtn) chartDiv.appendChild(pivBtn);
   if(numBtnMobile) chartDiv.appendChild(numBtnMobile);
   if(mwBtn) chartDiv.appendChild(mwBtn);
   if(useWheels&&prevWrap.childNodes.length) chartDiv.appendChild(prevWrap);
+  if(useWheels&&!pivAbs&&!numBtnMobile&&!prevWrap.childNodes.length) fvgBox.style.left="100px"; // phone: nothing sits in the 100-146 slot, so the row closes up right after INTRADAY
   chartDiv.appendChild(fvgBox);
 
   // Double-click / double-tap anywhere on the chart RECENTERS the view (price
