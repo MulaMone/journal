@@ -908,10 +908,13 @@ setInterval(_dbgCheckJobs,36e5);
 // NinjaTrader (7881) and the GPU chart (7882) only count as failing while they are running. The desktop app
 // sets window.__edgeProc = seconds each has been up, -1 when closed. Web and phone never get it, so they stay quiet.
 // A short wait lets them finish loading. Orders sent to NinjaTrader (POST 7881) always log.
+// Weekend close: market-data feeds may fail or come back empty. That is not an Edge fault, so it is not logged.
+function _dbgMktQuiet(url){return typeof _fxClosed==="function"&&_fxClosed()&&/\/functions\/v1\/(fed-quote|vix-quote|heatmap-quotes|sector-quotes|yahoo-history|gexbot|liquidity|cme-bulletin|cme-fed-bulletin|fed-history|rig-count|market-news|range-collector)$|^https?:\/\/query\d\.finance\.yahoo\.com\//.test(url);}
 function _dbgQuiet(url,method){
   if(/^https?:\/\/ipc\.localhost\/plugin%3Awindow%7Cclose$/.test(url)) return true; // cut off by the window closing; Tauri resends it another way
   if(/^https?:\/\/query\d\.finance\.yahoo\.com\//.test(url)) return true; // the browser always blocks it
   if(/\/pricing\/stream$|\/functions\/v1\/oanda-stream$/.test(url)&&typeof _fxClosed==="function"&&_fxClosed()) return true; // market closed
+  if(_dbgMktQuiet(url)) return true; // market closed: quote / history / bulletin feeds have nothing to give
   var m=url.match(/^(?:https?|wss?):\/\/127\.0\.0\.1:(788[12])\//);
   if(!m||(m[1]==="7881"&&String(method||"GET").toUpperCase()==="POST"&&!/\/copier$/.test(url))) return false; // /copier is not an order
   var p=window.__edgeProc,nt=m[1]==="7881";
@@ -964,7 +967,7 @@ function _dbgLocal(url,method,msg,key){
       // EdgeFeed answers 404 to /bars when it has no bars for that symbol (no chart open for it, or still loading): not an error
       if(r.status===404&&url==="http://127.0.0.1:7881/bars"){_dbgOk(key);return r;}
       if(init&&init._edgeQuiet) return r; // self-update check: a failed try is retried by itself, never logged
-      if(!r.ok&&r.type!=="opaque"&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();(r.status===429||r.status>=500?_dbgSoft:_dbg)("HTTP "+r.status+"  "+url+which,key);}
+      if(!r.ok&&r.type!=="opaque"&&!_dbgMktQuiet(url)&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();(r.status===429||r.status>=500?_dbgSoft:_dbg)("HTTP "+r.status+"  "+url+which,key);}
       else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);if(method==="GET"&&url.indexOf("http://127.0.0.1:7881/")===0) _dbgFeedBack(_NT_REQ);}
       return r;
     },function(err){
@@ -1921,6 +1924,7 @@ function pollActiveAccount(){
 function getFedProbSyncId(){return getSyncId()+"__fedprob";}
 var _fedCloudOk=false; // true once we've successfully READ the cloud row this session — never write blind before that
 function syncFedProbToCloud(){
+  if(typeof _fxClosed==="function"&&_fxClosed()) return; // market closed: no new readings, nothing to push; catches up after the open
   if(!_fedCloudOk) return; // would risk overwriting cloud history with a smaller local copy
   supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getFedProbSyncId())+"&select=settings")
   .then(function(r){return r.json();})
