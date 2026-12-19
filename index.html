@@ -2380,27 +2380,30 @@ function tfbRsi(cs,bias){ // tags from the last closed bar
   return out;
 }
 function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
-  var c=TFB_CACHE[k];if(c&&Date.now()-c.t<60000) return Promise.resolve(c.v);
+  var c=TFB_CACHE[k];if(c&&Date.now()-c.t<(k==="1K"?180000:60000)) return Promise.resolve(c.v);
   var p;
+  if(k!=="1K"&&!ls("oanda_token","")) return Promise.reject(new Error("no OANDA token"));
   if(k==="1K"){
     p=rangeFetchAll().then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
   }else{
-    var g={D:"D",W:"W","4H":"H4"}[k],u=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&count=300&alignmentTimezone="+encodeURIComponent("America/New_York")+"&dailyAlignment=17"+(k==="W"?"&weeklyAlignment=Friday":"");
+    var g={D:"D",W:"W","4H":"H4"}[k],u=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&count=300&alignmentTimezone="+encodeURIComponent("America/New_York")+"&dailyAlignment=18"+(k==="W"?"&weeklyAlignment=Sunday":"");
     p=fetch(u,{headers:{Authorization:"Bearer "+ls("oanda_token","")}}).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();}).then(function(d){return (d.candles||[]).filter(function(x){return x.complete;}).map(function(x){return {high:+x.mid.h,low:+x.mid.l,close:+x.mid.c};});});
   }
   return p.then(function(v){TFB_CACHE[k]={t:Date.now(),v:v};return v;});
 }
 function tfbRefresh(){
   if(TFB_ST.busy) return;TFB_ST.busy=true;
-  Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:true}];});}))
+  Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:String((e&&e.message)||e).slice(0,40)}];});}))
     .then(function(a){a.forEach(function(x){TFB_ST.res[x[0]]=x[1];});TFB_ST.busy=false;tfbPaint();},function(){TFB_ST.busy=false;});
 }
 function tfbPlace(){
   var el=TFB_ST.el,a=TFB_ST.anchor;if(!el) return;
-  var x=12,y=70;if(a&&a.isConnected){var b=a.getBoundingClientRect();x=b.left;y=b.bottom+8;}
+  var x=TFB_ST.x,y=TFB_ST.y; // detached anchor (chart mid-render): keep the last spot, never jump
+  if(a&&a.isConnected){var b=a.getBoundingClientRect();if(b.width>0||b.height>0){x=b.left;y=b.bottom+8;}}
+  if(x==null||y==null){x=12;y=110;}
   var w=el.offsetWidth||320,h=el.offsetHeight||240;
   x=Math.max(8,Math.min(x,window.innerWidth-w-8));y=Math.max(8,Math.min(y,window.innerHeight-h-8));
-  el.style.left=x+"px";el.style.top=y+"px";
+  TFB_ST.x=x;TFB_ST.y=y;el.style.left=x+"px";el.style.top=y+"px";
 }
 function tfbPaint(){
   var el=TFB_ST.el;if(!el||!TFB_ST.open) return;
@@ -2413,7 +2416,7 @@ function tfbPaint(){
     if(auto){
       var o=TFB_ST.res[k];
       if(!o){bias=null;mid='<span style="color:var(--text3)">\u2026</span>';}
-      else if(o.err){bias=null;mid='<span style="color:var(--red)">no data</span>';}
+      else if(o.err){bias=null;mid='<span style="color:var(--red)" title="'+String(o.err).replace(/[<>"&]/g,"")+'">no data: '+String(o.err).replace(/[<>"&]/g,"")+'</span>';}
       else{
         bias=o.s.bias;
         var ev=o.s.ev?o.s.ev+" "+o.s.dir:"no break yet",rs=o.r.rsi!=null?" \u00b7 RSI "+Math.round(o.r.rsi):"";
@@ -2429,7 +2432,7 @@ function tfbPaint(){
     }
     h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);"><span style="width:26px;font-size:13px;font-weight:700;">'+k+'</span><span style="flex:1;font-size:10px;color:var(--text3);line-height:1.5;">'+mid+'</span>'+chip+'</div>';
   });
-  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'Swing '+TFB_SWING+' \u00b7 RSI 14 \u00b7 on bar close':'synced')+'</span></div>';
+  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'Swing '+TFB_SWING+' \u00b7 RSI 14':'synced')+'</span></div>';
   el.innerHTML=h;
   el.querySelector("#tfb-x").onclick=tfbClose;
   el.querySelectorAll("[data-m]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.mode=d.getAttribute("data-m");tfbSet(c);if(c.mode==="auto")tfbRefresh();tfbPaint();};});
@@ -2444,14 +2447,17 @@ function tfbToggle(anchor){
   el.style.cssText="position:fixed;z-index:400;width:320px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:10px;font-family:'Courier New',monospace;color:var(--text);";
   document.body.appendChild(el);TFB_ST.el=el;
   tfbPaint();if(tfbCfg().mode==="auto")tfbRefresh();
-  clearInterval(TFB_ST.timer);TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}if(tfbCfg().mode==="auto")tfbRefresh();},60000);
+  TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
+    if(TFB_ST.anchor&&TFB_ST.anchor.isConnected)TFB_ST.gone=0;else if(++TFB_ST.gone>=4){tfbClose();return;} // left the NQ chart: close
+    if(++tk>=60){tk=0;if(tfbCfg().mode==="auto")tfbRefresh();}},1000);
 }
 function tfbHook(hd){ // call after the NQ chart title is built; the icon (or the whole title) opens the panel
   if(!hd) return;var a=hd.querySelector("[role=img]")||hd;
   a.style.cursor="pointer";a.title="TF Bias (NQ)";a.onclick=function(e){e.stopPropagation();tfbToggle(a);};
-  if(TFB_ST.open){TFB_ST.anchor=a;tfbPlace();}
+  if(TFB_ST.open){TFB_ST.anchor=a;TFB_ST.gone=0;var n=0;(function settle(){tfbPlace();if(++n<12&&TFB_ST.open&&TFB_ST.anchor===a)setTimeout(settle,80);})();}
 }
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&TFB_ST.open)tfbClose();});
+window.addEventListener("resize",function(){if(TFB_ST.open)tfbPlace();});
 
 // On fresh launch (sessionStorage is empty), always start on home
 if(!window._edgeDetached&&!sessionStorage.getItem('edge_session_active')){
