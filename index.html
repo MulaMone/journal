@@ -11716,7 +11716,7 @@ function rangeChartTab(){
 
 
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
-  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State.chart_show_fvg===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.chart_hide_nums===true,lvS={d:[],w:[],sig:""};
+  var tmap={},dimSp=[],dashTop=[],pressTop=[],starTop=[],cometTop=[],line250=[],dashRepaint=null,lastTime=0,series=null,chart=null,lastId=0,timer=null,failN=0,RB=[],idIdx={},OV=null,lastRawT=0,chgAt=0,clk=null,clkT=null,swingExt=State.range_swing_ext===true,showFvg=State[is1k?"chart_show_fvg":"range_fvg"]===true,fvgZ=[],fvgD=[],fvgRepaint=null,sessRepaint=null,sessMarks=[],dayLbl=[],numLines=[],hideNums=State.chart_hide_nums===true,lvS={d:[],w:[],sig:""};
   var rsiRepaint=null,rsiApply=null,rsiH=0;
   function etSec(u){return u-etOffsetHoursAt(u*1000)*3600;} // Edge shows ET wall-clock on the lightweight-charts UTC axis
   // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
@@ -12635,7 +12635,7 @@ function rangeChartTab(){
     sty();xb.addEventListener("click",function(){swingExt=!swingExt;State.range_swing_ext=swingExt;sty();ovRefresh();});
     var fb=h("button",{className:"btn"});fb.textContent="FVG";fb.title="Show open 3-candle fair value gaps";
     function sty2(){fb.style.cssText=bs+(showFvg?"border-color:#ff2bd6;color:#ff2bd6;background:#ff2bd618;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
-    sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State.chart_show_fvg=showFvg;sty2();if(fvgRepaint)fvgRepaint();if(rsiApply)rsiApply();});
+    sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State[is1k?"chart_show_fvg":"range_fvg"]=showFvg;sty2();if(fvgRepaint)fvgRepaint();if(rsiApply)rsiApply();});
     var kb=h("button",{className:"btn"});kb.textContent="1K";
     function sty4(){kb.title=k1LvOn()?"Hide the previous 1k candle high / mid / low":"Show the previous 1k candle high / mid / low";kb.style.cssText="padding:6px 8px;font-size:11px;font-weight:700;touch-action:manipulation;"+(k1LvOn()?"border-color:#c4b5fd;color:#c4b5fd;background:#c4b5fd1f;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty4();kb.addEventListener("click",function(){try{localStorage.setItem("edge_k1_lv",k1LvOn()?"0":"1");}catch(e){_dbg(e);}sty4();if(k1LvRepaint)k1LvRepaint();syncToCloud();});
