@@ -2423,7 +2423,7 @@ function tfbPaint(){
         bias=o.s.bias;
         var ev=o.s.ev?o.s.ev+" "+o.s.dir:"no break yet",rs=o.r.rsi!=null?" \u00b7 RSI "+Math.round(o.r.rsi):"";
         mid='<span>'+ev+rs+'</span>';
-        o.r.tags.forEach(function(t){var c=t[1]==="ok"?"#00e676":"#a855f7";mid+='<span style="display:inline-block;font-size:9px;letter-spacing:1px;margin-left:5px;padding:0 4px;border-radius:2px;color:'+c+';border:1px solid '+c+'66;">'+t[0]+'</span>';});
+        o.r.tags.forEach(function(t){var c=t[0]==="OB"?"#ff4444":t[0]==="OS"?"#00e676":(bias==="r"?"#ff4444":"#00e676");mid+='<span style="display:inline-block;font-size:9px;letter-spacing:1px;margin-left:5px;padding:0 4px;border-radius:2px;color:'+c+';border:1px solid '+c+'66;">'+t[0]+'</span>';});
         if(o.r.weak.length) mid+='<span title="'+o.r.weak.join(", ")+'" style="display:inline-block;font-size:9px;letter-spacing:1px;margin-left:5px;padding:0 4px;border-radius:2px;color:#ffab00;border:1px solid #ffab0066;">RSI WEAK</span>';
       }
       if(bias){cnt[bias]++;chip='<span style="width:58px;text-align:center;font-size:11px;font-weight:700;letter-spacing:1px;padding:3px 0;border-radius:3px;color:'+C[bias]+';background:'+C[bias]+'15;border:1px solid '+C[bias]+'35;">'+L[bias]+'</span>';}
