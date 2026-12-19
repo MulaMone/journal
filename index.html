@@ -2319,7 +2319,7 @@ var _edgeQ=new URLSearchParams(location.search);window._edgeDetached=_edgeQ.get(
 var _isLocal=window.location.protocol==="file:";function ss(k,v){if(window._edgeDetached)return;try{if(k==="trades"&&!_loadingFromCloud) _stampTrades(v);localStorage.setItem("edge_"+k,JSON.stringify(v));if(window._syncToCloud&&!_isLocal) window._syncToCloud();}catch(e){window._dbg&&_dbg(e);updateSyncStatus("error");var warn=document.getElementById("storage-warn");if(!warn){warn=document.createElement("div");warn.id="storage-warn";warn.style.cssText="position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#ff444420;border:1px solid #ff4444;color:#ff4444;font-family:monospace;font-size:11px;padding:8px 16px;border-radius:4px;z-index:9999;letter-spacing:1px;";warn.textContent="⚠ LOCAL STORAGE FULL — DATA NOT SAVED. Clear browser data or export trades.";document.body.appendChild(warn);}}}
 // ── RSI 14 lane on the daily / weekly chart (shown only while the FVG button is on). Settings sync through "rsi_cfg" (ss -> cloud). ──
 var RSI_PRE={cyan:{n:"Edge cyan",line:"#00e5ff",ma:"#ff9f1a",band:"0,229,255"},gold:{n:"Gold",line:"#ffd54a",ma:"#e8f0ff",band:"255,213,74"},white:{n:"White",line:"#ffffff",ma:"#00e5ff",band:"143,163,199"},orange:{n:"Orange",line:"#ff9f1a",ma:"#00e5ff",band:"255,159,26"}};
-function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,fm:"live"},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(s&&typeof s==="object"&&s.fm===undefined&&s.cl===true) d.fm="hide";if(["live","dash","hide"].indexOf(d.fm)<0) d.fm="live";if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
+function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,fm:"live",h4:false},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(s&&typeof s==="object"&&s.fm===undefined&&s.cl===true) d.fm="hide";if(["live","dash","hide"].indexOf(d.fm)<0) d.fm="live";if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
 function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 bars each side, previous pivot 5 to 60 bars back
   var LB=5,out=[],n=cs.length,i,j,lo,hi,pl=-1,ph=-1;
   for(i=LB;i<n-LB;i++){
@@ -2401,7 +2401,7 @@ function tfbRefresh(){
 function tfbPlace(){
   var el=TFB_ST.el,a=TFB_ST.anchor;if(!el) return;
   var x=TFB_ST.x,y=TFB_ST.y; // detached anchor (chart mid-render): keep the last spot, never jump
-  if(a&&a.isConnected){var b=a.getBoundingClientRect();if(b.width>0||b.height>0){x=b.left;y=b.bottom+8;}}
+  if(!TFB_ST.moved&&a&&a.isConnected){var b=a.getBoundingClientRect();if(b.width>0||b.height>0){x=b.left;y=b.bottom+8;}}
   if(x==null||y==null){x=12;y=110;}
   var w=el.offsetWidth||320,h=el.offsetHeight||240;
   x=Math.max(8,Math.min(x,window.innerWidth-w-8));y=Math.max(8,Math.min(y,window.innerHeight-h-8));
@@ -2410,7 +2410,7 @@ function tfbPlace(){
 function tfbPaint(){
   var el=TFB_ST.el;if(!el||!TFB_ST.open) return;
   var cfg=tfbCfg(),auto=cfg.mode==="auto",C={b:"#00e676",r:"#ff4444",n:"#ffab00"},L={b:"BULL",r:"BEAR",n:"NEUT"},cnt={b:0,r:0,n:0};
-  var h='<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;"><span>TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;padding:0 4px;">\u00d7</span></div>'
+  var h='<div id="tfb-hd" title="Drag to move" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;cursor:grab;touch-action:none;user-select:none;"><span>\u22ee\u22ee TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;padding:0 4px;">\u00d7</span></div>'
    +'<div style="display:flex;background:var(--bg2);border:1px solid var(--border);border-radius:3px;margin-bottom:8px;">'
    +["auto","manual"].map(function(m){var on=cfg.mode===m;return '<div data-m="'+m+'" style="flex:1;text-align:center;font-size:11px;letter-spacing:1px;padding:6px 0;cursor:pointer;'+(on?'background:var(--panel3);color:var(--accent);font-weight:700;':'color:var(--text3);')+'">'+m.toUpperCase()+'</div>';}).join("")+'</div>';
   TFB_TFS.forEach(function(k){
@@ -2441,13 +2441,14 @@ function tfbPaint(){
   el.querySelectorAll("[data-k]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.man[d.getAttribute("data-k")]=d.getAttribute("data-v");tfbSet(c);tfbPaint();};});
   tfbPlace();
 }
-function tfbClose(){TFB_ST.open=false;clearInterval(TFB_ST.timer);if(TFB_ST.el&&TFB_ST.el.parentNode)TFB_ST.el.parentNode.removeChild(TFB_ST.el);TFB_ST.el=null;}
+function tfbClose(){TFB_ST.open=false;TFB_ST.moved=false;TFB_ST.x=null;TFB_ST.y=null;clearInterval(TFB_ST.timer);if(TFB_ST.el&&TFB_ST.el.parentNode)TFB_ST.el.parentNode.removeChild(TFB_ST.el);TFB_ST.el=null;}
 function tfbToggle(anchor){
   if(TFB_ST.open){tfbClose();return;}
   TFB_ST.anchor=anchor;TFB_ST.open=true;
   var el=document.createElement("div");el.id="tfb-panel";
   el.style.cssText="position:fixed;z-index:400;width:320px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:10px;font-family:'Courier New',monospace;color:var(--text);";
   document.body.appendChild(el);TFB_ST.el=el;
+  el.addEventListener("pointerdown",function(e){var hd=e.target.closest&&e.target.closest("#tfb-hd");if(!hd||e.target.id==="tfb-x"||e.button>0)return;var sx=e.clientX,sy=e.clientY,ox=TFB_ST.x,oy=TFB_ST.y;if(ox==null||oy==null)return;try{el.setPointerCapture(e.pointerId);}catch(_e){}function mv(ev){TFB_ST.moved=true;TFB_ST.x=ox+ev.clientX-sx;TFB_ST.y=oy+ev.clientY-sy;tfbPlace();}function up(){el.removeEventListener("pointermove",mv);el.removeEventListener("pointerup",up);el.removeEventListener("pointercancel",up);}el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);e.preventDefault();}); // drag by the header; closing resets it to the symbol icon
   if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();if(tfbCfg().mode==="auto")tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
@@ -13569,6 +13570,17 @@ function chartTab(){
   }
   if(numBtnMobile) chartDiv.appendChild(numBtnMobile);
   if(mwBtn) chartDiv.appendChild(mwBtn);
+  var rsi4Btn=null; // 4H: RSI lane button just above R / ROLL (D / W keep the FVG button); the on / off state is rsi_cfg.h4, which syncs
+  if(tf==="4h"&&!eodOnly){
+    rsi4Btn=h("button",{className:"btn rsi4-btn"});
+    rsi4Btn.textContent="RSI";rsi4Btn.title="Show / hide the RSI lane";rsi4Btn.setAttribute("aria-label","RSI lane");
+    var r4Sz=useWheels?40:30,r4Base="position:absolute;left:"+(8+r4Sz+6)+"px;bottom:"+(34+r4Sz+4)+"px;z-index:6;height:"+r4Sz+"px;padding:0 9px;font-size:"+(useWheels?14:11)+"px;font-weight:700;letter-spacing:1px;line-height:1;touch-action:manipulation;";
+    var styleR4=function(){var on=rsiCfg().h4===true,bt=rsi4Btn.style.bottom;rsi4Btn.style.cssText=r4Base+(on?"border-color:#00e5ff;color:#00e5ff;background:#00e5ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt)rsi4Btn.style.bottom=bt;};
+    styleR4();
+    rsi4Btn.addEventListener("click",function(e){e.stopPropagation();var c=rsiCfg();c.h4=!c.h4;ss("rsi_cfg",c);rsiGpuSync();styleR4();try{if(window._rsiApply)window._rsiApply();}catch(er){window._dbg&&_dbg(er);}});
+    ["pointerdown","touchstart","dblclick"].forEach(function(ev){rsi4Btn.addEventListener(ev,function(e){e.stopPropagation();});});
+    chartDiv.appendChild(rsi4Btn);
+  }
   if(useWheels&&prevWrap.childNodes.length) chartDiv.appendChild(prevWrap);
   if(useWheels&&!pivAbs&&!numBtnMobile&&!prevWrap.childNodes.length) fvgBox.style.left="100px"; // phone: nothing sits in the 100-146 slot, so the row closes up right after INTRADAY
   chartDiv.appendChild(fvgBox);
@@ -14618,8 +14630,8 @@ function chartTab(){
         // ── Daily / weekly: RSI 14 lane under the candles, only while the FVG button is on. Reserves its height through entryH / chartDiv._entryH
         //    (the same hook the ENTRY pane uses), so the crosshair, labels, rays and zoom buttons already stay above it. ──
         var rsiRepaint=null,rsiApply=null;
-        if((tf==="1d"||tf==="1w")&&!entryPane) (function(){
-          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
+        if((tf==="1d"||tf==="1w"||tf==="4h")&&!entryPane) (function(){
+          function rsiOn(){return tf==="4h"?rsiCfg().h4===true:showFvg;} var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
           function rsiGet(){var n=candles.length,fo=n>0&&candles[n-1].complete===false&&!(typeof cdChg!=="undefined"&&Date.now()-cdChg>600000),hold=rsiCfg().fm==="hide"&&fo,key=n+"|"+(n?candles[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?candles.slice(0,n-1):candles;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}rsiData.fo=fo&&!hold;return rsiData;} // "Forming bar" setting: hide leaves the forming candle out of the RSI, dash draws it dashed
           function rsiRange(){ // visible RSI range (always keeping 30 and 70 in view), shared by the lane painter and the pane's price scale
             var C=rsiCfg();if(C.sc==="fixed") return [0,100];
@@ -14647,7 +14659,7 @@ function chartTab(){
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
             if(!(ph>0)) return;
-            var want=showFvg&&candles.length>2*14,eh=want?Math.round(ph*0.27):0;
+            var want=rsiOn()&&candles.length>2*14,eh=want?Math.round(ph*0.27):0;
             if(want&&!rsiSer) rsiMake();else if(!want&&rsiSer) rsiKill();
             if(eh!==lastEh||ph!==lastPh){
               lastEh=eh;lastPh=ph;entryH=eh;chartDiv._entryH=eh;
@@ -14656,27 +14668,28 @@ function chartTab(){
                 b.style.bottom=eh?(th+eh+8)+"px":b.dataset.rb0;
               });
               if(mwBtn){if(mwBtn.dataset.rb0===undefined) mwBtn.dataset.rb0=mwBtn.style.bottom;mwBtn.style.bottom=eh?(th+eh+8+(useWheels?44:34))+"px":mwBtn.dataset.rb0;} // M stays just above R / ROLL
+              if(rsi4Btn){if(rsi4Btn.dataset.rb0===undefined) rsi4Btn.dataset.rb0=rsi4Btn.style.bottom;rsi4Btn.style.bottom=eh?(th+eh+8+(useWheels?44:34))+"px":rsi4Btn.dataset.rb0;} // the 4H RSI button stays just above R / ROLL
               if(eh&&rsiSer){try{chart.panes()[0].setStretchFactor(Math.max(1,ph-1-eh));chart.panes()[1].setStretchFactor(eh);rsiSer.priceScale().applyOptions({scaleMargins:{top:8/eh,bottom:8/eh}});}catch(e){window._dbg&&_dbg(e);}}
               var p0=Math.max(1,ph-1-eh);series.priceScale().applyOptions({scaleMargins:eh?{top:0.08*ph/p0,bottom:0.04*ph/p0}:{top:0.2,bottom:0.1}}); // the lane is its own pane now: margins are fractions of the candle pane
             }
             if(rsiRepaint) rsiRepaint();
           };
-          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};
+          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};window._rsiApply=function(){if(rsiApply) rsiApply();};
           chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label); py is relative to the chart
-            if(!rsiSer||!showFvg||!entryH) return null;
+            if(!rsiSer||!rsiOn()||!entryH) return null;
             var v=rsiSer.coordinateToPrice(py-(chartDiv.clientHeight-chart.timeScale().height()-entryH));
             return v==null?null:Math.max(0,Math.min(100,v));
           };
           chart.subscribeCrosshairMove(function(pm){ // hovered bar for the title values; the crosshair lines themselves are the library's, across both panes
             var nh=null;
-            if(showFvg&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff) nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));
+            if(rsiOn()&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff) nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));
             if(nh!==rsiHov){rsiHov=nh;if(rsiRepaint) rsiRepaint();}
           });
           var rsiPrim={
             attached:function(param){rsiReq=param.requestUpdate;rsiRepaint=function(){rsiSync();if(rsiReq) rsiReq();};},
             detached:function(){rsiReq=null;rsiRepaint=null;},
             paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
-              if(!showFvg||!entryH) return;
+              if(!rsiOn()||!entryH) return;
               target.useMediaCoordinateSpace(function(scope){
                 try{
                   var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=H,pT=0,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=candles.length;
