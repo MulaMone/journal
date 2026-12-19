@@ -2351,14 +2351,14 @@ function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned t
 // ── TF Bias floating panel (NQ): click the NQ icon in the chart title. D / W / 1k / 4H. Settings sync through "tfb" (ss -> cloud). ──
 // AUTO: structure sets the bias (last close through a confirmed swing = BOS / CHoCH, swing 5 bars each side, closed bars only);
 // RSI (Wilder 14 + the same average line as the RSI lane) only adds tags: OB/OS, MA / 50 rejection (confirm), WEAK. MANUAL: you set each one.
-var TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
+var TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
 function tfbCfg(){var d={mode:"auto",man:{D:"n",W:"n","1K":"n","4H":"n"}},s=ls("tfb",null);if(s&&typeof s==="object"){if(s.mode==="manual"||s.mode==="auto")d.mode=s.mode;if(s.man&&typeof s.man==="object")TFB_TFS.forEach(function(k){if(s.man[k]==="b"||s.man[k]==="r"||s.man[k]==="n")d.man[k]=s.man[k];});}return d;}
 function tfbSet(c){ss("tfb",c);}
-function tfbStruct(cs){ // -> {bias:"b"|"r"|null, ev:"BOS"|"CHoCH"|null, dir:"up"|"down"|null}
-  var n=cs.length,S=TFB_SWING,sh=null,sl=null,bias=null,ev=null,i,j,ok,p;
+function tfbStruct(cs,S){ // -> {bias:"b"|"r"|null, ev:"BOS"|"CHoCH"|null, dir:"up"|"down"|null}
+  S=S||TFB_SWING;var n=cs.length,sh=null,sl=null,bias=null,ev=null,i,j,ok,p;
   for(i=0;i<n;i++){
-    if(i>=2*S){p=i-S;ok=true;for(j=p-S;j<=p+S;j++){if(j!==p&&!(cs[j].high<cs[p].high))ok=false;}if(ok)sh={p:cs[p].high,used:false};
-      ok=true;for(j=p-S;j<=p+S;j++){if(j!==p&&!(cs[j].low>cs[p].low))ok=false;}if(ok)sl={p:cs[p].low,used:false};}
+    if(i>=2*S){p=i-S;ok=true;for(j=p-S;j<=p+S;j++){if(j<p?!(cs[j].high<cs[p].high):(j>p&&!(cs[j].high<=cs[p].high)))ok=false;}if(ok)sh={p:cs[p].high,used:false};
+      ok=true;for(j=p-S;j<=p+S;j++){if(j<p?!(cs[j].low>cs[p].low):(j>p&&!(cs[j].low>=cs[p].low)))ok=false;}if(ok)sl={p:cs[p].low,used:false};}
     if(sh&&!sh.used&&cs[i].close>sh.p){sh.used=true;ev=bias==="r"?"CHoCH":"BOS";bias="b";}
     else if(sl&&!sl.used&&cs[i].close<sl.p){sl.used=true;ev=bias==="b"?"CHoCH":"BOS";bias="r";}
   }
@@ -2395,7 +2395,7 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
 }
 function tfbRefresh(){
   if(TFB_ST.busy) return;TFB_ST.busy=true;
-  Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:String((e&&e.message)||e).slice(0,40)}];});}))
+  Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs,TFB_SW[k]);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:String((e&&e.message)||e).slice(0,40)}];});}))
     .then(function(a){a.forEach(function(x){var o=TFB_ST.res[x[0]];if(x[1].err&&o&&!o.err)return;TFB_ST.res[x[0]]=x[1];});TFB_ST.busy=false;try{var sv={};TFB_TFS.forEach(function(k){if(TFB_ST.res[k]&&!TFB_ST.res[k].err)sv[k]=TFB_ST.res[k];});localStorage.setItem("edge_tfb_res",JSON.stringify(sv));}catch(e){window._dbg&&_dbg(e);}tfbPaint();},function(){TFB_ST.busy=false;});
 }
 function tfbPlace(){
@@ -2434,7 +2434,7 @@ function tfbPaint(){
     }
     h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);"><span style="width:26px;font-size:13px;font-weight:700;">'+k+'</span><span style="flex:1;font-size:10px;color:var(--text3);line-height:1.5;">'+mid+'</span>'+chip+'</div>';
   });
-  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'Swing '+TFB_SWING+' \u00b7 RSI 14':'synced')+'</span></div>';
+  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span>'+cnt.b+' bull \u00b7 '+cnt.r+' bear \u00b7 '+cnt.n+' neut</span><span>'+(auto?'Swing '+TFB_SW["D"]+' (1K '+TFB_SW["1K"]+') \u00b7 RSI 14':'synced')+'</span></div>';
   el.innerHTML=h;
   el.querySelector("#tfb-x").onclick=tfbClose;
   el.querySelectorAll("[data-m]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.mode=d.getAttribute("data-m");tfbSet(c);if(c.mode==="auto")tfbRefresh();tfbPaint();};});
