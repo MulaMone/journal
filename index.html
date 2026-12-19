@@ -2331,6 +2331,8 @@ function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 b
   }
   return out;
 }
+function rsi4On(){if(window._edgeDetached){if(window._rsi4Det===undefined) window._rsi4Det=rsiCfg().h4===true;return window._rsi4Det;}return rsiCfg().h4===true;} // 4H RSI lane on / off; a detached window cannot save (ss does nothing there), so it keeps its own choice in memory, starting from the main window's
+function rsi4Flip(){if(window._edgeDetached){window._rsi4Det=!rsi4On();return;}var c=rsiCfg();c.h4=!c.h4;ss("rsi_cfg",c);rsiGpuSync();}
 function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one
   if(!window._edgeDesktop||window._edgeDetached) return;
   try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(rsiCfg()),cache:"no-store",signal:ac.signal}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
@@ -2352,8 +2354,8 @@ function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned t
 // AUTO: structure sets the bias (last close through a confirmed swing = BOS / CHoCH, swing 5 bars each side, closed bars only);
 // RSI (Wilder 14 + the same average line as the RSI lane) only adds tags: OB/OS, MA / 50 rejection (confirm), WEAK. MANUAL: you set each one.
 var TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
-function tfbCfg(){var d={mode:"auto",man:{D:"n",W:"n","1K":"n","4H":"n"}},s=ls("tfb",null);if(s&&typeof s==="object"){if(s.mode==="manual"||s.mode==="auto")d.mode=s.mode;if(s.man&&typeof s.man==="object")TFB_TFS.forEach(function(k){if(s.man[k]==="b"||s.man[k]==="r"||s.man[k]==="n")d.man[k]=s.man[k];});}return d;}
-function tfbSet(c){ss("tfb",c);}
+function tfbCfg(){var d={mode:"auto",man:{D:"n",W:"n","1K":"n","4H":"n"}},s=window._edgeDetached&&window._tfbDet!==undefined?window._tfbDet:ls("tfb",null);if(s&&typeof s==="object"){if(s.mode==="manual"||s.mode==="auto")d.mode=s.mode;if(s.man&&typeof s.man==="object")TFB_TFS.forEach(function(k){if(s.man[k]==="b"||s.man[k]==="r"||s.man[k]==="n")d.man[k]=s.man[k];});}return d;}
+function tfbSet(c){if(window._edgeDetached){window._tfbDet=c;return;}ss("tfb",c);} // detached window: ss does nothing, so the choice lives in memory
 function tfbStruct(cs,S){ // -> {bias:"b"|"r"|null, ev:"BOS"|"CHoCH"|null, dir:"up"|"down"|null}
   S=S||TFB_SWING;var n=cs.length,sh=null,sl=null,bias=null,ev=null,i,j,ok,p;
   for(i=0;i<n;i++){
@@ -13575,9 +13577,9 @@ function chartTab(){
     rsi4Btn=h("button",{className:"btn rsi4-btn"});
     rsi4Btn.textContent="RSI";rsi4Btn.title="Show / hide the RSI lane";rsi4Btn.setAttribute("aria-label","RSI lane");
     var r4Sz=useWheels?40:30,r4Base="position:absolute;left:"+(8+r4Sz+6)+"px;bottom:"+(34+r4Sz+4)+"px;z-index:6;height:"+r4Sz+"px;padding:0 9px;font-size:"+(useWheels?14:11)+"px;font-weight:700;letter-spacing:1px;line-height:1;touch-action:manipulation;";
-    var styleR4=function(){var on=rsiCfg().h4===true,bt=rsi4Btn.style.bottom;rsi4Btn.style.cssText=r4Base+(on?"border-color:#00e5ff;color:#00e5ff;background:#00e5ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt)rsi4Btn.style.bottom=bt;};
+    var styleR4=function(){var on=rsi4On(),bt=rsi4Btn.style.bottom;rsi4Btn.style.cssText=r4Base+(on?"border-color:#00e5ff;color:#00e5ff;background:#00e5ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt)rsi4Btn.style.bottom=bt;};
     styleR4();
-    rsi4Btn.addEventListener("click",function(e){e.stopPropagation();var c=rsiCfg();c.h4=!c.h4;ss("rsi_cfg",c);rsiGpuSync();styleR4();try{if(window._rsiApply)window._rsiApply();}catch(er){window._dbg&&_dbg(er);}});
+    rsi4Btn.addEventListener("click",function(e){e.stopPropagation();rsi4Flip();styleR4();try{if(window._rsiApply)window._rsiApply();}catch(er){window._dbg&&_dbg(er);}});
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){rsi4Btn.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(rsi4Btn);
   }
@@ -14631,7 +14633,7 @@ function chartTab(){
         //    (the same hook the ENTRY pane uses), so the crosshair, labels, rays and zoom buttons already stay above it. ──
         var rsiRepaint=null,rsiApply=null;
         if((tf==="1d"||tf==="1w"||tf==="4h")&&!entryPane) (function(){
-          function rsiOn(){return tf==="4h"?rsiCfg().h4===true:showFvg;} var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
+          function rsiOn(){return tf==="4h"?rsi4On():showFvg;} var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
           function rsiGet(){var n=candles.length,fo=n>0&&candles[n-1].complete===false&&!(typeof cdChg!=="undefined"&&Date.now()-cdChg>600000),hold=rsiCfg().fm==="hide"&&fo,key=n+"|"+(n?candles[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?candles.slice(0,n-1):candles;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}rsiData.fo=fo&&!hold;return rsiData;} // "Forming bar" setting: hide leaves the forming candle out of the RSI, dash draws it dashed
           function rsiRange(){ // visible RSI range (always keeping 30 and 70 in view), shared by the lane painter and the pane's price scale
             var C=rsiCfg();if(C.sc==="fixed") return [0,100];
