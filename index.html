@@ -2350,12 +2350,10 @@ function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned t
   return {r:r,m:m};
 }
 
-// ── TF Bias floating panel (NQ): click the NQ icon in the chart title. D / W / 1k / 4H. Settings sync through "tfb" (ss -> cloud). ──
+// ── TF Bias floating panel (NQ): click the NQ icon in the chart title. D / W / 1k / 4H, always auto. ──
 // AUTO: structure sets the bias (last close through a confirmed swing = BOS / CHoCH, swing 5 bars each side, closed bars only);
-// RSI (Wilder 14 + the same average line as the RSI lane) only adds tags: OB/OS, MA / 50 rejection (confirm), WEAK. MANUAL: you set each one.
+// RSI (Wilder 14 + the same average line as the RSI lane) only adds tags: OB/OS, MA / 50 rejection (confirm), WEAK.
 var TFB_TFS=["D","W","1K","4H"],TFB_SWING=5,TFB_SW={D:5,W:5,"1K":2,"4H":5},TFB_CACHE={},TFB_ST={open:false,anchor:null,el:null,busy:false,timer:null,res:{}};
-function tfbCfg(){var d={mode:"auto",man:{D:"n",W:"n","1K":"n","4H":"n"}},s=window._edgeDetached&&window._tfbDet!==undefined?window._tfbDet:ls("tfb",null);if(s&&typeof s==="object"){if(s.mode==="manual"||s.mode==="auto")d.mode=s.mode;if(s.man&&typeof s.man==="object")TFB_TFS.forEach(function(k){if(s.man[k]==="b"||s.man[k]==="r"||s.man[k]==="n")d.man[k]=s.man[k];});}return d;}
-function tfbSet(c){if(window._edgeDetached){window._tfbDet=c;return;}ss("tfb",c);} // detached window: ss does nothing, so the choice lives in memory
 function tfbStruct(cs,S){ // -> {bias:"b"|"r"|null, ev:"BOS"|"CHoCH"|null, dir:"up"|"down"|null}
   S=S||TFB_SWING;var n=cs.length,sh=null,sl=null,bias=null,ev=null,i,j,ok,p;
   for(i=0;i<n;i++){
@@ -2411,13 +2409,12 @@ function tfbPlace(){
 }
 function tfbPaint(){
   var el=TFB_ST.el;if(!el||!TFB_ST.open) return;
-  var cfg=tfbCfg(),auto=cfg.mode==="auto",C={b:"#00e676",r:"#ff4444",n:"#ffab00"},L={b:"BULL",r:"BEAR",n:"NEUT"},cnt={b:0,r:0,n:0};
+  var C={b:"#00e676",r:"#ff4444",n:"#ffab00"},L={b:"BULL",r:"BEAR",n:"NEUT"},cnt={b:0,r:0,n:0};
   var h='<div id="tfb-hd" title="Drag to move" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2px;color:var(--text3);margin-bottom:8px;cursor:grab;touch-action:none;user-select:none;"><span>\u22ee\u22ee TF BIAS \u00b7 NQ</span><span id="tfb-x" style="cursor:pointer;font-size:16px;line-height:1;'+(typeof isMobile==="function"&&isMobile()?"font-size:24px;padding:10px 12px;margin:-14px -8px;":"padding:0 4px;")+'">\u00d7</span></div>'
-   +'<div style="display:flex;background:var(--bg2);border:1px solid var(--border);border-radius:3px;margin-bottom:8px;">'
-   +["auto","manual"].map(function(m){var on=cfg.mode===m;return '<div data-m="'+m+'" style="flex:1;text-align:center;font-size:11px;letter-spacing:1px;padding:6px 0;cursor:pointer;'+(on?'background:var(--panel3);color:var(--accent);font-weight:700;':'color:var(--text3);')+'">'+m.toUpperCase()+'</div>';}).join("")+'</div>';
+   +'<div style="height:34px;"></div>';
   TFB_TFS.forEach(function(k){
     var bias,mid="",chip="";
-    if(auto){
+    {
       var o=TFB_ST.res[k];
       if(!o){bias=null;mid='<span style="color:var(--text3)">\u2026</span>';}
       else if(o.err){bias=null;mid='<span style="color:var(--red)" title="'+String(o.err).replace(/[<>"&]/g,"")+'">no data: '+String(o.err).replace(/[<>"&]/g,"")+'</span>';}
@@ -2430,17 +2427,12 @@ function tfbPaint(){
       }
       if(bias){cnt[bias]++;chip='<span style="width:58px;text-align:center;font-size:11px;font-weight:700;letter-spacing:1px;padding:3px 0;border-radius:3px;color:'+C[bias]+';background:'+C[bias]+'15;border:1px solid '+C[bias]+'35;">'+L[bias]+'</span>';}
       else chip='<span style="width:58px;text-align:center;color:var(--text3);">\u2014</span>';
-    }else{
-      bias=cfg.man[k];cnt[bias]++;mid='<span>Set by you</span>';
-      chip='<div style="display:flex;gap:3px;">'+["b","n","r"].map(function(v){var on=bias===v;return '<span data-k="'+k+'" data-v="'+v+'" style="font-size:10px;font-weight:700;width:34px;text-align:center;padding:4px 0;border-radius:3px;cursor:pointer;border:1px solid '+(on?C[v]:'var(--border)')+';color:'+(on?C[v]:'var(--text3)')+';'+(on?'background:'+C[v]+'20;':'')+'">'+L[v]+'</span>';}).join("")+'</div>';
     }
     h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);"><span style="width:26px;font-size:13px;font-weight:700;">'+k+'</span><span style="flex:1;font-size:10px;color:var(--text3);line-height:1.5;">'+mid+'</span>'+chip+'</div>';
   });
-  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span><span style="color:#00e676">'+cnt.b+' bull</span> \u00b7 <span style="color:#ff4444">'+cnt.r+' bear</span> \u00b7 <span style="color:#8fadd4">'+cnt.n+' neut</span></span><span>'+(auto?'':'synced')+'</span></div>';
+  h+='<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);white-space:nowrap;gap:8px;"><span><span style="color:#00e676">'+cnt.b+' bull</span> \u00b7 <span style="color:#ff4444">'+cnt.r+' bear</span> \u00b7 <span style="color:#8fadd4">'+cnt.n+' neut</span></span></div>';
   el.innerHTML=h;
   el.querySelector("#tfb-x").onclick=tfbClose;
-  el.querySelectorAll("[data-m]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.mode=d.getAttribute("data-m");tfbSet(c);if(c.mode==="auto")tfbRefresh();tfbPaint();};});
-  el.querySelectorAll("[data-k]").forEach(function(d){d.onclick=function(){var c=tfbCfg();c.man[d.getAttribute("data-k")]=d.getAttribute("data-v");tfbSet(c);tfbPaint();};});
   tfbPlace();
 }
 function tfbClose(){TFB_ST.open=false;TFB_ST.moved=false;TFB_ST.x=null;TFB_ST.y=null;clearInterval(TFB_ST.timer);if(TFB_ST.el&&TFB_ST.el.parentNode)TFB_ST.el.parentNode.removeChild(TFB_ST.el);TFB_ST.el=null;}
@@ -2458,10 +2450,10 @@ function tfbToggle(anchor){
   el.addEventListener("click",function(e){if(Date.now()<(TFB_ST.noClick||0)){e.stopPropagation();e.preventDefault();}},true); // the tap that ends a drag must not press a button
   if(typeof isMobile==="function"&&isMobile()) el.style.touchAction="none";
   if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
-  tfbPaint();if(tfbCfg().mode==="auto")tfbRefresh();
+  tfbPaint();tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
     if(TFB_ST.anchor&&TFB_ST.anchor.isConnected)TFB_ST.gone=0;else if(++TFB_ST.gone>=4){tfbClose();return;} // left the NQ chart: close
-    if(++tk>=60){tk=0;if(tfbCfg().mode==="auto")tfbRefresh();}},1000);
+    if(++tk>=60){tk=0;tfbRefresh();}},1000);
 }
 function tfbHook(hd){ // call after the NQ chart title is built; the icon (or the whole title) opens the panel
   if(!hd) return;var a=hd.querySelector("[role=img]")||hd;
