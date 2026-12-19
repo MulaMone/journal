@@ -5220,7 +5220,8 @@ impl eframe::App for App {
                     }
                 }
                 if self.intraday {
-                    if ui.selectable_label(self.show_htf, "HTF").clicked() {
+                    let htf_txt = egui::RichText::new("HTF").color(if self.show_htf { Color32::from_rgb(0xc8, 0xa1, 0x65) } else { Color32::from_rgb(150, 165, 195) });
+                    if ui.selectable_label(self.show_htf, htf_txt).clicked() {
                         self.show_htf = !self.show_htf;
                     }
                     if self.show_htf {
@@ -6210,7 +6211,7 @@ impl eframe::App for App {
                     }
                     let x0 = x0.max(plot.left());
                     let (yt, yb) = (y_of(z.hi0), y_of(z.lo0));
-                    grad_rect(&clip, Rect::from_min_max(Pos2::new(x0, yt), Pos2::new(plot.right(), yb)), hexc(0xff7a1a, 0.30), hexc(0xff7a1a, 0.05), hexc(0xff7a1a, 0.05), hexc(0xff7a1a, 0.30));
+                    grad_rect(&clip, Rect::from_min_max(Pos2::new(x0, yt), Pos2::new(plot.right(), yb)), hexc(0xc8a165, 0.30), hexc(0xc8a165, 0.05), hexc(0xc8a165, 0.05), hexc(0xc8a165, 0.30));
                     let (bt, bb, edge) = if z.up && z.hi < z.hi0 {
                         (Some(yt), Some(y_of(z.hi)), Some(y_of(z.hi)))
                     } else if !z.up && z.lo > z.lo0 {
@@ -6224,7 +6225,7 @@ impl eframe::App for App {
                             clip.hline(x0..=plot.right(), snapc(ed), Stroke::new(hair, hexc(0x8b9cff, 0.9)));
                         }
                     }
-                    let o = Stroke::new(hair, hexc(0xff7a1a, 0.85));
+                    let o = Stroke::new(hair, hexc(0xc8a165, 0.85));
                     clip.hline(x0..=plot.right(), snapc(yt), o);
                     clip.hline(x0..=plot.right(), snapc(yb), o);
                     let tw = text_w(&painter, &tag, &tfont);
@@ -6232,7 +6233,7 @@ impl eframe::App for App {
                     let ty = (yt + yb) / 2.0;
                     if tx >= x0 + 4.0 && ty > plot.top() && ty < plot.bottom() {
                         clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 3.0, ty - 7.0), Pos2::new(tx + tw + 3.0, ty + 7.0)), 0.0, hexc(0x040d1a, 0.75));
-                        clip.text(Pos2::new(tx, ty), Align2::LEFT_CENTER, &tag, tfont.clone(), rgb(0xff7a1a));
+                        clip.text(Pos2::new(tx, ty), Align2::LEFT_CENTER, &tag, tfont.clone(), rgb(0xc8a165));
                     }
                 }
             }
