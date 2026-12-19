@@ -1625,7 +1625,7 @@ function _uploadNow(id){
       gh_token:ls("gh_token",""),
       logins:ls("logins",[]),
       energy:{hubpx:ls("en_hubpx",{}),hubbasis:ls("en_hubbasis",{}),hubmode:ls("en_hubmode",{}),corr:ls("en_corr",{}),hr:ls("en_hr",10.5),thr:ls("en_thr",1500),rules:ls("en_rules",{}),notices:ls("en_notices",[])},
-      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,bell930:localStorage.getItem("edge_bell930")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null},
+      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,bell930:localStorage.getItem("edge_bell930")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null,show_piv:localStorage.getItem("edge_show_piv")||null},
       accounts:State.accounts,
       cg:State.cg,
       nt_det:State.ntDet,
@@ -1754,7 +1754,7 @@ function loadFromCloud(syncId,callback){
       if(s.gh_token) ss("gh_token",s.gh_token);
       if(Array.isArray(s.logins)) ss("logins",s.logins);
       if(s.energy&&typeof s.energy==="object"){var _en2=s.energy;[["hubpx","en_hubpx"],["hubbasis","en_hubbasis"],["hubmode","en_hubmode"],["corr","en_corr"],["hr","en_hr"],["thr","en_thr"],["rules","en_rules"],["notices","en_notices"]].forEach(function(m){if(_en2[m[0]]!==undefined&&_en2[m[0]]!==null)try{localStorage.setItem("edge_"+m[1],JSON.stringify(_en2[m[0]]));}catch(e){_dbg(e);}});}
-      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.bell930!==null&&_as.bell930!==undefined)localStorage.setItem("edge_bell930",_as.bell930);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);}
+      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.bell930!==null&&_as.bell930!==undefined)localStorage.setItem("edge_bell930",_as.bell930);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);if(_as.show_piv!==null&&_as.show_piv!==undefined)localStorage.setItem("edge_show_piv",_as.show_piv);}
       if(s.accounts&&s.accounts.length){var _localAccts=State.accounts||[];var _merged=s.accounts.map(function(ca){var la=_localAccts.find(function(x){return x.id===ca.id;})||null;var comms=ca.commissions!==undefined?ca.commissions:(la&&la.commissions!==undefined?la.commissions:undefined);var comm=ca.commission!==undefined?ca.commission:(la&&la.commission!==undefined?la.commission:undefined);var out=Object.assign({},ca);if(comms!==undefined)out.commissions=comms;if(comm!==undefined)out.commission=comm;return out;});State.accounts=_merged;ss("accounts",_merged);}
       if(s.cg&&typeof s.cg==="object"&&(s.cg.at||0)>(State.cg.at||0)){State.cg=_cgNorm(s.cg);try{localStorage.setItem("edge_cg",JSON.stringify(State.cg));}catch(e){_dbg(e);}}
       if(s.nt_det&&typeof s.nt_det==="object"&&Array.isArray(s.nt_det.list)&&(s.nt_det.at||0)>(State.ntDet.at||0)){State.ntDet=s.nt_det;try{localStorage.setItem("edge_ntDet",JSON.stringify(State.ntDet));}catch(e){_dbg(e);}}
@@ -13319,6 +13319,28 @@ function chartTab(){
     addPrevBtn(pwBtn);
   }
 
+  // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default. On / off is synced across devices (edge_show_piv / app_settings.show_piv). Series are collected in pivSeries by the PIV block below.
+  var showPiv=localStorage.getItem("edge_show_piv")==="1",pivSeries=[],pivLive=null,pivBtn=null,pivX3=false;
+  if((tf==="1d"||tf==="4h"||tf==="1h")&&!eodOnly){
+    pivBtn=h("button",{className:"btn"});
+    pivBtn.textContent="PIV \u00B7 "+(tf==="1d"?"M":"W");
+    pivBtn.title=tf==="1d"?"Show / hide this month's pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)":"Show / hide this week's pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
+    var stylePiv=function(){
+      var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
+      pivBtn.style.cssText=bs+(showPiv?"border-color:#00d4d4;color:#00d4d4;background:#00d4d418;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
+    };
+    stylePiv();
+    pivBtn.addEventListener("click",function(){
+      showPiv=!showPiv;
+      try{localStorage.setItem("edge_show_piv",showPiv?"1":"0");}catch(e){_dbg(e);}
+      stylePiv();
+      pivSeries.forEach(function(x){try{x.applyOptions({visible:showPiv&&(!x._x3||pivX3)});}catch(e){_dbg(e);}});
+      try{syncToCloud();}catch(e){_dbg(e);}
+    });
+    ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pivBtn.addEventListener(ev,function(e){e.stopPropagation();});});
+    addPrevBtn(pivBtn);
+  }
+
   if(focusTs){
     var clearBtn=h("button",{className:"btn"});
     clearBtn.style.cssText="border-color:var(--accent);color:var(--accent);";
@@ -15658,6 +15680,78 @@ function expiryEvents(sym){
         }).catch(_dbg);
       })();
 
+      // ── PIV: pivots of the CURRENT month (1d) / week (1h, 4h), from the prior period's high / low / close ──
+      // P = (H+L+C)/3 · R1 = 2P-L · S1 = 2P-H · R2 = P+(H-L) · S2 = P-(H-L) · R3 = H+2(P-L) · S3 = L-2(H-P).
+      // Solid lines from the first candle of the period, run out ahead of price (no need to wait for candles to print).
+      // R3 / S3 only appear once R2 or S2 has traded this period (both together), then stay for the rest of the period.
+      if((tf==="1d"||tf==="4h"||tf==="1h")&&!eodOnly&&pivBtn&&candles.length>2) (function(){
+        var wantM=tf==="1d";
+        var keyOf=wantM
+          ?function(c){var dd=new Date((c.time+anchorShift)*1000);return dd.getUTCFullYear()*12+dd.getUTCMonth();}
+          :function(c){return Math.floor((Math.floor(dayT(c)/86400)+3)/7);}; // Monday-start trading week, same split as the PWC lines
+        var PIVC=[["R3","#ff4444",1],["R2","#ff4444",0],["R1","#ff4444",0],["P","#cc5500",0],["S1","#00e676",0],["S2","#00e676",0],["S3","#00e676",1]];
+        var AHEAD=10; // bars the lines run past the newest candle
+        var pivL=null,startIdx=0;
+        function levelsOf(h,l,c){var p=(h+l+c)/3;return {R3:h+2*(p-l),R2:p+(h-l),R1:2*p-l,P:p,S1:2*p-h,S2:p-(h-l),S3:l-2*(h-p)};}
+        function touched(){
+          if(!pivL) return false;
+          for(var i=startIdx;i<candles.length;i++){if(candles[i].high>=pivL.R2||candles[i].low<=pivL.S2) return true;}
+          return false;
+        }
+        function applyVis(){pivSeries.forEach(function(x){try{x.applyOptions({visible:showPiv&&(!x._x3||pivX3)});}catch(e){_dbg(e);}});}
+        function draw(prev){
+          if(!prev||!isFinite(prev.h)||!isFinite(prev.l)||!isFinite(prev.c)||prev.h<=prev.l) return;
+          pivL=levelsOf(prev.h,prev.l,prev.c);
+          pivX3=touched();
+          pivSeries.forEach(function(x){try{chart.removeSeries(x);}catch(e){_dbg(e);}});
+          pivSeries=[];
+          var lastT=candles[candles.length-1].time,fut=[];
+          for(var k=1;k<=AHEAD;k++) fut.push(lastT+k*periodSec);
+          PIVC.forEach(function(d){
+            var v=pivL[d[0]];
+            if(!isFinite(v)) return;
+            var data=[];
+            for(var i=startIdx;i<candles.length;i++) data.push({time:candles[i].time,value:v});
+            fut.forEach(function(t){data.push({time:t,value:v});});
+            var ps=chart.addLineSeries({color:d[1],lineWidth:d[0]==="P"?2:1,lineStyle:LightweightCharts.LineStyle.Solid,visible:showPiv&&(!d[2]||pivX3),title:d[0],lastValueVisible:true,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
+            ps.setData(data);ps._x3=!!d[2];pivSeries.push(ps);
+          });
+        }
+        // live: a candle that trades R2 / S2 brings R3 / S3 in at once (and they stay)
+        pivLive=function(){
+          if(!pivL||pivX3||!candles.length) return;
+          var c=candles[candles.length-1];
+          if(c.high>=pivL.R2||c.low<=pivL.S2){pivX3=true;applyVis();}
+        };
+        // where the current period starts, and the period before it
+        var curKey=keyOf(candles[candles.length-1]);
+        startIdx=candles.length-1;
+        while(startIdx>0&&keyOf(candles[startIdx-1])===curKey) startIdx--;
+        var prev=null;
+        if(startIdx>0){
+          var pk=keyOf(candles[startIdx-1]),j=startIdx-1,hi=-Infinity,lo=Infinity;
+          while(j>=0&&keyOf(candles[j])===pk){if(candles[j].high>hi) hi=candles[j].high;if(candles[j].low<lo) lo=candles[j].low;j--;}
+          if(j>=0) prev={h:hi,l:lo,c:candles[startIdx-1].close}; // the previous period is fully loaded (something older sits before it)
+        }
+        if(prev){draw(prev);return;}
+        // not enough history loaded: take the prior period's H / L / C from the OANDA weekly / monthly candles
+        var gran=wantM?"M":"W",pcSec2=wantM?2592000:604800;
+        var n2=Math.min(5000,Math.ceil((candles[candles.length-1].time-candles[0].time)/pcSec2)+4);
+        var url2=OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+gran+"&price=M&count="+n2+"&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York");
+        chartFetchJson(url2).then(function(d){
+          if(myLoadToken!==_chartLoadToken) return;
+          var hs=((d&&d.candles)||[]).map(function(c){
+            var _pu=Math.floor(new Date(c.time).getTime()/1000);
+            return {t:_pu-etOff(_pu),c:parseFloat(c.mid.c),h:parseFloat(c.mid.h),l:parseFloat(c.mid.l)};
+          });
+          if(hs.length<2) return;
+          var lastT2=candles[candles.length-1].time,hi2=0;
+          while(hi2+1<hs.length&&hs[hi2+1].t<=lastT2) hi2++;
+          if(hi2<1) return;
+          draw(hs[hi2-1]);
+        }).catch(_dbg);
+      })();
+
       // ── Intraday mode: previous DAY / WEEK / MONTH high, low, close with tags ──
       // One daily fetch feeds all three (same session anchor + week/month split as the other levels).
       // Lines are full-width price lines; tags are DOM pills at the right edge of the plot. Levels that
@@ -17066,7 +17160,8 @@ function expiryEvents(sym){
       function keepBar(b){var n=candles.length,l=n?candles[n-1]:null;if(!l) return;
         if(b.time>l.time){l.complete=true;candles.push({u:b.time+(l.u-l.time),time:b.time,open:b.open,high:b.high,low:b.low,close:b.close});}
         else if(b.time===l.time){l.open=b.open;l.high=b.high;l.low=b.low;l.close=b.close;}
-        if(fvgLive&&showFvg) fvgLive();}
+        if(fvgLive&&showFvg) fvgLive();
+        if(pivLive) pivLive();}
       // Poll cadence: with the tick stream running, the poll is only a backup/gap-repair, so tick it every 5s but
       // skip while the stream is healthy (any message in the last 12s, heartbeats included) unless 30s have passed.
       // Non-stream views (DXY, 10Y, monthly) keep their old 15s poll.
