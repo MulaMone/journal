@@ -5412,8 +5412,8 @@ impl eframe::App for App {
             };
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
             let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
-            // RSI pane: daily / weekly charts, only while the FVG button is on (like the D 14 / D 31 EMAs); it uses the same bottom pane as ENTRY
-            let rsi_on = self.show_fvg && (self.tf == "D" || self.tf == "W") && cs.len() > 30;
+            // RSI pane: 4h / daily / weekly charts, only while the FVG button is on (like the D 14 / D 31 EMAs); it uses the same bottom pane as ENTRY
+            let rsi_on = self.show_fvg && (self.tf == "D" || self.tf == "W" || self.tf == "4h") && cs.len() > 30;
             let pane_on = entry_on || rsi_on;
             let mut rsi_map: Option<(f32, f32, f64, f64)> = None; // the RSI pane's scale, for the crosshair tag
             let entry_h = if pane_on { ((full.height() - AXIS_H) * if rsi_on { 0.27 } else { 0.29 }).round() } else { 0.0 };
