@@ -13274,15 +13274,15 @@ function chartTab(){
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pqBtn.addEventListener(ev,function(e){e.stopPropagation();});});
     addPrevBtn(pqBtn);
   }
-  // M (weekly): show / hide the purple MONTH lines. Off by default. Desktop: the empty "#" slot at the far left (nothing else moves); phone: just above the R button.
+  // M (weekly): show / hide the purple MONTH lines. Off by default. Phone and desktop: just above the R / ROLL button (the top-left slot is the PIV \u00B7 Q button).
   var showMw=State.chart_show_mw===true,mwRepaint=null,mwBtn=null;
   if(tf==="1w"&&!eodOnly){
     mwBtn=h("button",{className:"btn mw-btn"});
     mwBtn.textContent="M";
-    var mwSz=useWheels?40:0,mwBase=useWheels?"position:absolute;left:"+(8+mwSz+6)+"px;bottom:"+(34+mwSz+4)+"px;z-index:6;width:"+mwSz+"px;height:"+mwSz+"px;padding:0;font-size:16px;font-weight:700;line-height:1;touch-action:manipulation;":"position:absolute;left:8px;top:8px;z-index:6;padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
+    var mwSz=useWheels?40:30,mwBase="position:absolute;left:"+(8+mwSz+6)+"px;bottom:"+(34+mwSz+4)+"px;z-index:6;width:"+mwSz+"px;height:"+mwSz+"px;padding:0;font-size:"+(useWheels?16:14)+"px;font-weight:700;line-height:1;touch-action:manipulation;"; // phone and desktop: just above the R / ROLL button
     var styleMw=function(){mwBtn.style.cssText=mwBase+(showMw?"border-color:#b06aff;color:#b06aff;background:#b06aff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");};
     styleMw();mwBtn.title="Show / hide the month lines";
-    mwBtn.addEventListener("click",function(){showMw=!showMw;State.chart_show_mw=showMw;var bt=mwBtn.style.bottom;styleMw();if(bt&&useWheels)mwBtn.style.bottom=bt;if(mwRepaint)mwRepaint();});
+    mwBtn.addEventListener("click",function(){showMw=!showMw;State.chart_show_mw=showMw;var bt=mwBtn.style.bottom;styleMw();if(bt)mwBtn.style.bottom=bt;if(mwRepaint)mwRepaint();});
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){mwBtn.addEventListener(ev,function(e){e.stopPropagation();});});
   }
   // PM (8h) / PY (1w) toggles: show / hide the previous-month (8h) or previous-year (weekly) lines. Series register via pmApply / pyApply / pySeries below.
@@ -13321,10 +13321,10 @@ function chartTab(){
 
   // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default. On / off is synced across devices (edge_show_piv / app_settings.show_piv). Series are collected in pivSeries by the PIV block below.
   var showPiv=localStorage.getItem("edge_show_piv")==="1",pivSeries=[],pivLive=null,pivBtn=null,pivX3=false;
-  if((tf==="1d"||tf==="4h"||tf==="1h")&&!eodOnly){
+  if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h")&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
-    pivBtn.textContent="PIV \u00B7 "+(tf==="1d"?"M":"W");
-    pivBtn.title=tf==="1d"?"Show / hide this month's pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)":"Show / hide this week's pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
+    pivBtn.textContent="PIV";
+    pivBtn.title="Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
       var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
       pivBtn.style.cssText=bs+(showPiv?"border-color:#00d4d4;color:#00d4d4;background:#00d4d418;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
@@ -13338,7 +13338,8 @@ function chartTab(){
       try{syncToCloud();}catch(e){_dbg(e);}
     });
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pivBtn.addEventListener(ev,function(e){e.stopPropagation();});});
-    addPrevBtn(pivBtn);
+    if(tf==="1w"&&!useWheels){fvgBox.insertBefore(pivBtn,fvgBox.firstChild);fvgBox.style.left="8px";} // weekly desktop: first in the top-left row, in the slot the M button used to have
+    else addPrevBtn(pivBtn);
   }
 
   if(focusTs){
@@ -14531,7 +14532,7 @@ function chartTab(){
                 if(b.dataset.rb0===undefined) b.dataset.rb0=b.style.bottom;
                 b.style.bottom=eh?(th+eh+8)+"px":b.dataset.rb0;
               });
-              if(mwBtn&&useWheels){if(mwBtn.dataset.rb0===undefined) mwBtn.dataset.rb0=mwBtn.style.bottom;mwBtn.style.bottom=eh?(th+eh+8+44)+"px":mwBtn.dataset.rb0;} // phone: M stays just above R
+              if(mwBtn){if(mwBtn.dataset.rb0===undefined) mwBtn.dataset.rb0=mwBtn.style.bottom;mwBtn.style.bottom=eh?(th+eh+8+(useWheels?44:34))+"px":mwBtn.dataset.rb0;} // M stays just above R / ROLL
               if(eh&&rsiSer){try{chart.panes()[0].setStretchFactor(Math.max(1,ph-1-eh));chart.panes()[1].setStretchFactor(eh);rsiSer.priceScale().applyOptions({scaleMargins:{top:8/eh,bottom:8/eh}});}catch(e){window._dbg&&_dbg(e);}}
               var p0=Math.max(1,ph-1-eh);series.priceScale().applyOptions({scaleMargins:eh?{top:0.08*ph/p0,bottom:0.04*ph/p0}:{top:0.2,bottom:0.1}}); // the lane is its own pane now: margins are fractions of the candle pane
             }
@@ -15680,21 +15681,28 @@ function expiryEvents(sym){
         }).catch(_dbg);
       })();
 
-      // ── PIV: pivots of the CURRENT month (1d) / week (1h, 4h), from the prior period's high / low / close ──
+      // ── PIV: pivots of the CURRENT month (1d) / quarter (1w) / week (1h, 4h), from the prior period's high / low / close ──
       // P = (H+L+C)/3 · R1 = 2P-L · S1 = 2P-H · R2 = P+(H-L) · S2 = P-(H-L) · R3 = H+2(P-L) · S3 = L-2(H-P).
       // Solid lines from the first candle of the period, run out ahead of price (no need to wait for candles to print).
       // R3 / S3 only appear once R2 or S2 has traded this period (both together), then stay for the rest of the period.
-      if((tf==="1d"||tf==="4h"||tf==="1h")&&!eodOnly&&pivBtn&&candles.length>2) (function(){
-        var wantM=tf==="1d";
+      if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h")&&!eodOnly&&pivBtn&&candles.length>2) (function(){
+        var wantM=tf==="1d",wantQ=tf==="1w";
+        var qOf=function(t){var q=new Date(t*1000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);}; // calendar quarter of a (session-shifted) time
         var keyOf=wantM
           ?function(c){var dd=new Date((c.time+anchorShift)*1000);return dd.getUTCFullYear()*12+dd.getUTCMonth();}
+          :wantQ
+          ?function(c){return qOf(c.time+anchorShift+2*86400);} // weekly bar -> quarter, same rule as the PQ lines (a bar straddling a boundary counts where most of it sits)
           :function(c){return Math.floor((Math.floor(dayT(c)/86400)+3)/7);}; // Monday-start trading week, same split as the PWC lines
         var PIVC=[["R3","#ff4444",1],["R2","#ff4444",0],["R1","#ff4444",0],["P","#cc5500",0],["S1","#00e676",0],["S2","#00e676",0],["S3","#00e676",1]];
         var AHEAD=10; // bars the lines run past the newest candle
-        var pivL=null,startIdx=0;
+        var pivL=null,startIdx=0,dsQ=null,curQK=null; // dsQ / curQK: weekly chart only (daily bars + the current quarter, for the R2 / S2 touch test)
         function levelsOf(h,l,c){var p=(h+l+c)/3;return {R3:h+2*(p-l),R2:p+(h-l),R1:2*p-l,P:p,S1:2*p-h,S2:p-(h-l),S3:l-2*(h-p)};}
         function touched(){
           if(!pivL) return false;
+          if(wantQ&&dsQ){ // weekly bars straddle quarter boundaries: test with the daily bars of this quarter
+            for(var q=0;q<dsQ.length;q++){if(qOf(dsQ[q].t+anchorShift)===curQK&&(dsQ[q].h>=pivL.R2||dsQ[q].l<=pivL.S2)) return true;}
+            return false;
+          }
           for(var i=startIdx;i<candles.length;i++){if(candles[i].high>=pivL.R2||candles[i].low<=pivL.S2) return true;}
           return false;
         }
@@ -15732,6 +15740,30 @@ function expiryEvents(sym){
           var pk=keyOf(candles[startIdx-1]),j=startIdx-1,hi=-Infinity,lo=Infinity;
           while(j>=0&&keyOf(candles[j])===pk){if(candles[j].high>hi) hi=candles[j].high;if(candles[j].low<lo) lo=candles[j].low;j--;}
           if(j>=0) prev={h:hi,l:lo,c:candles[startIdx-1].close}; // the previous period is fully loaded (something older sits before it)
+        }
+        if(wantQ){
+          // the previous quarter's H / L / C come from the daily candles (exact; weekly bars would be off at the quarter edges)
+          var nQ=Math.min(5000,Math.ceil((candles[candles.length-1].time-candles[0].time)/86400)+100); // +100d so the quarter before the first visible one is complete
+          dailyLv(nQ).then(function(d){
+            if(myLoadToken!==_chartLoadToken) return;
+            var ds=((d&&d.candles)||[]).map(function(c){
+              var _pu=Math.floor(new Date(c.time).getTime()/1000);
+              return {t:_pu-etOff(_pu),h:parseFloat(c.mid.h),l:parseFloat(c.mid.l),c:parseFloat(c.mid.c)};
+            });
+            if(ds.length<2) return;
+            var qm={},firstK=qOf(ds[0].t+anchorShift);
+            ds.forEach(function(x){
+              var k=qOf(x.t+anchorShift),q=qm[k]||(qm[k]={h:-Infinity,l:Infinity,c:null});
+              q.c=x.c;
+              if(x.h>q.h) q.h=x.h;
+              if(x.l<q.l) q.l=x.l;
+            });
+            curQK=curKey;dsQ=ds;
+            var pq=qm[curKey-1];
+            if(!pq||curKey-1===firstK) return; // prior quarter missing, or only partly loaded
+            draw({h:pq.h,l:pq.l,c:pq.c});
+          }).catch(_dbg);
+          return;
         }
         if(prev){draw(prev);return;}
         // not enough history loaded: take the prior period's H / L / C from the OANDA weekly / monthly candles
