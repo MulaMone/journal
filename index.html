@@ -1625,7 +1625,7 @@ function _uploadNow(id){
       gh_token:ls("gh_token",""),
       logins:ls("logins",[]),
       energy:{hubpx:ls("en_hubpx",{}),hubbasis:ls("en_hubbasis",{}),hubmode:ls("en_hubmode",{}),corr:ls("en_corr",{}),hr:ls("en_hr",10.5),thr:ls("en_thr",1500),rules:ls("en_rules",{}),notices:ls("en_notices",[])},
-      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,bell930:localStorage.getItem("edge_bell930")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null,show_piv:localStorage.getItem("edge_show_piv")||null},
+      app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,bell930:localStorage.getItem("edge_bell930")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null},
       accounts:State.accounts,
       cg:State.cg,
       nt_det:State.ntDet,
@@ -1754,7 +1754,7 @@ function loadFromCloud(syncId,callback){
       if(s.gh_token) ss("gh_token",s.gh_token);
       if(Array.isArray(s.logins)) ss("logins",s.logins);
       if(s.energy&&typeof s.energy==="object"){var _en2=s.energy;[["hubpx","en_hubpx"],["hubbasis","en_hubbasis"],["hubmode","en_hubmode"],["corr","en_corr"],["hr","en_hr"],["thr","en_thr"],["rules","en_rules"],["notices","en_notices"]].forEach(function(m){if(_en2[m[0]]!==undefined&&_en2[m[0]]!==null)try{localStorage.setItem("edge_"+m[1],JSON.stringify(_en2[m[0]]));}catch(e){_dbg(e);}});}
-      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.bell930!==null&&_as.bell930!==undefined)localStorage.setItem("edge_bell930",_as.bell930);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);if(_as.show_piv!==null&&_as.show_piv!==undefined)localStorage.setItem("edge_show_piv",_as.show_piv);}
+      if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.bell930!==null&&_as.bell930!==undefined)localStorage.setItem("edge_bell930",_as.bell930);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);}
       if(s.accounts&&s.accounts.length){var _localAccts=State.accounts||[];var _merged=s.accounts.map(function(ca){var la=_localAccts.find(function(x){return x.id===ca.id;})||null;var comms=ca.commissions!==undefined?ca.commissions:(la&&la.commissions!==undefined?la.commissions:undefined);var comm=ca.commission!==undefined?ca.commission:(la&&la.commission!==undefined?la.commission:undefined);var out=Object.assign({},ca);if(comms!==undefined)out.commissions=comms;if(comm!==undefined)out.commission=comm;return out;});State.accounts=_merged;ss("accounts",_merged);}
       if(s.cg&&typeof s.cg==="object"&&(s.cg.at||0)>(State.cg.at||0)){State.cg=_cgNorm(s.cg);try{localStorage.setItem("edge_cg",JSON.stringify(State.cg));}catch(e){_dbg(e);}}
       if(s.nt_det&&typeof s.nt_det==="object"&&Array.isArray(s.nt_det.list)&&(s.nt_det.at||0)>(State.ntDet.at||0)){State.ntDet=s.nt_det;try{localStorage.setItem("edge_ntDet",JSON.stringify(State.ntDet));}catch(e){_dbg(e);}}
@@ -13319,27 +13319,26 @@ function chartTab(){
     addPrevBtn(pwBtn);
   }
 
-  // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default. On / off is synced across devices (edge_show_piv / app_settings.show_piv). Series are collected in pivSeries by the PIV block below.
-  var showPiv=localStorage.getItem("edge_show_piv")==="1",pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
+  // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default and after every reload (kept only for the session in window._pivOn). Series are collected in pivSeries by the PIV block below.
+  var showPiv=window._pivOn===true,pivAbs=useWheels&&!intraday&&(tf==="1d"||tf==="1w"),pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
   if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||intraday)&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
     pivBtn.textContent="PIV";
     pivBtn.title=intraday?"Show / hide the weekly, monthly and quarterly pivots (tagged W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
-      var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
+      var bs=(pivAbs?"position:absolute;left:8px;top:8px;z-index:6;":"")+"padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
       pivBtn.style.cssText=bs+(showPiv?"border-color:#00d4d4;color:#00d4d4;background:#00d4d418;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
     };
     stylePiv();
     pivBtn.addEventListener("click",function(){
       showPiv=!showPiv;
-      try{localStorage.setItem("edge_show_piv",showPiv?"1":"0");}catch(e){_dbg(e);}
+      window._pivOn=showPiv;
       stylePiv();
       pivSeries.forEach(function(x){try{x.applyOptions({visible:showPiv&&(!x._x3||pivX3)});}catch(e){_dbg(e);}});
       if(pivRepaint)pivRepaint();
-      try{syncToCloud();}catch(e){_dbg(e);}
     });
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pivBtn.addEventListener(ev,function(e){e.stopPropagation();});});
-    if(useWheels)prevWrap.insertBefore(pivBtn,prevWrap.firstChild);else fvgBox.insertBefore(pivBtn,fvgBox.firstChild); // PIV is always the first button of the top-left row (before PQ / PM / PY / PW / FVG)
+    if(pivAbs){/* phone, 1d / 1w: takes the INTRADAY button slot (appended to the chart below) */}else if(useWheels&&!intraday)prevWrap.insertBefore(pivBtn,prevWrap.firstChild);else fvgBox.insertBefore(pivBtn,fvgBox.firstChild); // PIV is always the first button of the top-left row (before PQ / PM / PY / PW / FVG)
   }
 
   if(focusTs){
@@ -13435,7 +13434,7 @@ function chartTab(){
   layoutTrades();
   var _lt=function(){if(!chartDiv.isConnected){window.removeEventListener("resize",_lt);return;}layoutTrades();};
   window.addEventListener("resize",_lt);
-  if(useWheels&&idToggle){
+  if(useWheels&&idToggle&&!pivAbs){
     var idMob=h("button",{className:"btn"});
     idMob.textContent="INTRADAY";
     idMob.style.cssText="position:absolute;left:8px;top:8px;z-index:6;padding:6px 10px;font-size:11px;font-weight:700;touch-action:manipulation;"+(intraday
@@ -13445,6 +13444,7 @@ function chartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){idMob.addEventListener(ev,function(e){e.stopPropagation();},{capture:false});});
     chartDiv.appendChild(idMob);
   }
+  if(pivAbs&&pivBtn) chartDiv.appendChild(pivBtn);
   if(numBtnMobile) chartDiv.appendChild(numBtnMobile);
   if(mwBtn) chartDiv.appendChild(mwBtn);
   if(useWheels&&prevWrap.childNodes.length) chartDiv.appendChild(prevWrap);
