@@ -137,7 +137,30 @@ window.addEventListener("keydown",function(e){
 <link rel="preconnect" href="https://api-fxpractice.oanda.com" crossorigin>
 <link rel="preconnect" href="https://stream-fxpractice.oanda.com" crossorigin>
 <link rel="preconnect" href="https://unpkg.com">
-<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" defer></script>
+<script src="https://unpkg.com/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js" defer onload="window._edgeLwcShim&&window._edgeLwcShim()"></script>
+<script>
+/* v5 compat: keeps the v4-style calls (addLineSeries / addCandlestickSeries / setMarkers / watermark) working on lightweight-charts v5 */
+window._edgeLwcShim=function(){
+  var L0=window.LightweightCharts;if(!L0||!L0.createSeriesMarkers||L0._edgeV5)return;var L=Object.assign({},L0,{_edgeV5:1});window.LightweightCharts=L;
+  var cc=L0.createChart;
+  L.createChart=function(el,o){
+    o=Object.assign({},o);var wm=o.watermark;delete o.watermark;
+    o.layout=Object.assign({attributionLogo:false},o.layout||{});
+    var c=cc.call(L0,el,o);
+    (function(){var sc=c.subscribeCrosshairMove.bind(c),us=c.unsubscribeCrosshairMove.bind(c),mp=new Map();
+      /* v5 gives point.y relative to the pane the pointer is in; the rest of Edge expects it relative to the chart, as in v4 */
+      c.subscribeCrosshairMove=function(f){var w=function(p){if(p&&p.point&&p.paneIndex>0){var off=0,ps=c.panes();for(var k=0;k<p.paneIndex&&k<ps.length;k++)off+=ps[k].getHeight()+1;p=Object.assign({},p,{point:{x:p.point.x,y:p.point.y+off}});}f(p);};mp.set(f,w);return sc(w);};
+      c.unsubscribeCrosshairMove=function(f){var w=mp.get(f);if(w){mp.delete(f);return us(w);}return us(f);};
+    })();
+    function wrap(s){var mp=null;s.setMarkers=function(m){if(!mp)mp=L.createSeriesMarkers(s,m);else mp.setMarkers(m);};return s;}
+    c.addLineSeries=function(op,pane){return wrap(c.addSeries(L.LineSeries,op,pane));};
+    c.addCandlestickSeries=function(op,pane){return wrap(c.addSeries(L.CandlestickSeries,op,pane));};
+    if(wm&&wm.visible!==false){try{L.createTextWatermark(c.panes()[0],{horzAlign:wm.horzAlign||"center",vertAlign:wm.vertAlign||"center",lines:[{text:wm.text,color:wm.color,fontSize:wm.fontSize,fontFamily:wm.fontFamily}]});}catch(e){window._dbg&&_dbg(e);}}
+    return c;
+  };
+};
+document.addEventListener("DOMContentLoaded",window._edgeLwcShim);
+</script>
 <link href="https://fonts.googleapis.com/css2?family=Rye&family=Orbitron:wght@400&display=swap" rel="stylesheet">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
@@ -11983,15 +12006,40 @@ function rangeChartTab(){
     });
   }
   function rsiAttach(){ // RSI 14 lane under the 1k candles while FVG is on (same lane, settings and colors as the D / W charts)
-          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiPt=null;
+          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
           function rsiGet(){var n=RB.length,fo=n>0&&!RB[n-1].done&&!(Date.now()-chgAt>600000),hold=rsiCfg().fm==="hide"&&fo,key=n+"|"+(n?RB[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?RB.slice(0,n-1):RB;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}rsiData.fo=fo&&!hold;return rsiData;} // "Forming bar" setting: hide leaves the forming bar out of the RSI, dash draws it dashed
+          function rsiRange(){ // visible RSI range (always keeping 30 and 70 in view), shared by the lane painter and the pane's price scale
+            var C=rsiCfg();if(C.sc==="fixed") return [0,100];
+            var n=RB.length,lr=chart.timeScale().getVisibleLogicalRange();if(!lr||!n) return [0,100];
+            var d=rsiGet(),i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i,lo=30,hi=70;
+            for(i=i0;i<=i1;i++){if(d.r[i]!=null){if(d.r[i]<lo) lo=d.r[i];if(d.r[i]>hi) hi=d.r[i];}if(C.ma&&d.m[i]!=null){if(d.m[i]<lo) lo=d.m[i];if(d.m[i]>hi) hi=d.m[i];}}
+            var pd=(hi-lo)*0.06;return [Math.max(0,lo-pd),Math.min(100,hi+pd)];
+          }
+          function rsiSync(){ // the pane's (invisible) series only carries the time axis and the price scale; the lane itself is painted by rsiPrim
+            if(!rsiSer) return;var n=RB.length;
+            if(n===rsiN&&(!n||rsiT===RB[n-1].time)) return;
+            rsiN=n;rsiT=n?RB[n-1].time:0;
+            rsiSer.setData(RB.map(function(c){return {time:c.time,value:50};}));
+          }
+          function rsiMake(){
+            rsiSer=chart.addSeries(LightweightCharts.LineSeries,{color:"rgba(0,0,0,0)",lineWidth:1,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,priceFormat:{type:"price",precision:2,minMove:0.01},
+              autoscaleInfoProvider:function(){var r=rsiRange();return {priceRange:{minValue:r[0],maxValue:r[1]}};}},1);
+            rsiSer.priceScale().applyOptions({borderColor:"#1a3260",scaleMargins:{top:0.06,bottom:0.06}});
+            rsiN=-1;rsiSync();rsiSer.attachPrimitive(rsiPrim);chart.timeScale().subscribeVisibleLogicalRangeChange(rsiSync);
+          }
+          function rsiKill(){
+            var s0=rsiSer;rsiSer=null;rsiRepaint=null;try{chart.timeScale().unsubscribeVisibleLogicalRangeChange(rsiSync);}catch(e){window._dbg&&_dbg(e);}
+            try{chart.removeSeries(s0);}catch(e){window._dbg&&_dbg(e);}
+          }
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
             if(!(ph>0)) return;
-            var eh=(showFvg&&RB.length>2*14)?Math.round(ph*0.27):0;
+            var want=showFvg&&RB.length>2*14,eh=want?Math.round(ph*0.27):0;
+            if(want&&!rsiSer) rsiMake();else if(!want&&rsiSer) rsiKill();
             if(eh!==lastEh||ph!==lastPh){
               lastEh=eh;lastPh=ph;rsiH=eh;chartDiv._entryH=eh;
-              series.priceScale().applyOptions({scaleMargins:eh?{top:0.08,bottom:eh/ph+0.04}:{top:0.2,bottom:0.1}});
+              if(eh&&rsiSer){try{chart.panes()[0].setStretchFactor(Math.max(1,ph-1-eh));chart.panes()[1].setStretchFactor(eh);rsiSer.priceScale().applyOptions({scaleMargins:{top:8/eh,bottom:8/eh}});}catch(e){window._dbg&&_dbg(e);}}
+              var p0=Math.max(1,ph-1-eh);series.priceScale().applyOptions({scaleMargins:eh?{top:0.08*ph/p0,bottom:0.04*ph/p0}:{top:0.2,bottom:0.1}}); // the lane is its own pane now: margins are fractions of the candle pane
             }
             chartDiv.querySelectorAll(".zoom-bar,.num-btn").forEach(function(b){ // every call: the zoom bar is only added after the first ovRefresh
               if(b.dataset.rb0===undefined) b.dataset.rb0=b.style.bottom;
@@ -12000,42 +12048,34 @@ function rangeChartTab(){
             if(rsiRepaint) rsiRepaint();
           };
           window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};
-          chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label)
-            if(!rsiMap||!showFvg||!rsiH) return null;
-            var v=rsiMap.hi-(py-rsiMap.pT-8)/(rsiMap.eh-16)*(rsiMap.hi-rsiMap.lo);
-            return Math.max(0,Math.min(100,v));
+          chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label); py is relative to the chart
+            if(!rsiSer||!showFvg||!rsiH) return null;
+            var v=rsiSer.coordinateToPrice(py-(chartDiv.clientHeight-chart.timeScale().height()-rsiH));
+            return v==null?null:Math.max(0,Math.min(100,v));
           };
-          chart.subscribeCrosshairMove(function(pm){ // title values + crosshair lines inside the lane (the lane paints over the library's lines)
-            var nh=null,np=null;
-            if(showFvg&&rsiH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff){nh=Math.max(0,Math.min(RB.length-1,Math.round(pm.logical)));np=pm.point;}
-            var chg=nh!==rsiHov||(np&&rsiPt?(np.x!==rsiPt.x||np.y!==rsiPt.y):np!==rsiPt);
-            rsiHov=nh;rsiPt=np?{x:np.x,y:np.y}:null;
-            if(chg&&rsiRepaint) rsiRepaint();
+          chart.subscribeCrosshairMove(function(pm){ // hovered bar for the title values; the crosshair lines themselves are the library's, across both panes
+            var nh=null;
+            if(showFvg&&rsiH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff) nh=Math.max(0,Math.min(RB.length-1,Math.round(pm.logical)));
+            if(nh!==rsiHov){rsiHov=nh;if(rsiRepaint) rsiRepaint();}
           });
-          series.attachPrimitive({
-            attached:function(param){rsiRepaint=param.requestUpdate;},
-            detached:function(){rsiRepaint=null;if(window._rsiRepaint) window._rsiRepaint=null;},
-            paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
+          var rsiPrim={
+            attached:function(param){rsiReq=param.requestUpdate;rsiRepaint=function(){rsiSync();if(rsiReq) rsiReq();};},
+            detached:function(){rsiReq=null;rsiRepaint=null;},
+            paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
               if(!showFvg||!rsiH) return;
               target.useMediaCoordinateSpace(function(scope){
                 try{
-                  var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=rsiH,pT=H-eh,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=RB.length;
-                  if(eh<30||H<80||!n) return;
+                  var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=H,pT=0,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=RB.length;
+                  if(eh<30||!n) return;
                   var lr=ts.getVisibleLogicalRange();if(!lr) return;
                   var i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i;
-                  var lo=0,hi=100;
-                  if(C.sc!=="fixed"){ // fit the visible RSI (always keeping 30 and 70 in view), like TradingView's auto scale
-                    lo=30;hi=70;
-                    for(i=i0;i<=i1;i++){if(d.r[i]!=null){if(d.r[i]<lo) lo=d.r[i];if(d.r[i]>hi) hi=d.r[i];}if(C.ma&&d.m[i]!=null){if(d.m[i]<lo) lo=d.m[i];if(d.m[i]>hi) hi=d.m[i];}}
-                    var pd=(hi-lo)*0.06;lo=Math.max(0,lo-pd);hi=Math.min(100,hi+pd);
-                  }
+                  var rg=rsiRange(),lo=rg[0],hi=rg[1];
                   rsiMap={pT:pT,eh:eh,lo:lo,hi:hi};
                   var Yr=function(v){return pT+8+(hi-v)/(hi-lo)*(eh-16);};
                   var line=function(arr){var o=[],px;for(i=i0;i<=i1;i++){if(arr[i]==null) continue;px=ts.timeToCoordinate(RB[i].time);if(px==null) continue;o.push([px,Yr(arr[i])]);}return o;};
                   var pr=line(d.r),pm=C.ma?line(d.m):[],fo=!!(d.fo&&C.fm==="dash"),prS=pr,pmS=pm,xN=null;if(fo){xN=ts.timeToCoordinate(RB[n-1].time);if(xN!=null&&pr.length&&Math.abs(pr[pr.length-1][0]-xN)<0.5){prS=pr.slice(0,-1);if(pm.length&&Math.abs(pm[pm.length-1][0]-xN)<0.5) pmS=pm.slice(0,-1);}else fo=false;}
                   x.save();
                   x.fillStyle="#030a14";x.fillRect(0,pT,W,eh);
-                  x.strokeStyle="#2a4a86";x.lineWidth=1;x.beginPath();x.moveTo(0,pT+.5);x.lineTo(W,pT+.5);x.stroke();
                   x.beginPath();x.rect(0,pT+1,W,eh-1);x.clip();
                   if(C.band){x.fillStyle="rgba("+P.band+",0.10)";x.fillRect(0,Yr(70),W,Yr(30)-Yr(70));}
                   var L50={subtle:[[1,4],"rgba(143,163,199,0.35)",1,"#8fa3c7",false],clear:[[6,3],"rgba(232,240,255,0.7)",1,"#e8f0ff",false],bold:[[],"rgba(232,240,255,0.9)",1.5,"#e8f0ff",true]}[C.l50];
@@ -12075,12 +12115,6 @@ function rangeChartTab(){
                     });
                     x.textAlign="left";
                   }
-                  // crosshair inside the lane: vertical line always, horizontal line when the pointer is over the lane
-                  if(rsiPt&&!window._xhairOff){x.save();x.beginPath();x.rect(0,pT,W,eh);x.clip();x.strokeStyle="rgba(143,163,199,0.85)";x.lineWidth=1;x.setLineDash([4,4]);x.beginPath();
-                    var sx=rsiPt.x;if(rsiHov!=null){var scx=ts.timeToCoordinate(RB[Math.min(rsiHov,n-1)].time);if(scx!=null)sx=scx;} // snap to the bar like the chart crosshair
-                    x.moveTo(Math.round(sx)+0.5,pT);x.lineTo(Math.round(sx)+0.5,pB);
-                    if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
-                    x.stroke();x.restore();}
                   // title (the RSI and MA values follow the hovered bar)
                   var hh=rsiHov!=null?Math.min(rsiHov,n-1):n-1,tv=d.r[hh],tm=d.m[hh];
                   if(tv!=null){
@@ -12094,7 +12128,7 @@ function rangeChartTab(){
               });
             }};}}];},
             updateAllViews:function(){}
-          });
+          };
           var _rq=0;if(typeof ResizeObserver!=="undefined"){try{new ResizeObserver(function(){if(_rq) return;_rq=requestAnimationFrame(function(){_rq=0;try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});}).observe(chartDiv);}catch(e){window._dbg&&_dbg(e);}}
           requestAnimationFrame(function(){try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});
   }
@@ -12704,7 +12738,7 @@ function rangeChartTab(){
         chip.style.right=(w+8)+"px";chip.style.top=pin.y+"px";chip.style.display="flex";
       }
       function applyPin(){if(!pin){chip.style.display="none";return;}try{var li=chart.timeScale().coordinateToLogical(pin.x),pr=series.coordinateToPrice(pin.y);if(li==null||pr==null)return;var idx=Math.max(0,Math.min(RB.length-1,Math.round(li)));chart.setCrosshairPosition(pr,RB[idx].time,series);emitXh(RB[idx],pin.x,pin.y);}catch(e){_dbg(e);}placeChip();}
-      function emitXh(c,x,y){var subs=chart._xhSubs;if(!subs)return;var sd=new Map(),pm=c?{time:c.time,logical:undefined,point:{x:x,y:y},seriesData:sd}:{time:undefined,logical:undefined,point:undefined,seriesData:sd};if(c)sd.set(series,c);subs.slice().forEach(function(f){try{f(pm);}catch(e){_dbg(e);}});}
+      function emitXh(c,x,y){var subs=chart._xhSubs;if(!subs)return;var sd=new Map(),lg=null;try{if(c)lg=chart.timeScale().coordinateToLogical(x);}catch(e){}var pm=c?{time:c.time,logical:lg==null?undefined:lg,point:{x:x,y:y},seriesData:sd}:{time:undefined,logical:undefined,point:undefined,seriesData:sd};if(c)sd.set(series,c);subs.slice().forEach(function(f){try{f(pm);}catch(e){_dbg(e);}});}
       function hidePin(){pin=null;touching=false;try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}lbl.style.display="none";emitXh(null);placeChip();}
       // plot area = the chart minus the price axis (right) and the time axis (bottom): those stay free to drag-scale while the crosshair is shown
       function inPlot(cx,cy){try{var r=chartDiv.getBoundingClientRect(),pw=chart.priceScale("right").width()||0,th=chart.timeScale().height()||0;return cx-r.left<r.width-pw&&cy-r.top<r.height-th;}catch(e){_dbg(e);return false;}}
@@ -14437,12 +14471,36 @@ function chartTab(){
         //    (the same hook the ENTRY pane uses), so the crosshair, labels, rays and zoom buttons already stay above it. ──
         var rsiRepaint=null,rsiApply=null;
         if((tf==="1d"||tf==="1w")&&!entryPane) (function(){
-          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiPt=null;
+          var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
           function rsiGet(){var n=candles.length,fo=n>0&&candles[n-1].complete===false&&!(typeof cdChg!=="undefined"&&Date.now()-cdChg>600000),hold=rsiCfg().fm==="hide"&&fo,key=n+"|"+(n?candles[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?candles.slice(0,n-1):candles;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}rsiData.fo=fo&&!hold;return rsiData;} // "Forming bar" setting: hide leaves the forming candle out of the RSI, dash draws it dashed
+          function rsiRange(){ // visible RSI range (always keeping 30 and 70 in view), shared by the lane painter and the pane's price scale
+            var C=rsiCfg();if(C.sc==="fixed") return [0,100];
+            var n=candles.length,lr=chart.timeScale().getVisibleLogicalRange();if(!lr||!n) return [0,100];
+            var d=rsiGet(),i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i,lo=30,hi=70;
+            for(i=i0;i<=i1;i++){if(d.r[i]!=null){if(d.r[i]<lo) lo=d.r[i];if(d.r[i]>hi) hi=d.r[i];}if(C.ma&&d.m[i]!=null){if(d.m[i]<lo) lo=d.m[i];if(d.m[i]>hi) hi=d.m[i];}}
+            var pd=(hi-lo)*0.06;return [Math.max(0,lo-pd),Math.min(100,hi+pd)];
+          }
+          function rsiSync(){ // the pane's (invisible) series only carries the time axis and the price scale; the lane itself is painted by rsiPrim
+            if(!rsiSer) return;var n=candles.length;
+            if(n===rsiN&&(!n||rsiT===candles[n-1].time)) return;
+            rsiN=n;rsiT=n?candles[n-1].time:0;
+            rsiSer.setData(candles.map(function(c){return {time:c.time,value:50};}));
+          }
+          function rsiMake(){
+            rsiSer=chart.addSeries(LightweightCharts.LineSeries,{color:"rgba(0,0,0,0)",lineWidth:1,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,priceFormat:{type:"price",precision:2,minMove:0.01},
+              autoscaleInfoProvider:function(){var r=rsiRange();return {priceRange:{minValue:r[0],maxValue:r[1]}};}},1);
+            rsiSer.priceScale().applyOptions({borderColor:"#1a3260",scaleMargins:{top:0.06,bottom:0.06}});
+            rsiN=-1;rsiSync();rsiSer.attachPrimitive(rsiPrim);chart.timeScale().subscribeVisibleLogicalRangeChange(rsiSync);
+          }
+          function rsiKill(){
+            var s0=rsiSer;rsiSer=null;rsiRepaint=null;try{chart.timeScale().unsubscribeVisibleLogicalRangeChange(rsiSync);}catch(e){window._dbg&&_dbg(e);}
+            try{chart.removeSeries(s0);}catch(e){window._dbg&&_dbg(e);}
+          }
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
             if(!(ph>0)) return;
-            var eh=(showFvg&&candles.length>2*14)?Math.round(ph*0.27):0;
+            var want=showFvg&&candles.length>2*14,eh=want?Math.round(ph*0.27):0;
+            if(want&&!rsiSer) rsiMake();else if(!want&&rsiSer) rsiKill();
             if(eh!==lastEh||ph!==lastPh){
               lastEh=eh;lastPh=ph;entryH=eh;chartDiv._entryH=eh;
               chartDiv.querySelectorAll(".zoom-bar,.roll-btn").forEach(function(b){
@@ -14450,47 +14508,40 @@ function chartTab(){
                 b.style.bottom=eh?(th+eh+8)+"px":b.dataset.rb0;
               });
               if(mwBtn&&useWheels){if(mwBtn.dataset.rb0===undefined) mwBtn.dataset.rb0=mwBtn.style.bottom;mwBtn.style.bottom=eh?(th+eh+8+44)+"px":mwBtn.dataset.rb0;} // phone: M stays just above R
-              series.priceScale().applyOptions({scaleMargins:eh?{top:0.08,bottom:eh/ph+0.04}:{top:0.2,bottom:0.1}});
+              if(eh&&rsiSer){try{chart.panes()[0].setStretchFactor(Math.max(1,ph-1-eh));chart.panes()[1].setStretchFactor(eh);rsiSer.priceScale().applyOptions({scaleMargins:{top:8/eh,bottom:8/eh}});}catch(e){window._dbg&&_dbg(e);}}
+              var p0=Math.max(1,ph-1-eh);series.priceScale().applyOptions({scaleMargins:eh?{top:0.08*ph/p0,bottom:0.04*ph/p0}:{top:0.2,bottom:0.1}}); // the lane is its own pane now: margins are fractions of the candle pane
             }
             if(rsiRepaint) rsiRepaint();
           };
           window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};
-          chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label)
-            if(!rsiMap||!showFvg||!entryH) return null;
-            var v=rsiMap.hi-(py-rsiMap.pT-8)/(rsiMap.eh-16)*(rsiMap.hi-rsiMap.lo);
-            return Math.max(0,Math.min(100,v));
+          chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label); py is relative to the chart
+            if(!rsiSer||!showFvg||!entryH) return null;
+            var v=rsiSer.coordinateToPrice(py-(chartDiv.clientHeight-chart.timeScale().height()-entryH));
+            return v==null?null:Math.max(0,Math.min(100,v));
           };
-          chart.subscribeCrosshairMove(function(pm){ // title values + crosshair lines inside the lane (the lane paints over the library's lines)
-            var nh=null,np=null;
-            if(showFvg&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff){nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));np=pm.point;}
-            var chg=nh!==rsiHov||(np&&rsiPt?(np.x!==rsiPt.x||np.y!==rsiPt.y):np!==rsiPt);
-            rsiHov=nh;rsiPt=np?{x:np.x,y:np.y}:null;
-            if(chg&&rsiRepaint) rsiRepaint();
+          chart.subscribeCrosshairMove(function(pm){ // hovered bar for the title values; the crosshair lines themselves are the library's, across both panes
+            var nh=null;
+            if(showFvg&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff) nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));
+            if(nh!==rsiHov){rsiHov=nh;if(rsiRepaint) rsiRepaint();}
           });
-          series.attachPrimitive({
-            attached:function(param){rsiRepaint=param.requestUpdate;},
-            detached:function(){rsiRepaint=null;if(window._rsiRepaint) window._rsiRepaint=null;},
-            paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
+          var rsiPrim={
+            attached:function(param){rsiReq=param.requestUpdate;rsiRepaint=function(){rsiSync();if(rsiReq) rsiReq();};},
+            detached:function(){rsiReq=null;rsiRepaint=null;},
+            paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
               if(!showFvg||!entryH) return;
               target.useMediaCoordinateSpace(function(scope){
                 try{
-                  var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=entryH,pT=H-eh,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=candles.length;
-                  if(eh<30||H<80||!n) return;
+                  var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=H,pT=0,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=candles.length;
+                  if(eh<30||!n) return;
                   var lr=ts.getVisibleLogicalRange();if(!lr) return;
                   var i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i;
-                  var lo=0,hi=100;
-                  if(C.sc!=="fixed"){ // fit the visible RSI (always keeping 30 and 70 in view), like TradingView's auto scale
-                    lo=30;hi=70;
-                    for(i=i0;i<=i1;i++){if(d.r[i]!=null){if(d.r[i]<lo) lo=d.r[i];if(d.r[i]>hi) hi=d.r[i];}if(C.ma&&d.m[i]!=null){if(d.m[i]<lo) lo=d.m[i];if(d.m[i]>hi) hi=d.m[i];}}
-                    var pd=(hi-lo)*0.06;lo=Math.max(0,lo-pd);hi=Math.min(100,hi+pd);
-                  }
+                  var rg=rsiRange(),lo=rg[0],hi=rg[1];
                   rsiMap={pT:pT,eh:eh,lo:lo,hi:hi};
                   var Yr=function(v){return pT+8+(hi-v)/(hi-lo)*(eh-16);};
                   var line=function(arr){var o=[],px;for(i=i0;i<=i1;i++){if(arr[i]==null) continue;px=ts.timeToCoordinate(candles[i].time);if(px==null) continue;o.push([px,Yr(arr[i])]);}return o;};
                   var pr=line(d.r),pm=C.ma?line(d.m):[],fo=!!(d.fo&&C.fm==="dash"),prS=pr,pmS=pm,xN=null;if(fo){xN=ts.timeToCoordinate(candles[n-1].time);if(xN!=null&&pr.length&&Math.abs(pr[pr.length-1][0]-xN)<0.5){prS=pr.slice(0,-1);if(pm.length&&Math.abs(pm[pm.length-1][0]-xN)<0.5) pmS=pm.slice(0,-1);}else fo=false;}
                   x.save();
                   x.fillStyle="#030a14";x.fillRect(0,pT,W,eh);
-                  x.strokeStyle="#2a4a86";x.lineWidth=1;x.beginPath();x.moveTo(0,pT+.5);x.lineTo(W,pT+.5);x.stroke();
                   x.beginPath();x.rect(0,pT+1,W,eh-1);x.clip();
                   if(C.band){x.fillStyle="rgba("+P.band+",0.10)";x.fillRect(0,Yr(70),W,Yr(30)-Yr(70));}
                   var L50={subtle:[[1,4],"rgba(143,163,199,0.35)",1,"#8fa3c7",false],clear:[[6,3],"rgba(232,240,255,0.7)",1,"#e8f0ff",false],bold:[[],"rgba(232,240,255,0.9)",1.5,"#e8f0ff",true]}[C.l50];
@@ -14530,12 +14581,6 @@ function chartTab(){
                     });
                     x.textAlign="left";
                   }
-                  // crosshair inside the lane: vertical line always, horizontal line when the pointer is over the lane
-                  if(rsiPt&&!window._xhairOff){x.save();x.beginPath();x.rect(0,pT,W,eh);x.clip();x.strokeStyle="rgba(143,163,199,0.85)";x.lineWidth=1;x.setLineDash([4,4]);x.beginPath();
-                    var sx=rsiPt.x;if(rsiHov!=null){var scx=ts.timeToCoordinate(candles[Math.min(rsiHov,n-1)].time);if(scx!=null)sx=scx;} // snap to the bar like the chart crosshair
-                    x.moveTo(Math.round(sx)+0.5,pT);x.lineTo(Math.round(sx)+0.5,pB);
-                    if(rsiPt.y>pT){x.moveTo(0,Math.round(rsiPt.y)+0.5);x.lineTo(W,Math.round(rsiPt.y)+0.5);}
-                    x.stroke();x.restore();}
                   // title (the RSI and MA values follow the hovered bar)
                   var hh=rsiHov!=null?Math.min(rsiHov,n-1):n-1,tv=d.r[hh],tm=d.m[hh];
                   if(tv!=null){
@@ -14549,7 +14594,7 @@ function chartTab(){
               });
             }};}}];},
             updateAllViews:function(){}
-          });
+          };
           var _rq=0;if(typeof ResizeObserver!=="undefined"){try{new ResizeObserver(function(){if(_rq) return;_rq=requestAnimationFrame(function(){_rq=0;try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});}).observe(chartDiv);}catch(e){window._dbg&&_dbg(e);}}
           requestAnimationFrame(function(){try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});
         })();
@@ -16842,7 +16887,7 @@ function expiryEvents(sym){
           }catch(e){_dbg(e);}
           placeChip();
         }
-        function emitXh(c,x,y){var subs=chart._xhSubs;if(!subs)return;var sd=new Map(),pm=c?{time:c.time,logical:undefined,point:{x:x,y:y},seriesData:sd}:{time:undefined,logical:undefined,point:undefined,seriesData:sd};if(c)sd.set(series,c);subs.slice().forEach(function(f){try{f(pm);}catch(e){_dbg(e);}});}
+        function emitXh(c,x,y){var subs=chart._xhSubs;if(!subs)return;var sd=new Map(),lg=null;try{if(c)lg=chart.timeScale().coordinateToLogical(x);}catch(e){}var pm=c?{time:c.time,logical:lg==null?undefined:lg,point:{x:x,y:y},seriesData:sd}:{time:undefined,logical:undefined,point:undefined,seriesData:sd};if(c)sd.set(series,c);subs.slice().forEach(function(f){try{f(pm);}catch(e){_dbg(e);}});}
         function hidePin(){
           pin=null;touching=false;
           try{chart.clearCrosshairPosition();}catch(e){_dbg(e);}
@@ -17261,8 +17306,8 @@ function expiryEvents(sym){
 
   var libP=window.LightweightCharts?Promise.resolve():new Promise(function(res){ // on load failure it stays pending, like before
     var script=document.createElement("script");
-    script.src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js";
-    script.onload=function(){res();};
+    script.src="https://unpkg.com/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js";
+    script.onload=function(){window._edgeLwcShim&&window._edgeLwcShim();res();};
     script.onerror=function(){
       loading.style.color="var(--red)";
       loading.textContent="⚠ Could not load chart library — check your connection";
