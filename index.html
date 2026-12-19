@@ -2380,14 +2380,16 @@ function tfbRsi(cs,bias){ // tags from the last closed bar
   return out;
 }
 function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
-  var c=TFB_CACHE[k];if(c&&Date.now()-c.t<(k==="1K"?180000:60000)) return Promise.resolve(c.v);
+  var c=TFB_CACHE[k];if(c&&Date.now()-c.t<(k==="1K"?120000:45000)) return Promise.resolve(c.v);
   var p;
-  if(k!=="1K"&&!ls("oanda_token","")) return Promise.reject(new Error("no OANDA token"));
   if(k==="1K"){
     p=rangeFetchAll().then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
   }else{
-    var g={D:"D",W:"W","4H":"H4"}[k],u=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&count=300&alignmentTimezone="+encodeURIComponent("America/New_York")+"&dailyAlignment=18"+(k==="W"?"&weeklyAlignment=Sunday":"");
-    p=fetch(u,{headers:{Authorization:"Bearer "+ls("oanda_token","")}}).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();}).then(function(d){return (d.candles||[]).filter(function(x){return x.complete;}).map(function(x){return {high:+x.mid.h,low:+x.mid.l,close:+x.mid.c};});});
+    var g={D:"D",W:"W","4H":"H4"}[k],key=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&dailyAlignment=18&alignmentTimezone="+encodeURIComponent("America/New_York")+(k==="W"?"&weeklyAlignment=Sunday":"");
+    var cv=function(e){var cs=e&&e.data&&e.data.candles;if(!cs||cs.length<40)return null;return cs.filter(function(x){return x.complete!==false&&x.mid;}).map(function(x){return {high:+x.mid.h,low:+x.mid.l,close:+x.mid.c};});};
+    // Live: ask OANDA first (new closed bars show up within a minute while the market is open); if that fails (token, market closed, offline) fall back to the chart's saved candles.
+    var tk=ls("oanda_token",""),saved=function(){return Promise.resolve(cv(_chartCache[key])).then(function(v){return v||chartIdbGet(key).then(cv);}).then(function(v){if(v&&v.length>=40)return v;throw new Error("open the NQ "+k+" chart once");});};
+    p=(tk&&Date.now()>(TFB_ST.noOanda||0)?fetch(key+"&count=300",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok){if(r.status===401||r.status===403)TFB_ST.noOanda=Date.now()+600000;throw new Error("oanda "+r.status);}return r.json();}).then(function(d){var v=cv({data:d});if(!v||v.length<40)throw new Error("short");return v;}):Promise.reject(new Error("no token"))).catch(function(e){window._dbg&&_dbg(e);return saved();});
   }
   return p.then(function(v){TFB_CACHE[k]={t:Date.now(),v:v};return v;});
 }
