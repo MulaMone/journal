@@ -13320,11 +13320,11 @@ function chartTab(){
   }
 
   // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default. On / off is synced across devices (edge_show_piv / app_settings.show_piv). Series are collected in pivSeries by the PIV block below.
-  var showPiv=localStorage.getItem("edge_show_piv")==="1",pivSeries=[],pivLive=null,pivBtn=null,pivX3=false;
-  if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h")&&!eodOnly){
+  var showPiv=localStorage.getItem("edge_show_piv")==="1",pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
+  if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||intraday)&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
     pivBtn.textContent="PIV";
-    pivBtn.title="Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
+    pivBtn.title=intraday?"Show / hide the weekly, monthly and quarterly pivots (tagged W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
       var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
       pivBtn.style.cssText=bs+(showPiv?"border-color:#00d4d4;color:#00d4d4;background:#00d4d418;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
@@ -13335,11 +13335,11 @@ function chartTab(){
       try{localStorage.setItem("edge_show_piv",showPiv?"1":"0");}catch(e){_dbg(e);}
       stylePiv();
       pivSeries.forEach(function(x){try{x.applyOptions({visible:showPiv&&(!x._x3||pivX3)});}catch(e){_dbg(e);}});
+      if(pivRepaint)pivRepaint();
       try{syncToCloud();}catch(e){_dbg(e);}
     });
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){pivBtn.addEventListener(ev,function(e){e.stopPropagation();});});
-    if(tf==="1w"&&!useWheels){fvgBox.insertBefore(pivBtn,fvgBox.firstChild);} // weekly desktop: first in the top-left row, in the slot the M button used to have
-    else addPrevBtn(pivBtn);
+    if(useWheels)prevWrap.insertBefore(pivBtn,prevWrap.firstChild);else fvgBox.insertBefore(pivBtn,fvgBox.firstChild); // PIV is always the first button of the top-left row (before PQ / PM / PY / PW / FVG)
   }
 
   if(focusTs){
@@ -15685,7 +15685,7 @@ function expiryEvents(sym){
       // P = (H+L+C)/3 · R1 = 2P-L · S1 = 2P-H · R2 = P+(H-L) · S2 = P-(H-L) · R3 = H+2(P-L) · S3 = L-2(H-P).
       // Solid lines from the first candle of the period, run out ahead of price (no need to wait for candles to print).
       // R3 / S3 only appear once R2 or S2 has traded this period (both together), then stay for the rest of the period.
-      if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h")&&!eodOnly&&pivBtn&&candles.length>2) (function(){
+      if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h")&&!intraday&&!eodOnly&&pivBtn&&candles.length>2) (function(){
         var wantM=tf==="1d",wantQ=tf==="1w";
         var qOf=function(t){var q=new Date(t*1000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);}; // calendar quarter of a (session-shifted) time
         var keyOf=wantM
@@ -15833,18 +15833,55 @@ function expiryEvents(sym){
           if(pw&&pw.first>ds[0].t) add(2,"PW",pw,DAYC);
           // day (rank 1): the daily candle before the one holding the latest chart candle
           if(di>=1) add(1,"PD",ds[di-1],DAYC);
+          // PIV (intraday): weekly / monthly / quarterly pivots of the CURRENT period from the prior period's H / L / C. One PIV button shows all three;
+          // tags are outlined pills prefixed W / M / Q so they read apart from the filled prior-period pills. R3 / S3 of a set appear once that set's R2 or S2 has traded.
+          var pivSets=[];
+          function addPiv(rank,pre,o,keyFn,ck){
+            if(!o||!(o.first>ds[0].t)) return;
+            var H=o.h,Lw=o.l,P=(H+Lw+o.c)/3,rg=H-Lw;
+            var set={keyFn:keyFn,ck:ck,hit:false,r2:P+rg,s2:P-rg};
+            pivSets.push(set);
+            [["R3",H+2*(P-Lw),1],["R2",P+rg,0],["R1",2*P-Lw,0],["P",P,0],["S1",2*P-H,0],["S2",P-rg,0],["S3",Lw-2*(H-P),1]].forEach(function(r){
+              var n=r[0],col=n==="P"?"#cc5500":n[0]==="R"?"#ff4444":"#00e676";
+              lv.push({rank:rank,k:pre+" "+n,price:r[1],col:col,piv:true,x3:!!r[2],set:set,w:n==="P"?2:1});
+            });
+          }
+          addPiv(8,"Q",pq,qtKey,cqk);
+          addPiv(7,"M",pm,moKey,cmk);
+          addPiv(6,"W",pw,wkKey,cwk);
+          function pivTest(c){
+            pivSets.forEach(function(st){
+              if(!st.hit&&st.keyFn(c.time)===st.ck&&(c.high>=st.r2||c.low<=st.s2)) st.hit=true;
+            });
+          }
+          candles.forEach(pivTest);
           if(!lv.length) return;
           lv.sort(function(a,b){return b.rank-a.rank;}); // highest timeframe first (stable: H, L, C within a rank)
           var layer=div();
           layer.style.cssText="position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:4;overflow:hidden;";
           chartDiv.appendChild(layer);
           var TAGH=14;
+          var pivOn=function(L){return !L.piv||(showPiv&&(!L.x3||L.set.hit));};
+          pivRepaint=function(){
+            lv.forEach(function(L){
+              if(!L.piv) return;
+              var want=pivOn(L);
+              if(want&&!L.pl) L.pl=series.createPriceLine({price:L.price,color:L.col,lineWidth:L.w,lineStyle:LightweightCharts.LineStyle.Solid,axisLabelVisible:false,title:""});
+              else if(!want&&L.pl){try{series.removePriceLine(L.pl);}catch(e){_dbg(e);}L.pl=null;}
+            });
+            if(lvlTagsPos) lvlTagsPos();
+          };
+          pivLive=function(){
+            var c=candles[candles.length-1],was=pivSets.map(function(x){return x.hit;});
+            if(c) pivTest(c);
+            if(pivSets.some(function(x,i){return x.hit!==was[i];})) pivRepaint();
+          };
           lv.forEach(function(L){
-            series.createPriceLine({price:L.price,color:L.col,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:false,title:""});
+            if(!L.piv) series.createPriceLine({price:L.price,color:L.col,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:false,title:""});
             var el2=div();
             var rgb=parseInt(L.col.slice(1),16),lum=0.299*(rgb>>16)+0.587*((rgb>>8)&255)+0.114*(rgb&255);
             el2.textContent=L.k;
-            el2.style.cssText="position:absolute;height:"+TAGH+"px;line-height:"+TAGH+"px;padding:0 4px;box-sizing:border-box;border-radius:2px;font:700 10px 'Courier New',monospace;white-space:nowrap;background:"+L.col+";color:"+(lum>150?"#041018":"#fff")+";display:none;transform:translateY(-50%);";
+            el2.style.cssText="position:absolute;height:"+TAGH+"px;line-height:"+TAGH+"px;padding:0 4px;box-sizing:border-box;border-radius:2px;font:700 10px 'Courier New',monospace;white-space:nowrap;"+(L.piv?"background:#040d1a;border:1px solid "+L.col+";color:"+L.col+";line-height:"+(TAGH-2)+"px;":"background:"+L.col+";color:"+(lum>150?"#041018":"#fff")+";")+"display:none;transform:translateY(-50%);";
             layer.appendChild(el2);
             L.el=el2;
           });
@@ -15856,6 +15893,7 @@ function expiryEvents(sym){
               var items=[];
               lv.forEach(function(L){
                 var y=series.priceToCoordinate(L.price);
+                if(!pivOn(L)){L.el.style.display="none";return;}
                 if(y==null||y<TAGH/2||y>paneH-TAGH/2){L.el.style.display="none";return;} // off the visible price range
                 items.push({L:L,y:y});
               });
@@ -15881,7 +15919,7 @@ function expiryEvents(sym){
               });
             }catch(e){_dbg(e);}
           };
-          lvlTagsPos();
+          pivRepaint();
           requestAnimationFrame(lvlTagsPos);
           [150,500,1200].forEach(function(ms){setTimeout(function(){if(myLoadToken===_chartLoadToken&&lvlTagsPos)lvlTagsPos();},ms);});
         }).catch(_dbg);
