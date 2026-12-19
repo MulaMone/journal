@@ -4356,6 +4356,7 @@ struct App {
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
     show_pq: bool, // D: previous-quarter lines
+    show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
     show_py: bool, // W: previous-year lines
     manual: Option<(f64, f64)>, // manual price range (after dragging the price axis / panning vertically); None = auto-fit
     drag_mode: u8,              // 1 = plot drag, 2 = price-axis drag, 3 = measure (shift + drag)
@@ -4474,6 +4475,7 @@ impl App {
             show_pw: false,
             show_pm: true,
             show_pq: true,
+            show_piv: false,
             show_py: true,
             manual: None,
             drag_mode: 0,
@@ -5205,6 +5207,16 @@ impl eframe::App for App {
                         if ui.selectable_label(*f, lbl).clicked() {
                             *f = !*f;
                         }
+                    }
+                }
+                if matches!(self.tf.as_str(), "D" | "W" | "4h" | "1h") {
+                    let (lbl, tip) = match self.tf.as_str() {
+                        "D" => ("PIV", "This month's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
+                        "W" => ("PIV", "This quarter's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
+                        _ => ("PIV", "This week's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
+                    };
+                    if ui.selectable_label(self.show_piv, lbl).on_hover_text(tip).clicked() {
+                        self.show_piv = !self.show_piv;
                     }
                 }
                 if !self.intraday {
@@ -6306,6 +6318,55 @@ impl eframe::App for App {
                                     continue;
                                 }
                                 let y = y_of(v);
+                                let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                                pill(&painter, r, rgb(col), &format!("{tag} {}", fmt_price(v, step)), lum_text(col), FontId::monospace(11.0));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ═════════ PIV: pivots of the CURRENT month (D) / quarter (W) / week (4h, 1h), from the prior period's high / low / close ═════════
+            // P = (H+L+C)/3, R1 = 2P-L, S1 = 2P-H, R2 = P+(H-L), S2 = P-(H-L), R3 = H+2(P-L), S3 = L-2(H-P).
+            // Solid lines from the period's first bar out to the right edge (ahead of price). R3 / S3 join once R2 or S2 has traded this period, and stay.
+            if self.show_piv && n > 0 && !is_range && matches!(tf, "D" | "W" | "4h" | "1h") {
+                let (per, pextra) = match tf {
+                    "D" => (Per::Month, 0),
+                    "W" => (Per::Quarter, 2 * 86400), // weekly bars: same quarter split as the PQ lines
+                    _ => (Per::Week, 0),
+                };
+                let gs = period_groups(&cs, &ds, per, anchor, pextra, utc);
+                if let Some(g) = gs.last() {
+                    if g.h.is_finite() && g.l.is_finite() && g.c.is_finite() && g.h > g.l {
+                        let (ph, pl, pc) = (g.h, g.l, g.c);
+                        let p = (ph + pl + pc) / 3.0;
+                        let (r1, s1, r2, s2) = (2.0 * p - pl, 2.0 * p - ph, p + (ph - pl), p - (ph - pl));
+                        let (r3, s3) = (ph + 2.0 * (p - pl), pl - 2.0 * (ph - p));
+                        let hit = cs[g.i0..].iter().any(|c| c.h >= r2 || c.l <= s2);
+                        let red = 0xff4444u32;
+                        let grn = 0x00e676u32;
+                        let mut pv: Vec<(&str, f64, u32, f32)> = vec![];
+                        if hit {
+                            pv.push(("R3", r3, red, 1.0));
+                        }
+                        pv.push(("R2", r2, red, 1.0));
+                        pv.push(("R1", r1, red, 1.0));
+                        pv.push(("P", p, 0xcc5500, 2.0)); // burnt orange: not one of the round-number colours
+                        pv.push(("S1", s1, grn, 1.0));
+                        pv.push(("S2", s2, grn, 1.0));
+                        if hit {
+                            pv.push(("S3", s3, grn, 1.0));
+                        }
+                        let x0 = x_of(g.i0 as f32).max(plot.left());
+                        for (tag, v, col, wm) in pv {
+                            if !v.is_finite() {
+                                continue;
+                            }
+                            let y = y_of(v);
+                            if x0 < plot.right() && y > plot.top() && y < plot.bottom() {
+                                clip.hline(x0..=plot.right(), snapc(y), Stroke::new(hair * wm, rgb(col)));
+                            }
+                            if v > lo && v < hi {
                                 let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                                 pill(&painter, r, rgb(col), &format!("{tag} {}", fmt_price(v, step)), lum_text(col), FontId::monospace(11.0));
                             }
