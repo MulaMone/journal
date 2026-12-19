@@ -13237,16 +13237,16 @@ function chartTab(){
   if(htfOn){
     var htfBtn=h("button",{className:"btn"}),htfChips=div();
     htfBtn.textContent="HTF";
-    htfBtn.title="Show open higher-timeframe fair value gaps (rose)";
+    htfBtn.title="Show open higher-timeframe fair value gaps (tan)";
     htfChips.style.cssText="display:flex;gap:4px;";
     var styleHtf=function(){
-      htfBtn.style.cssText="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;"+(showHtf?"border-color:#ffc2cd;color:#ffc2cd;background:#ffc2cd18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
+      htfBtn.style.cssText="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;"+(showHtf?"border-color:#c8a165;color:#c8a165;background:#c8a16518;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
       htfChips.style.display=showHtf?"flex":"none";
     };
     ["1H","4H","8H","D"].forEach(function(v){
       var cb=h("button",{className:"btn"});
       cb.textContent=v;
-      cb.style.cssText="padding:6px 9px;font-size:11px;font-weight:700;touch-action:manipulation;"+(v===htfTf?"border-color:#ffc2cd;color:#040d1a;background:#ffc2cd;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
+      cb.style.cssText="padding:6px 9px;font-size:11px;font-weight:700;touch-action:manipulation;"+(v===htfTf?"border-color:#c8a165;color:#040d1a;background:#c8a165;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
       cb.addEventListener("click",function(){State.chart_htf_fvg_tf=v;render();});
       htfChips.appendChild(cb);
     });
@@ -14691,7 +14691,7 @@ function chartTab(){
         };
       })();}catch(e){_dbg(e);}
 
-      // ── HTF FVG (intraday mode, desktop): open 3-candle gaps from 1H / 4H / D candles, rose, extended to the right edge, filled part in periwinkle ──
+      // ── HTF FVG (intraday mode, desktop): open 3-candle gaps from 1H / 4H / D candles, tan, extended to the right edge, filled part in periwinkle ──
       if(htfOn&&candles.length) (function(){
         var bars=[],zones=[],repaint=null,loaded=false,loading=false;
         function toBars(d){
@@ -14750,7 +14750,7 @@ function chartTab(){
                   if(x0==null||x1==null||yT==null||yB==null||x0>W||x1<0) return;
                   x0=Math.max(x0,0);x1=Math.min(x1,W);
                   if(x1-x0<1) return;
-                  if(!shut){ctx.globalAlpha=0.2;ctx.fillStyle="#ffc2cd";ctx.fillRect(x0,yT,x1-x0,yB-yT);}
+                  if(!shut){ctx.globalAlpha=0.2;ctx.fillStyle="#c8a165";ctx.fillRect(x0,yT,x1-x0,yB-yT);}
                   var bT=null,bB=null,edge=null; // filled part (periwinkle) over the gap's original size
                   if(shut){bT=yT;bB=yB;}
                   else if(z.up&&z.hi<z.hi0){bT=yT;bB=series.priceToCoordinate(z.hi);edge=bB;}
@@ -14759,13 +14759,13 @@ function chartTab(){
                     ctx.fillStyle="#8b9cff";ctx.globalAlpha=0.2;ctx.fillRect(x0,bT,x1-x0,bB-bT);
                     if(edge!=null){ctx.globalAlpha=0.9;ctx.fillRect(x0,edge-(z.up?1:0),x1-x0,1);}
                   }
-                  ctx.fillStyle="#ffc2cd";ctx.globalAlpha=0.85;
+                  ctx.fillStyle="#c8a165";ctx.globalAlpha=0.85;
                   ctx.fillRect(x0,yT,x1-x0,1);ctx.fillRect(x0,yB-1,x1-x0,1);
                   if(shut) ctx.fillRect(x1,yT,1,yB-yT);
                   var tag=htfTf+" FVG",tw=ctx.measureText(tag).width,ty=(yT+yB)/2,tx=shut?x1-tw-5:W-tw-5;
                   if(tx<x0+4) return; // box too narrow for its tag
                   ctx.globalAlpha=1;ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-3,ty-7,tw+6,14);
-                  ctx.fillStyle="#ffc2cd";ctx.fillText(tag,tx,ty);
+                  ctx.fillStyle="#c8a165";ctx.fillText(tag,tx,ty);
                 });
                 ctx.restore();
               });
