@@ -14462,7 +14462,7 @@ function chartTab(){
           var eh=Math.round(ph*0.29);
           entryPane.style.bottom=th+"px";entryPane.style.height=eh+"px";chartDiv._entryH=eh;
           chartDiv.querySelectorAll(".zoom-bar,.roll-btn").forEach(function(b){b.style.bottom=(th+eh+8)+"px";});
-          chartDiv.querySelectorAll(".ma-btn").forEach(function(b){b.style.bottom=(th+eh+8+(isMobile()?44:34))+"px";}); // the MA button stays just above ROLL
+          chartDiv.querySelectorAll(".ma-btn,.vwd-btn").forEach(function(b){b.style.bottom=(th+eh+8+(isMobile()?44:34))+"px";}); // the MA button stays just above ROLL
           if(eh!==entryH){entryH=eh;series.priceScale().applyOptions({scaleMargins:{top:0.08,bottom:eh/ph+0.04}});} // candles stay above the pane
         };
         entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{entryFit();edgeEntryPaint(entryPane,chart,candles,entryVol,window._xhairOff?null:entryXh);}catch(e){_dbg(e);}};
@@ -14815,6 +14815,7 @@ function chartTab(){
                 b.style.bottom=eh?(th+eh+8)+"px":b.dataset.rb0;
               });
               if(mwBtn){if(mwBtn.dataset.rb0===undefined) mwBtn.dataset.rb0=mwBtn.style.bottom;mwBtn.style.bottom=eh?(th+eh+8+(useWheels?44:34))+"px":mwBtn.dataset.rb0;} // M stays just above R / ROLL
+              chartDiv.querySelectorAll(".vwd-btn").forEach(function(b){if(b.dataset.rb0===undefined) b.dataset.rb0=b.style.bottom;b.style.bottom=eh?(th+eh+8+(useWheels?44:34))+"px":b.dataset.rb0;}); // the daily / 8h VWAP button stays just above R / ROLL
               if(rsi4Btn){if(rsi4Btn.dataset.rb0===undefined) rsi4Btn.dataset.rb0=rsi4Btn.style.bottom;rsi4Btn.style.bottom=eh?(th+eh+8+(useWheels?44:34))+"px":rsi4Btn.dataset.rb0;} // the 4H RSI button stays just above R / ROLL
               if(eh&&rsiSer){try{chart.panes()[0].setStretchFactor(Math.max(1,ph-1-eh));chart.panes()[1].setStretchFactor(eh);rsiSer.priceScale().applyOptions({scaleMargins:{top:8/eh,bottom:8/eh}});}catch(e){window._dbg&&_dbg(e);}}
               var p0=Math.max(1,ph-1-eh);series.priceScale().applyOptions({scaleMargins:eh?{top:0.08*ph/p0,bottom:0.04*ph/p0}:{top:0.2,bottom:0.1}}); // the lane is its own pane now: margins are fractions of the candle pane
@@ -17540,13 +17541,14 @@ function expiryEvents(sym){
         })();
         // VWAP (daily chart, any symbol with volume): the monthly VWAP. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
         if((tf==="1d"||tf==="8h")&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
-          var vb=h("button",{className:"btn vwap-btn",title:tf==="8h"?"Show / hide the monthly and quarterly VWAP":"Show / hide the monthly VWAP (2 std bands)","aria-label":"VWAP"});
+          var vb=h("button",{className:"btn vwap-btn vwd-btn",title:tf==="8h"?"Show / hide the monthly and quarterly VWAP":"Show / hide the monthly VWAP (2 std bands)","aria-label":"VWAP"});
           vb.textContent=mob?"V":"VWAP";
           var vbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
-          function paintVb(){var on=window._vwdSess===true;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
+          function paintVb(){var on=window._vwdSess===true,bt=vb.style.bottom;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) vb.style.bottom=bt;}
           vb.addEventListener("click",function(e){e.stopPropagation();window._vwdSess=!(window._vwdSess===true);paintVb();try{if(window._hvRepaint) window._hvRepaint();}catch(er){window._dbg&&_dbg(er);}});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){vb.addEventListener(ev,function(e){e.stopPropagation();});});
-          paintVb();chartDiv.appendChild(vb);
+          paintVb();vb.dataset.rb0=vb.style.bottom;chartDiv.appendChild(vb);
+          var _rb=chartDiv.querySelector(".roll-btn");if(_rb&&_rb.style.bottom&&chartDiv._entryH>0) vb.style.bottom=(parseFloat(_rb.style.bottom)+(mob?44:34))+"px"; // the lane is already open: sit above ROLL, not inside the lane
         })();
       })();
 
