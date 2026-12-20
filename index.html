@@ -4041,7 +4041,7 @@ function rayBasNewer(o,x){ // does reading x replace o? Same trading day and no 
 }
 // A ray keeps the exact price of the chart it was last placed on: c = CFD price (set only when placed on a CFD chart), else p = futures price.
 // g = the gap on its own anchor candle, valid while gt == t (measured by the native GPU chart). Until then the latest gap stands in.
-function rayGap(r,sym){var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // the trading day's gap, not the one the ray was placed with
+function rayGap(r,sym){if(r.gt===r.t&&typeof r.g==="number")return r.g;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // the gap the ray froze when it was placed
 function rayShown(r,sym,cfd){var own=typeof r.c==="number";return cfd?(own?r.c:r.p+rayGap(r,sym)):(own?r.c-rayGap(r,sym):r.p);}
 function raySet(r,sym,cfd,v,gn){ // place the ray at price v of this chart (set r.t first)
   if(r.gt!==r.t) r.gt=0; // 0 = waiting for the gap of its candle
@@ -4113,6 +4113,18 @@ function rayBasMeasure(){
   }).catch(_dbg).then(function(){_rayBasBusy=false;});
 }
 setTimeout(rayBasMeasure,8000);setInterval(rayBasMeasure,120000);
+// One time: every ray already on the chart takes the measured gap and keeps it (they carried the old, never-measured one). Runs once a gap is stored, then sets a flag.
+function rayStampOnce(){
+  var fl="";try{fl=localStorage.getItem("edge_chart_rays_stamp")||"";}catch(e){window._dbg&&_dbg(e);}
+  if(fl==="1")return;
+  var bas=rayBasAll(),o=rayAll(),ch=false,now=Date.now();
+  Object.keys(o).forEach(function(k){var b=bas[k];if(!b||typeof b.v!=="number"||!Array.isArray(o[k]))return;
+    o[k].forEach(function(r){if(!r||typeof r.t!=="number")return;r.g=+b.v.toFixed(2);r.gt=r.t;if(typeof r.c==="number")r.p=+(r.c-r.g).toFixed(8);r.u=now;ch=true;});});
+  if(!ch)return;
+  try{localStorage.setItem("edge_chart_rays",JSON.stringify(o));localStorage.setItem("edge_chart_rays_stamp","1");}catch(e){_dbg(e);return;}
+  rayNotify();rayCloudSoon();
+}
+setTimeout(rayStampOnce,12000);setInterval(rayStampOnce,120000);
 function rayBasSave(m){var b=JSON.stringify(m),was=JSON.stringify(rayBasAll());if(b===was)return false;try{localStorage.setItem("edge_chart_rays_bas",b);}catch(e){_dbg(e);}return true;}
 function rayNotify(){_rayAtt.slice().forEach(function(a){try{a.reload();}catch(e){_dbg(e);}});}
 function rayMerge(local,cloud,del){

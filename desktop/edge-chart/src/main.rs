@@ -1624,9 +1624,12 @@ struct Ray {
     g: Option<f64>,
     gt: Option<i64>,
 }
-/// The gap a ray is drawn with on a CFD chart: the trading day's gap (`cur`), not the one the ray was placed with, so a ray stays on the real futures price.
-fn ray_gap(_r: &Ray, cur: f64) -> f64 {
-    cur
+/// The gap a ray is drawn with on a CFD chart: the one it froze when placed (`g`), else the current one (`cur`).
+fn ray_gap(r: &Ray, cur: f64) -> f64 {
+    match (r.gt == Some(r.t), r.g) {
+        (true, Some(g)) => g,
+        _ => cur,
+    }
 }
 /// The gap rays use is fixed for a whole trading day (it rolls at 17:00 ET, when the futures take their break), so a line never moves while you trade.
 const GAP_STEP: f64 = 60.0; // a reading this far from the stored gap is a futures contract switch (a roll) and replaces it at once
