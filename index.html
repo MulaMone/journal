@@ -4036,6 +4036,27 @@ var RAY_GAP_STEP=60;
 function rayBasChanged(old,v,now){return !old||typeof old.v!=="number"||Math.abs(old.v-v)>=1||now-(old.u||0)>3600000;}
 function rayBasNewer(o,x){return (x.u||0)>(o.u||0);} // does reading x replace o? The newer one
 
+/* ============================ RAY GAP NOTES (read this if rays are off the candles) ============================
+   WHAT: Rays are drawn on NinjaTrader FUTURES prices (p). The OANDA NAS100_USD chart is a CFD with no expiry, so it trades below the futures by a gap that shrinks
+   about 2.5 points a day toward expiry (about -274 on 20 Dec 2026). gap = CFD minus futures. On a CFD chart a ray is shown at p + gap.
+   WHERE:  localStorage "edge_chart_rays_bas" = {NQ:{v:gap, u:ms measured, s:"nt"|"web"}}  the CURRENT gap; newest reading wins, synced through the cloud and the GPU chart.
+           each ray: r.g = the gap it froze when placed, r.gt === r.t means r.g is valid. rayGap() uses r.g when valid, else the current gap. r.c = CFD price (ray placed on a CFD chart).
+   MEASURE: rayBasMeasure() runs 8 s after load, every 2 min, on tab focus and when back online. rayBasFromNT(): EdgeFeed (127.0.0.1:7881/bars, NinjaTrader 1-minute NQ bars) against OANDA M1
+           candles of the same minutes; the middle value of the newest 600 minutes after the last contract switch (needs 30). Fallback rayBasFit() (400R bars) when EdgeFeed is down.
+           A reading is stored when it moved 1 point or more or the stored one is over an hour old. Needs the saved OANDA token (ls "oanda_token") and EdgeFeed/NinjaTrader running.
+   NEW RAY: placed on a futures chart it freezes the live gap (gn), else the stored one (raySet). Placed on a CFD chart it keeps its CFD price and takes the gap later.
+   ONE TIME: rayStampOnce() gave every existing ray the measured gap (20 Dec 2026) because they carried an old, never-measured one. Flag "edge_chart_rays_stamp"=1. To redo it:
+           localStorage.removeItem("edge_chart_rays_stamp") and reload (it stamps whatever gap is stored right then).
+   CONTRACT ROLL (next about mid-March 2027): the CFD does not roll, the futures chart does, so the gap jumps by far more than RAY_GAP_STEP (60). The measurement cuts the data at the jump and
+           needs 30 minutes after it before the stored gap changes. Old rays keep their frozen gap, so they stay on the same CFD candles but no longer match the new contract's futures prices.
+           New rays placed on a futures chart freeze the live gap and are fine; rays placed on a CFD chart in that half hour use the old stored gap.
+   IF RAYS ARE OFF: 1) console: rayBasStatus() = last try, result, stored gap and its age. "skipped: no OANDA token" or "failed: oanda 401" = token; "no reading" = EdgeFeed/NinjaTrader not running.
+           2) rayList("NQ").map(function(r){return r.g;}) = each ray's frozen gap. 3) The real gap by hand: CFD last price minus futures last price at the same moment (same minute).
+           4) Manual gap: localStorage.setItem("edge_chart_rays_bas",JSON.stringify({NQ:{v:-274.1,u:Date.now(),s:"web"}}));location.reload()
+           5) Re-freeze all rays at the stored gap: the ONE TIME step above.
+   LIMITS: a few points of wobble (the CFD prices off the cash market), the drift above, and OANDA's old candles are not back-adjusted, so candles from before a roll sit about 260 points from a
+           level drawn on the new contract. TradingView back-adjusts, Edge does not.
+   =================================================================================================================== */
 // A ray keeps the exact price of the chart it was last placed on: c = CFD price (set only when placed on a CFD chart), else p = futures price.
 // g = the gap on its own anchor candle, valid while gt == t (measured by the native GPU chart). Until then the latest gap stands in.
 function rayGap(r,sym){if(r.gt===r.t&&typeof r.g==="number")return r.g;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // the gap the ray froze when it was placed

@@ -1631,6 +1631,15 @@ fn ray_gap(r: &Ray, cur: f64) -> f64 {
         _ => cur,
     }
 }
+// ===== RAY GAP NOTES (read this if rays are off the candles) =====
+// Rays are stored on NinjaTrader FUTURES prices (Ray.p). The OANDA CFD has no expiry and trades below the futures by a gap that shrinks about 2.5 points a day (about -274 on 20 Dec 2026).
+// gap = CFD minus futures. On a CFD chart a ray is shown at p + gap. RayDb.bas[sym] = (gap, ms measured, "nt"|"web") is the CURRENT gap, newest wins, and travels with the rays file
+// (shared with the web chart through 127.0.0.1:7882/rays and the cloud). Ray.g / Ray.gt = the gap a ray froze when placed (valid while gt == Some(t)); ray_gap() uses it, else the current gap.
+// gap_poll (App::new) pairs NinjaTrader 1-minute bars with OANDA M1 candles of the same closed minute, keeps a day of samples, and stores the median of the newest 600 (20 needed).
+// A reading is stored when it moved 1 point or more or the stored one is over an hour old. A contract roll (the futures chart switches, the CFD does not) shows as a jump over GAP_STEP:
+// three minutes in a row that far from the stored gap replace it and the older samples are dropped. Old rays keep their frozen gap and stay on the same CFD candles.
+// The web chart (index.html, "RAY GAP NOTES") also measures the gap on its own from EdgeFeed, and gave every existing ray the measured gap once on 20 Dec 2026.
+// If rays are off: check the stored gap in the rays file (bas), each ray's g, and that NinjaTrader and the OANDA token are live; set bas by hand to the real CFD minus futures at one moment.
 /// The newest reading is the gap. A reading is stored when it moved 1 point or more, or the stored one is over an hour old.
 const GAP_STEP: f64 = 60.0; // a reading this far from the stored gap is a futures contract switch (a roll): only the minutes after it count
 fn gap_accept(old: Option<&(f64, i64, String)>, v: f64, now: i64) -> bool {
