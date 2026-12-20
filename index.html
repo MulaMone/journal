@@ -14377,7 +14377,7 @@ function chartTab(){
       // reflects live price action up to the moment of the request.
       var candles=raw.map(function(c){
         var _u=Math.floor(new Date(c.time).getTime()/1000);
-        return {u:_u,time:_u-etOff(_u)+(monthlyFetch?(24-dailyAlign)*3600:0),open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c),complete:c.complete!==false};
+        return {u:_u,time:_u-etOff(_u)+(monthlyFetch?(24-dailyAlign)*3600:0),open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c),vol:parseFloat(c.volume)||0,complete:c.complete!==false};
       });
 
       if(sym==="BTC"){ // 24/7 market: the fall-back hour maps two candles to the same ET time — keep times strictly ascending
@@ -16531,6 +16531,48 @@ function expiryEvents(sym){
           var dlyTimer=setInterval(function(){if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(dlyTimer);return;}dlyLoad();},300000); // picks up the 5pm ET roll-over
           if(need5) m5Start();
         }
+        // ── VWAP (NQ, same visibility as the MAs: the MA button, always in INTRADAY) ──
+        // Weekly VWAP with +/-2 std bands and session VWAP with +/-1 std bands, current week / current session only, built from this chart's own candles
+        // (OANDA volume), source hlc3, like TradingView's VWAP. std = volume-weighted: sqrt(sum(v*p*p)/sum(v) - vwap^2), reset at each anchor.
+        // Session anchor 18:00 ET, week anchor Sunday 18:00 ET (candle times are ET wall-clock seconds).
+        var VW_WEEK_COL="#2962ff"; // weekly VWAP colour: change here
+        function vwSesKey(t){return Math.floor((t+21600)/86400);}
+        function vwWkKey(t){return Math.floor((Math.floor((t+21600)/86400)-4)/7);}
+        function vwRun(keyOf){
+          var n=candles.length;if(!n) return null;
+          var k=keyOf(candles[n-1].time),s=n-1,i,sv=0,spv=0,spv2=0,out=[];
+          while(s>0&&keyOf(candles[s-1].time)===k) s--;
+          for(i=s;i<n;i++){
+            var c=candles[i],v=c.vol>0?c.vol:0,tp=(c.high+c.low+c.close)/3;
+            if(!isFinite(tp)) continue;
+            sv+=v;spv+=v*tp;spv2+=v*tp*tp;
+            if(sv>0){var m=spv/sv;out.push({time:c.time,m:m,sd:Math.sqrt(Math.max(0,spv2/sv-m*m))});}
+          }
+          return out;
+        }
+        function vwDraw(ctx,ts,H,tg){
+          var sets=[
+            {o:vwRun(vwWkKey),k:2,tag:"W",mc:VW_WEEK_COL,mt:"#6f95ff",uc:"#ef5350",lc:"#26a69a",dash:[],bw:1.5},
+            {o:vwRun(vwSesKey),k:1,tag:"S",mc:"#ffffff",mt:"#ffffff",uc:"#ffffff",lc:"#ffffff",dash:[3,3],bw:1.5}
+          ];
+          sets.forEach(function(S){
+            var o=S.o;if(!o||o.length<2) return;
+            [{f:function(p){return p.m+S.k*p.sd;},c:S.uc,w:S.bw,d:S.dash,t:S.tag+" +"+S.k,tc:S.uc},
+             {f:function(p){return p.m-S.k*p.sd;},c:S.lc,w:S.bw,d:S.dash,t:S.tag+" -"+S.k,tc:S.lc},
+             {f:function(p){return p.m;},c:S.mc,w:2,d:[],t:S.tag+" VWAP",tc:S.mt}].forEach(function(L){
+              var pen=false,lx=null,ly=null,i,x,y;
+              ctx.strokeStyle=L.c;ctx.lineWidth=L.w;ctx.lineJoin="round";ctx.setLineDash(L.d);ctx.beginPath();
+              for(i=0;i<o.length;i++){
+                x=ts.timeToCoordinate(o[i].time);y=series.priceToCoordinate(L.f(o[i]));
+                if(x==null||y==null){pen=false;continue;}
+                if(pen) ctx.lineTo(x,y); else {ctx.moveTo(x,y);pen=true;}
+                lx=x;ly=y;
+              }
+              ctx.stroke();ctx.setLineDash([]);
+              if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:L.t,tcol:L.tc});
+            });
+          });
+        }
         var o14k=null,o14p=[];
         function own14(){
           var k=candles.length+"|"+(candles.length?candles[candles.length-1].close:0);
@@ -16608,6 +16650,7 @@ function expiryEvents(sym){
                 ctx.stroke();ctx.setLineDash([]);
                 if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:sp.tag,tcol:sp.tcol}); // tag at the end of the line
               });
+              try{vwDraw(ctx,ts,H,tg);}catch(e){_dbg(e);}
               tg.sort(function(a,b){return a.y-b.y;});
               for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15; // lines that end close together: keep their tags from covering each other
               tg.forEach(function(t){
@@ -17690,7 +17733,7 @@ function expiryEvents(sym){
             rows.forEach(function(c){
               if(!c.mid) return;
               var u=Math.floor(new Date(c.time).getTime()/1000),t=u-etOff(u);
-              if(t<first&&t>lastT){older.push({u:u,time:t,open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c)});lastT=t;}
+              if(t<first&&t>lastT){older.push({u:u,time:t,open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c),vol:parseFloat(c.volume)||0});lastT=t;}
             });
             State.chart_extra={k:key,n:target,short:rows.length<target-5};
             if(!older.length){spent=true;return;}
@@ -17727,8 +17770,8 @@ function expiryEvents(sym){
       var healAt=Date.now(); // last time the closed bars were reconciled with OANDA's own candles (see the live poll); 0 = due now
       // `candles` must follow the forming bar, so a CLOSED bar can later be corrected to the feed's final values and redrawn.
       function keepBar(b){var n=candles.length,l=n?candles[n-1]:null;if(!l) return;
-        if(b.time>l.time){l.complete=true;candles.push({u:b.time+(l.u-l.time),time:b.time,open:b.open,high:b.high,low:b.low,close:b.close});}
-        else if(b.time===l.time){l.open=b.open;l.high=b.high;l.low=b.low;l.close=b.close;}
+        if(b.time>l.time){l.complete=true;candles.push({u:b.time+(l.u-l.time),time:b.time,open:b.open,high:b.high,low:b.low,close:b.close,vol:b.vol||0});}
+        else if(b.time===l.time){l.open=b.open;l.high=b.high;l.low=b.low;l.close=b.close;if(b.vol!=null) l.vol=b.vol;}
         if(fvgLive&&showFvg) fvgLive();
         if(pivLive) pivLive();}
       // Poll cadence: with the tick stream running, the poll is only a backup/gap-repair, so tick it every 5s but
@@ -17818,7 +17861,7 @@ function expiryEvents(sym){
               }
               return;
             }
-            var b={time:cs,open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c)};
+            var b={time:cs,open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c),vol:parseFloat(c.volume)||0};
             try{series.update(b);}catch(e){window._dbg&&_dbg(e);return;}
             lastBarTime=cs;liveBar=b;barEndTrue=cu+periodSec;keepBar(b);
           });
@@ -17885,7 +17928,7 @@ function expiryEvents(sym){
           }
           if(cShift<lastBarTime) return; // poll answered with the PREVIOUS bar (new bar not published yet): ignore it, or liveBar gets pinned to the old bar and ticks stop drawing
           if(cShift>lastBarTime) lastBarTime=cShift;
-          liveBar={time:cShift,open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c)};
+          liveBar={time:cShift,open:parseFloat(c.mid.o),high:parseFloat(c.mid.h),low:parseFloat(c.mid.l),close:parseFloat(c.mid.c),vol:parseFloat(c.volume)||0};
           series.update(liveBar);
           keepBar(liveBar);
           // The bar that just CLOSED only ever saw this device's own ticks (a sleeping phone misses some), so its close/high/low can differ from the feed's.
@@ -17898,6 +17941,7 @@ function expiryEvents(sym){
                 if(qb.time===pt){
                   var po=parseFloat(pc.mid.o),ph=parseFloat(pc.mid.h),pl=parseFloat(pc.mid.l),pcl=parseFloat(pc.mid.c);
                   if(qb.open!==po||qb.high!==ph||qb.low!==pl||qb.close!==pcl){qb.open=po;qb.high=ph;qb.low=pl;qb.close=pcl;pfix=true;}
+                  var pvv=parseFloat(pc.volume);if(isFinite(pvv)&&qb.vol!==pvv){qb.vol=pvv;pfix=true;} // the closed bar's final volume (the VWAP uses it)
                   break;
                 }
               }
@@ -17918,7 +17962,8 @@ function expiryEvents(sym){
               if(hx!==undefined){
                 var hb=candles[hx];
                 if(hb.open!==ho||hb.high!==hh||hb.low!==hl||hb.close!==hc){hb.open=ho;hb.high=hh;hb.low=hl;hb.close=hc;hch=true;}
-              } else {hmap[ht]=-1;hins.push({u:hu,time:ht,open:ho,high:hh,low:hl,close:hc,complete:true});}
+                var hvv=parseFloat(fc.volume);if(isFinite(hvv)&&hb.vol!==hvv){hb.vol=hvv;hch=true;}
+              } else {hmap[ht]=-1;hins.push({u:hu,time:ht,open:ho,high:hh,low:hl,close:hc,vol:parseFloat(fc.volume)||0,complete:true});}
             });
             if(hins.length){
               hins.forEach(function(b){candles.push(b);});
