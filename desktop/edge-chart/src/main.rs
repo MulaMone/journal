@@ -7394,7 +7394,7 @@ impl eframe::App for App {
                 } else if tf == "W" {
                     sets.push((true, 0x8a8f98, 0xb4b9c2, false, true));
                 } else {
-                    sets.push((false, 0x22d3ee, 0x22d3ee, false, false));
+                    sets.push((false, 0x00e5ff, 0x00e5ff, false, false));
                     sets.push((true, 0x8a8f98, 0xb4b9c2, true, true));
                 }
                 let lx = x_of((cs.len() - 1) as f32);

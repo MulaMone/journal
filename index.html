@@ -16767,7 +16767,7 @@ function expiryEvents(sym){
               var sets=[];
               if(tf==="1d") sets.push({kind:"M",P:"M",mid:HV_MID,mt:"#b4b9c2",d2:[],one:false});
               else if(tf==="1w") sets.push({kind:"Q",P:"Q",mid:HV_MID,mt:"#b4b9c2",d2:[],one:true});
-              else sets.push({kind:"M",P:"M",mid:"#22d3ee",mt:"#22d3ee",d2:[],one:false},{kind:"Q",P:"Q",mid:HV_MID,mt:"#b4b9c2",d2:[3,3],one:true});
+              else sets.push({kind:"M",P:"M",mid:"#00e5ff",mt:"#00e5ff",d2:[],one:false},{kind:"Q",P:"Q",mid:HV_MID,mt:"#b4b9c2",d2:[3,3],one:true});
               sets.forEach(function(S){
                 var o=hvRun(S.kind);if(o.length<2) return;
                 [{f:function(p){return p.m+2*p.sd;},c:HV_UP,t:S.P+" +2",tc:"#c94b57",d:S.d2},{f:function(p){return p.m-2*p.sd;},c:HV_LO,t:S.P+" -2",tc:"#3f9a49",d:S.d2},{f:function(p){return p.m;},c:S.mid,t:S.P+" VWAP",tc:S.mt,d:[]}].concat(S.one?[{f:function(p){return p.m+p.sd;},c:"#ffffff",t:S.P+" +1",tc:"#ffffff",d:[3,3]},{f:function(p){return p.m-p.sd;},c:"#ffffff",t:S.P+" -1",tc:"#ffffff",d:[3,3]}]:[]).forEach(function(L){
