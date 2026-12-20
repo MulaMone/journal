@@ -1678,7 +1678,7 @@ struct RayAdd {
     t: i64,
 }
 const RAY_COLS: [&str; 9] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff", "#8a94a6", "#b4e332", "#00e5ff"];
-const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#e040fb", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
+const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#006064", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
 
