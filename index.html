@@ -4005,7 +4005,7 @@ var RAY_TICK={NQ:0.25,ES:0.25,YM:1,RTY:0.1,GC:0.1,CL:0.01,NG:0.001,DXY:0.005,BTC
 var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
 var RAY_LOCK_ON='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 var RAY_LOCK_OFF=RAY_LOCK_ON.replace("0 1 8 0v4","0 1 8 0"); // locked rays cannot be dragged, nudged or re-priced
-function rayTagText(col){return col==="#00804a"||col==="#c62828"?"#ffffff":"#040d1a";}
+function rayTagText(col){return col==="#00804a"||col==="#c62828"||col==="#006064"?"#ffffff":"#040d1a";}
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
 // The web chart keys its feed by OANDA name (NAS100_USD); the 400R and GPU charts say NQ. Rays are always kept under the short name.
 var RAY_SYM={NAS100_USD:"NQ",SPX500_USD:"ES",XAU_USD:"GC",WTICO_USD:"CL",NATGAS_USD:"NG",US30_USD:"YM",US2000_USD:"RTY",BTCUSD_CB:"BTC"};
@@ -4160,6 +4160,29 @@ function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
   var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rSel=null,rTap=null,rayFlag=false,raySwallow=0,stale=false;
   rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
+  // The ray LINES are painted by this series primitive in the chart's bottom layer, so the candles sit on top of them. Dots, handles, text and price tags stay on the canvas above.
+  var rayReq=null,raySig="",rayPrim={
+    attached:function(p){rayReq=p.requestUpdate;},
+    detached:function(){rayReq=null;},
+    updateAllViews:function(){},
+    paneViews:function(){return [{zOrder:function(){return "bottom";},renderer:function(){return {draw:function(target){
+      if(dead||!rays.length) return;
+      target.useMediaCoordinateSpace(function(sc){
+        var c=sc.context,pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH()-(chartDiv._entryH||0);
+        c.save();c.beginPath();c.rect(0,0,pw,ph);c.clip();
+        rays.forEach(function(r){
+          var y=null,sp=shown(r);try{y=series.priceToCoordinate(sp);}catch(e){window._dbg&&_dbg(e);}
+          var a=rayX(r);
+          if(y==null||a==null||a>pw||y<0||y>ph) return;
+          c.strokeStyle=r.col;c.lineWidth=(r.w||2)+(r===rHover||(rDrag&&rDrag.r===r)?1:0);
+          c.setLineDash(r.dash?r.dash.split(" ").map(Number):[]);
+          c.beginPath();c.moveTo(Math.max(a,0),y);c.lineTo(pw,y);c.stroke();c.setLineDash([]);
+        });
+        c.restore();
+      });
+    }};}}];}
+  };
+  try{series.attachPrimitive(rayPrim);}catch(e){window._dbg&&_dbg(e);}
   function save(){raySetList(sym,rays);}
   function touch(r){r.u=Date.now();save();}
   function toChartT(t){return t-etOffsetHoursAt(t*1000)*3600;} // Edge shows ET wall-clock on the chart's UTC axis
@@ -4191,6 +4214,9 @@ function edgeRaysAttach(o){
     if(!w||!h) return;
     if(rcv.width!==Math.round(w*dpr)||rcv.height!==Math.round(h*dpr)){rcv.width=Math.round(w*dpr);rcv.height=Math.round(h*dpr);rcv.style.width=w+"px";rcv.style.height=h+"px";}
     var x=rcv.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
+    // repaint the lines behind the candles, but only when a ray changed (this runs every frame; panning / zooming repaint the chart by themselves)
+    var sg=rays.map(function(r){var v=null;try{v=shown(r);}catch(e){window._dbg&&_dbg(e);}return r.id+"|"+v+"|"+r.col+"|"+(r.w||2)+"|"+(r.dash||"")+"|"+r.t+"|"+(r.ext?1:0)+"|"+((r===rHover||(rDrag&&rDrag.r===r))?1:0);}).join(";");
+    if(sg!==raySig){raySig=sg;if(rayReq){try{rayReq();}catch(e){window._dbg&&_dbg(e);}}}
     if(!rays.length) return;
     var aw=axW(),pw=w-aw,ph=h-timeH()-(chartDiv._entryH||0);
     rays.forEach(function(r){
@@ -4198,10 +4224,8 @@ function edgeRaysAttach(o){
       var a=rayX(r);
       if(y==null||a==null||a>pw||y<0||y>ph) return;
       x.save();x.beginPath();x.rect(0,0,pw,ph);x.clip();
-      x.strokeStyle=r.col;x.fillStyle=r.col;x.lineWidth=(r.w||2)+(r===rHover||(rDrag&&rDrag.r===r)?1:0);
-      var sel=r.id===rSel;
-      x.setLineDash(r.dash?r.dash.split(" ").map(Number):[]);
-      x.beginPath();x.moveTo(Math.max(a,0),y);x.lineTo(pw,y);x.stroke();x.setLineDash([]);
+      x.strokeStyle=r.col;x.fillStyle=r.col;
+      var sel=r.id===rSel; // the line itself is drawn by rayPrim, behind the candles
       if(!r.ext&&a>=0){x.fillStyle="#040d1a";x.beginPath();x.arc(a,y,4,0,6.2832);x.fill();x.lineWidth=2;x.stroke();}
       if(sel){ // handles in the ray's own colour: start dot and a grip in the middle
         x.fillStyle="#040d1a";x.strokeStyle=r.col;x.lineWidth=2;
@@ -4436,6 +4460,7 @@ function edgeRaysAttach(o){
       dead=true;hideMenu();
       window.removeEventListener("pointermove",onMove);window.removeEventListener("pointerup",onUp);window.removeEventListener("pointercancel",onUp);window.removeEventListener("storage",onStore);window.removeEventListener("keydown",onKey,true);
       try{if(rcv.parentNode)rcv.parentNode.removeChild(rcv);chartDiv.style.cursor="";}catch(e){_dbg(e);}
+      try{series.detachPrimitive(rayPrim);}catch(e){_dbg(e);}
       var i=_rayAtt.indexOf(api);if(i>-1)_rayAtt.splice(i,1);
     }
   };

@@ -5948,6 +5948,8 @@ impl eframe::App for App {
                 painter.rect_stroke(r, 0.0, Stroke::new(hair, Color32::from_rgb(0x2b, 0x4a, 0x86)), egui::StrokeKind::Inside);
             }
             let clip = painter.with_clip_rect(plot);
+            // ray lines are painted into this slot later (see the rays block): right above the grid, so they sit BEHIND every level, line and candle (the web chart's bottom layer); their dots, handles, text and tags stay on top
+            let ray_slot = clip.add(egui::Shape::Noop);
             let small = FontId::monospace(10.0);
             let tiny = FontId::monospace(9.0);
             clip.text(plot.center(), Align2::CENTER_CENTER, &self.sym, FontId::monospace(140.0), Color32::from_rgba_unmultiplied(255, 255, 255, 18));
@@ -7338,6 +7340,7 @@ impl eframe::App for App {
                     ctx.set_cursor_icon(if hov == self.ray_sel && !hov.as_deref().map_or(false, |id| self.ray_locked(id)) { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
                 }
                 let mut geo: Vec<(String, f32, f32)> = Vec::new();
+                let mut ray_lines: Vec<egui::Shape> = Vec::new();
                 for r in self.rays.map.get(&self.sym).map(|l| l.as_slice()).unwrap_or(&[]) {
                     let price = ray_shown(r, ray_cfd, ray_bas);
                     let y = y_of(price);
@@ -7355,12 +7358,17 @@ impl eframe::App for App {
                     let st = Stroke::new(r.w as f32 + if hov.as_deref() == Some(r.id.as_str()) { 1.0 } else { 0.0 }, col);
                     let ys = snapc(y);
                     let sel = self.ray_sel.as_deref() == Some(r.id.as_str());
+                    // the line itself goes into ray_lines (drawn behind the candles); dashes laid out exactly like dash_h
                     match r.dash.as_str() {
-                        "7 5" => dash_h(&clip, xs, plot.right(), ys, 7.0, 5.0, st),
-                        "2 4" => dash_h(&clip, xs, plot.right(), ys, 2.0, 4.0, st),
-                        _ => {
-                            clip.hline(xs..=plot.right(), ys, st);
+                        d @ ("7 5" | "2 4") => {
+                            let (on, offl) = if d == "7 5" { (7.0f32, 5.0f32) } else { (2.0f32, 4.0f32) };
+                            let mut x = xs;
+                            while x < plot.right() {
+                                ray_lines.push(egui::Shape::line_segment([Pos2::new(x, ys), Pos2::new((x + on).min(plot.right()), ys)], st));
+                                x += on + offl;
+                            }
                         }
+                        _ => ray_lines.push(egui::Shape::line_segment([Pos2::new(xs, ys), Pos2::new(plot.right(), ys)], st)),
                     }
                     if !r.ext && x_start >= plot.left() {
                         clip.circle_filled(Pos2::new(x_start, ys), 4.0, BG);
@@ -7395,11 +7403,12 @@ impl eframe::App for App {
                     // BZ / Z colours: price tag only while the ray is clicked
                     if sel || !RAY_TPL.iter().any(|t| t.1 == r.col) {
                         painter.rect_filled(tag, 2.0, col);
-                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(price, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" { Color32::WHITE } else { BG });
+                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(price, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" || r.col == "#006064" { Color32::WHITE } else { BG });
                     }
                     geo.push((r.id.clone(), xs, ys));
                 }
                 self.ray_geo = geo;
+                clip.set(ray_slot, egui::Shape::Vec(ray_lines));
             }
             self.ray_menu_ui(&ctx);
             self.ray_add_ui(&ctx);
