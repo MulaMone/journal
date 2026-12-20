@@ -4058,10 +4058,10 @@ function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}
 // quote delay d (the stored time minus d is when the price really printed) take CFD(t-d)-price over all recent bars; the right delay is the one where that difference is steadiest,
 // and the gap is its mean. NinjaTrader's exact reading (source "nt") is left alone for 30 min after it was taken.
 function rayBasFit(F,C){ // F [[t,price]] closed-bar closes, C [[minuteStart,open,close]] sorted -> {v,d,mad,n} or null
-  if(F.length<12||C.length<30)return null;
+  if(F.length<8||C.length<30)return null;
   function at(x){var lo=0,hi=C.length-1;if(x<C[0][0]||x>C[hi][0]+60)return null;while(lo<hi){var m=(lo+hi+1)>>1;if(C[m][0]<=x)lo=m;else hi=m-1;}var c=C[lo],f=Math.min(1,(x-c[0])/60);return c[1]+(c[2]-c[1])*f;}
   var best=null;
-  for(var d=-120;d<=1200;d+=30){var a=[];F.forEach(function(q){var y=at(q[0]-d);if(y!=null)a.push(y-q[1]);});if(a.length<12)continue;
+  for(var d=-120;d<=1200;d+=30){var a=[];F.forEach(function(q){var y=at(q[0]-d);if(y!=null)a.push(y-q[1]);});if(a.length<8)continue;
     a.sort(function(x,y){return x-y;});var med=a[a.length>>1],dev=a.map(function(x){return Math.abs(x-med);}).sort(function(x,y){return x-y;}),mad=dev[dev.length>>1];
     if(!best||mad<best.mad)best={v:med,d:d,mad:mad,n:a.length};}
   return best&&best.mad<=6?best:null;
@@ -4081,8 +4081,8 @@ function rayBasMeasure(){
   _rayBasBusy=true;
   var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
   Promise.all([
-    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-129600)+"&order=t.asc&limit=400",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}),
-    fetch("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=2500",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("oa "+r.status);return r.json();})
+    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}),
+    fetch("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("oa "+r.status);return r.json();})
   ]).then(function(a){
     var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
     var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
