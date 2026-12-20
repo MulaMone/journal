@@ -16535,7 +16535,8 @@ function expiryEvents(sym){
         // Weekly VWAP with +/-2 std bands and session VWAP with +/-1 std bands, current week / current session only, built from this chart's own candles
         // (OANDA volume), source hlc3, like TradingView's VWAP. std = volume-weighted: sqrt(sum(v*p*p)/sum(v) - vwap^2), reset at each anchor.
         // Session anchor 18:00 ET, week anchor Sunday 18:00 ET (candle times are ET wall-clock seconds).
-        var VW_WEEK_COL="#2962ff"; // weekly VWAP colour: change here
+        var VW_WEEK_COL="#8a8f98"; // weekly VWAP colour (grey): change here
+        var VW_LINE_W=1; // VWAP line thickness (all lines): change here
         function vwSesKey(t){return Math.floor((t+21600)/86400);}
         function vwWkKey(t){return Math.floor((Math.floor((t+21600)/86400)-4)/7);}
         function vwRun(keyOf){
@@ -16552,14 +16553,14 @@ function expiryEvents(sym){
         }
         function vwDraw(ctx,ts,H,tg){
           var sets=[
-            {o:vwRun(vwWkKey),k:2,tag:"W",mc:VW_WEEK_COL,mt:"#6f95ff",uc:"#ef5350",lc:"#26a69a",dash:[],bw:1.5},
-            {o:vwRun(vwSesKey),k:1,tag:"S",mc:"#ffffff",mt:"#ffffff",uc:"#ffffff",lc:"#ffffff",dash:[3,3],bw:1.5}
+            {o:vwRun(vwWkKey),k:2,tag:"W",mc:VW_WEEK_COL,mt:"#b4b9c2",uc:"#801922",lc:"#1b5e20",ut:"#c94b57",lt:"#3f9a49",dash:[],bw:VW_LINE_W},
+            {o:vwRun(vwSesKey),k:1,tag:"S",mc:"#ffffff",mt:"#ffffff",uc:"#ffffff",lc:"#ffffff",ut:"#ffffff",lt:"#ffffff",dash:[3,3],bw:VW_LINE_W}
           ];
           sets.forEach(function(S){
             var o=S.o;if(!o||o.length<2) return;
-            [{f:function(p){return p.m+S.k*p.sd;},c:S.uc,w:S.bw,d:S.dash,t:S.tag+" +"+S.k,tc:S.uc},
-             {f:function(p){return p.m-S.k*p.sd;},c:S.lc,w:S.bw,d:S.dash,t:S.tag+" -"+S.k,tc:S.lc},
-             {f:function(p){return p.m;},c:S.mc,w:2,d:[],t:S.tag+" VWAP",tc:S.mt}].forEach(function(L){
+            [{f:function(p){return p.m+S.k*p.sd;},c:S.uc,w:S.bw,d:S.dash,t:S.tag+" +"+S.k,tc:S.ut},
+             {f:function(p){return p.m-S.k*p.sd;},c:S.lc,w:S.bw,d:S.dash,t:S.tag+" -"+S.k,tc:S.lt},
+             {f:function(p){return p.m;},c:S.mc,w:VW_LINE_W,d:[],t:S.tag+" VWAP",tc:S.mt}].forEach(function(L){
               var pen=false,lx=null,ly=null,i,x,y;
               ctx.strokeStyle=L.c;ctx.lineWidth=L.w;ctx.lineJoin="round";ctx.setLineDash(L.d);ctx.beginPath();
               for(i=0;i<o.length;i++){
