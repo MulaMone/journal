@@ -3630,20 +3630,34 @@ fn h4_ema_pts(cs: &[Candle], h4: &[Candle], per: i64) -> Vec<(usize, f64)> {
     let em = ema_of(&closes, L);
     let k = 2.0 / (L as f64 + 1.0);
     let last_c = cs[cs.len() - 1].c;
+    // pass 1: the 4h bar each candle sits in, and how many candles each bar really has (the 17:00-18:00 break leaves fewer than 4h / per)
+    let mut jj: Vec<Option<usize>> = Vec::with_capacity(cs.len());
+    let mut cn = vec![0usize; nb];
+    for c in cs.iter() {
+        let p = h4.partition_point(|b| b.e <= c.e); // bars that start at or before this candle
+        let mut j = None;
+        if p >= 1 {
+            let end = if p < nb { h4[p].e } else { h4[p - 1].e + 14400 };
+            if c.e < end {
+                j = Some(p - 1);
+                cn[p - 1] += 1;
+            }
+        }
+        jj.push(j);
+    }
+    // pass 2: a finished bar ramps over the candles it really has, so the line lands on that bar's 4h EMA on its LAST candle and the next bar starts from the same value (no notch at a break);
+    // the forming bar ramps the same way over the candles so far, so it ends on the live 4h EMA.
+    let mut seen = vec![0usize; nb];
     for (i, c) in cs.iter().enumerate() {
-        let j = h4.partition_point(|b| b.e <= c.e); // bars that start at or before this candle
-        if j < 2 {
+        let Some(j) = jj[i] else { continue };
+        if j < 1 {
             continue;
         }
-        let j = j - 1; // the 4h bar this candle sits in
         let (Some(prev), Some(cur)) = (em[j - 1], em[j]) else { continue };
-        let start = h4[j].e;
-        let end = if j + 1 < nb { h4[j + 1].e } else { start + 14400 };
-        if c.e >= end {
-            continue;
-        }
-        let tgt = if j == nb - 1 && !h4[j].done { (1.0 - k) * prev + k * last_c } else { cur };
-        let f = (((c.e + per - start) as f64) / ((end - start) as f64)).clamp(0.0, 1.0);
+        let forming = j == nb - 1 && !h4[j].done;
+        let tgt = if forming { (1.0 - k) * prev + k * last_c } else { cur };
+        seen[j] += 1;
+        let f = seen[j] as f64 / cn[j] as f64;
         pts.push((i, prev + f * (tgt - prev)));
     }
     pts
