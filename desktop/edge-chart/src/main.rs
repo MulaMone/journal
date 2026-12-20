@@ -154,6 +154,7 @@ struct Shared {
     m5: Vec<Candle>,
     h4: Vec<Candle>, // NQ 4h bars (18:00 ET anchor) behind the 4h 21 EMA on the 2m - 1h charts
     k1e: Option<(f64, f64)>, // 1k EMA 13 / 50 of the NQ futures 1k bars (futures prices), kept by k1_poll
+    vol_seen: bool,          // the chart on screen has candles with volume (the daily VWAP button is hidden when it has none)
     k1_want: bool,           // a chart is showing the 1k EMAs (MA button or INTRADAY): k1_poll only works while this is set
     htf: Vec<Candle>,
     status: String,
@@ -3602,6 +3603,37 @@ fn vwap_week_key(e: i64) -> i64 {
     ((e + 21600).div_euclid(86400) - 4).div_euclid(7) // epoch day 0 is a Thursday: Monday (after the +6h shift) = day 4 of the week
 }
 
+/// Like `vwap_period`, but the period key comes from the whole candle (the daily chart's month and the weekly chart's quarter follow the MONTH / QUARTER
+/// separator lines, which group the bars by their own time rules).
+fn vwap_period_by(cs: &[Candle], key: &dyn Fn(&Candle) -> i64) -> (usize, Vec<(f64, f64)>) {
+    let n = cs.len();
+    if n == 0 {
+        return (0, vec![]);
+    }
+    let k = key(&cs[n - 1]);
+    let mut s = n - 1;
+    while s > 0 && key(&cs[s - 1]) == k {
+        s -= 1;
+    }
+    let (mut sv, mut spv, mut spv2) = (0.0f64, 0.0f64, 0.0f64);
+    let mut out = Vec::with_capacity(n - s);
+    for c in &cs[s..] {
+        let v = if c.v > 0.0 { c.v } else { 0.0 };
+        let tp = (c.h + c.l + c.c) / 3.0;
+        if tp.is_finite() {
+            sv += v;
+            spv += v * tp;
+            spv2 += v * tp * tp;
+        }
+        if sv > 0.0 {
+            let m = spv / sv;
+            out.push((m, (spv2 / sv - m * m).max(0.0).sqrt()));
+        } else {
+            out.push((f64::NAN, 0.0));
+        }
+    }
+    (s, out)
+}
 fn ema_of(src: &[f64], len: usize) -> Vec<Option<f64>> {
     let k = 2.0 / (len as f64 + 1.0);
     let (mut s, mut v) = (0.0, 0.0);
@@ -4613,6 +4645,7 @@ struct App {
     show_pm: bool, // 8h: previous-month lines
     show_pq: bool, // D: previous-quarter lines
     show_ma: bool, // MA button (NQ, 2m - 1h): the timeframe MAs + 4h 21 + 1k lines + the VWAPs (INTRADAY shows the MAs by itself)
+    show_vwap_d: bool, // VWAP button (D chart): the monthly VWAP; off by default, not saved
     show_vwap: bool, // VWAP button (NQ, INTRADAY only): the weekly / session VWAP; on by default, not saved
     show_piv_i: bool, // intraday PIV (on by default)
     show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
@@ -4738,6 +4771,7 @@ impl App {
             show_pq: true,
             show_ma: false,
             show_vwap: true,
+            show_vwap_d: false,
             show_piv_i: true,
             show_piv: false,
             show_py: true,
@@ -5551,6 +5585,11 @@ impl eframe::App for App {
                         if ui.selectable_label(*f, lbl).on_hover_text(if lbl == "WEEK" { "Line at the start of each week" } else { "Line at the start of each month" }).clicked() {
                             *f = !*f;
                         }
+                    }
+                }
+                if self.tf == "D" && !self.intraday && self.shared.lock().unwrap().vol_seen {
+                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text("Monthly VWAP with 2 std bands (from the latest MONTH line)").clicked() {
+                        self.show_vwap_d = !self.show_vwap_d;
                     }
                 }
                 if self.tf == "400R" {
@@ -7339,6 +7378,66 @@ impl eframe::App for App {
                         let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                         clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
+                    }
+                }
+            }
+
+            // ═════════ Daily: monthly VWAP (the VWAP button). Weekly: quarterly VWAP (shown with the RSI, i.e. the FVG button). Any symbol with volume. ═════════
+            // +/-2 std bands, current month / quarter only, like the web chart. The anchor follows the MONTH / QUARTER separator lines (same grouping as above).
+            let has_vol = cs.iter().rev().take(30).any(|c| c.v > 0.0);
+            self.shared.lock().unwrap().vol_seen = has_vol;
+            if has_vol && !is_range && ((tf == "D" && self.show_vwap_d && !intraday) || (tf == "W" && rsi_on)) {
+                let key = |c: &Candle| -> i64 {
+                    if tf == "D" {
+                        let (y, m, _) = ymd(gt(c, utc) + anchor);
+                        y * 12 + m
+                    } else {
+                        let (y, m, _) = ymd(gt(c, utc) + anchor + 2 * 86400);
+                        y * 4 + m / 3
+                    }
+                };
+                let (s0, vals) = vwap_period_by(&cs, &key);
+                if vals.len() >= 2 {
+                    let p = if tf == "D" { "M" } else { "Q" };
+                    let mut vtags: Vec<(f32, Color32, String)> = vec![];
+                    let lx = x_of((cs.len() - 1) as f32);
+                    // (std multiple, line colour, tag colour, tag)
+                    for (off, lc, tc, tag) in [(2.0f64, 0x801922u32, 0xc94b57u32, format!("{p} +2")), (-2.0, 0x1b5e20, 0x3f9a49, format!("{p} -2")), (0.0, 0x8a8f98, 0xb4b9c2, format!("{p} VWAP"))] {
+                        let lo = first_vis.saturating_sub(1).max(s0);
+                        let hi = (last_vis + 1).min(cs.len() - 1);
+                        let pos: Vec<Pos2> = if lo <= hi {
+                            (lo..=hi)
+                                .filter_map(|i| {
+                                    let (m, sd) = vals[i - s0];
+                                    if m.is_nan() { None } else { Some(Pos2::new(x_of(i as f32), y_of(m + off * sd))) }
+                                })
+                                .collect()
+                        } else {
+                            vec![]
+                        };
+                        if pos.len() >= 2 {
+                            clip.add(egui::Shape::line(pos, Stroke::new(1.0, rgb(lc))));
+                        }
+                        if let Some(&(m, sd)) = vals.last() {
+                            if !m.is_nan() {
+                                vtags.push((y_of(m + off * sd), rgb(tc), tag));
+                            }
+                        }
+                    }
+                    vtags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    for t in vtags.iter_mut() {
+                        while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
+                            t.0 += 15.0; // step down until the row is free
+                        }
+                        ema_tag_ys.push(t.0);
+                    }
+                    for (ly, col, tag) in vtags {
+                        if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                            let tw = text_w(&painter, &tag, &small);
+                            let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                            clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                            clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, &tag, small.clone(), col);
+                        }
                     }
                 }
             }

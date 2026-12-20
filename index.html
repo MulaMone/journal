@@ -16728,6 +16728,67 @@ function expiryEvents(sym){
         }
       })();
 
+      // ── Daily: monthly VWAP (the VWAP button above ROLL). Weekly: quarterly VWAP (shown with the RSI, i.e. the FVG button). Every symbol that has volume. ──
+      // +/-2 std bands, current month / quarter only, hlc3, volume-weighted std dev reset at each anchor (like the weekly / session VWAP). The anchor follows the
+      // MONTH / QUARTER separator lines: daily bars group by the month of (time + session shift) (BTC: UTC days), weekly bars by the quarter holding their Wednesday.
+      var HV_MID="#8a8f98",HV_UP="#801922",HV_LO="#1b5e20",HV_LW=1; // colours / thickness: change here
+      function hvHasVol(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;}
+      if((tf==="1d"||tf==="1w")&&!eodOnly&&candles.length&&hvHasVol()) (function(){
+        var AS=(24-dailyAlign)*3600,repaint=null;
+        function hvOn(){return tf==="1d"?window._vwdSess===true:showFvg;}
+        function hvKey(c){
+          if(tf==="1d"){var d=new Date(((sym==="BTC"&&c.u!=null)?c.u:c.time+AS)*1000);return d.getUTCFullYear()*12+d.getUTCMonth();}
+          var q=new Date((c.time+AS+2*86400)*1000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);
+        }
+        function hvRun(){
+          var n=candles.length,k=hvKey(candles[n-1]),s0=n-1,i,sv=0,spv=0,spv2=0,out=[];
+          while(s0>0&&hvKey(candles[s0-1])===k) s0--;
+          for(i=s0;i<n;i++){
+            var c=candles[i],v=c.vol>0?c.vol:0,tp=(c.high+c.low+c.close)/3;
+            if(!isFinite(tp)) continue;
+            sv+=v;spv+=v*tp;spv2+=v*tp*tp;
+            if(sv>0){var m=spv/sv;out.push({time:c.time,m:m,sd:Math.sqrt(Math.max(0,spv2/sv-m*m))});}
+          }
+          return out;
+        }
+        try{fvgBtn.addEventListener("click",function(){setTimeout(function(){if(repaint) repaint();},0);});}catch(e){_dbg(e);}
+        series.attachPrimitive({
+          attached:function(param){repaint=param.requestUpdate;},
+          detached:function(){repaint=null;},
+          paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
+            if(!hvOn()||!candles.length) return;
+            target.useMediaCoordinateSpace(function(scope){
+              var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),o=hvRun(),P=tf==="1d"?"M":"Q",tg=[];
+              if(o.length<2) return;
+              ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+              ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
+              [{f:function(p){return p.m+2*p.sd;},c:HV_UP,t:P+" +2",tc:"#c94b57"},{f:function(p){return p.m-2*p.sd;},c:HV_LO,t:P+" -2",tc:"#3f9a49"},{f:function(p){return p.m;},c:HV_MID,t:P+" VWAP",tc:"#b4b9c2"}].forEach(function(L){
+                var pen=false,lx=null,ly=null,i,x,y;
+                ctx.strokeStyle=L.c;ctx.lineWidth=HV_LW;ctx.lineJoin="round";ctx.beginPath();
+                for(i=0;i<o.length;i++){
+                  x=ts.timeToCoordinate(o[i].time);y=series.priceToCoordinate(L.f(o[i]));
+                  if(x==null||y==null){pen=false;continue;}
+                  if(pen) ctx.lineTo(x,y); else {ctx.moveTo(x,y);pen=true;}
+                  lx=x;ly=y;
+                }
+                ctx.stroke();
+                if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:L.t,tcol:L.tc});
+              });
+              tg.sort(function(a,b){return a.y-b.y;});
+              for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15;
+              tg.forEach(function(t){
+                var tw=ctx.measureText(t.tag).width,tx=t.x+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
+                ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
+                ctx.fillStyle=t.tcol;ctx.fillText(t.tag,tx,t.y);
+              });
+              ctx.restore();
+            });
+          }};}}];},
+          updateAllViews:function(){}
+        });
+        window._hvRepaint=function(){if(repaint) repaint();}; // the daily VWAP button asks for a redraw
+      })();
+
       // ── Intraday mode: the latest 9:30 ET open — sky-blue dotted vertical line + white dashed line at that candle's open, from 9:30 to 18:00 ET that day ──
       // Only the most recent 9:30 is drawn, so it replaces the previous day's as soon as a new 9:30 candle prints. It stays on its own day's chart
       // after the close (ends at 18:00, does not run into the next session). No price tag.
@@ -17467,6 +17528,16 @@ function expiryEvents(sym){
           mb.addEventListener("click",function(e){e.stopPropagation();if(intraday) vwFlip(); else maFlip();paintMb();try{if(window._maRepaint) window._maRepaint();}catch(er){window._dbg&&_dbg(er);}});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){mb.addEventListener(ev,function(e){e.stopPropagation();});});
           paintMb();chartDiv.appendChild(mb);
+        })();
+        // VWAP (daily chart, any symbol with volume): the monthly VWAP. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
+        if(tf==="1d"&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
+          var vb=h("button",{className:"btn vwap-btn",title:"Show / hide the monthly VWAP (2 std bands)","aria-label":"Monthly VWAP"});
+          vb.textContent=mob?"V":"VWAP";
+          var vbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
+          function paintVb(){var on=window._vwdSess===true;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
+          vb.addEventListener("click",function(e){e.stopPropagation();window._vwdSess=!(window._vwdSess===true);paintVb();try{if(window._hvRepaint) window._hvRepaint();}catch(er){window._dbg&&_dbg(er);}});
+          ["pointerdown","touchstart","dblclick"].forEach(function(ev){vb.addEventListener(ev,function(e){e.stopPropagation();});});
+          paintVb();chartDiv.appendChild(vb);
         })();
       })();
 
