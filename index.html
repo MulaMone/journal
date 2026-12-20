@@ -4075,22 +4075,41 @@ function rayBasCut(F,C){
   return cut?F.slice(cut):F;
 }
 var _rayBasBusy=false;
+// The gap straight from NinjaTrader: EdgeFeed's 1-minute NQ bars against OANDA's 1-minute candles of the same minutes. No timing guess and no minimum bar count, so it works with the market closed
+// (Friday's minutes are still there). Middle value of the newest minutes after the last contract switch; null when EdgeFeed can't be reached or has too few minutes.
+function rayBasFromNT(C){
+  var now=Math.floor(Date.now()/1000),ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},4000);
+  return fetch("http://127.0.0.1:7881/bars?sym=NQ&from="+(now-259200)+"&to="+(now+60),{signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("nt "+r.status);return r.json();}).then(function(j){
+    clearTimeout(tmo);
+    var cm={},d=[];C.forEach(function(c){cm[c[0]]=c[2];});
+    ((j&&j.bars)||[]).forEach(function(k){var t=Math.floor(k[0]/60)*60,y=cm[t],f=parseFloat(k[4]);if(t>now-120||y==null||!isFinite(f)) return;d.push(y-f);}); // the minute still forming is left out
+    var cut=0;for(var i=1;i<d.length;i++){if(Math.abs(d[i]-d[i-1])>RAY_GAP_STEP*1.5) cut=i;} // a contract switch shows as a jump: only the minutes after it
+    d=d.slice(cut).slice(-600);
+    if(d.length<30) return null;
+    d.sort(function(a,b){return a-b;});
+    return {v:d[d.length>>1],n:d.length};
+  }).catch(function(e){clearTimeout(tmo);window._dbg&&_dbg(e);return null;});
+}
 function rayBasMeasure(){
   if(_rayBasBusy||document.hidden||navigator.onLine===false)return;
   var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk)return;
   _rayBasBusy=true;
   var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
   Promise.all([
-    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}),
+    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}).catch(function(e){window._dbg&&_dbg(e);return [];}), // the bar table is only the fallback
     fetch("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("oa "+r.status);return r.json();})
   ]).then(function(a){
     var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
     var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
-    var f=rayBasFit(rayBasCut(F,C),C);if(!f)return;
-    var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
-    if(!rayBasOK(m.NQ,f.v,now)) return; // today's gap is already fixed
-    m.NQ={v:+f.v.toFixed(2),u:now,s:"web"}; // CFD minus futures
-    if(rayBasSave(m)){rayNotify();rayCloudSoon();}
+    return rayBasFromNT(C).then(function(nt){
+      var f=nt,src="nt";
+      if(!f){f=rayBasFit(rayBasCut(F,C),C);src="web";}
+      if(!f) return;
+      var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
+      if(!rayBasOK(m.NQ,f.v,now)) return; // today's gap is already fixed
+      m.NQ={v:+f.v.toFixed(2),u:now,s:src}; // CFD minus futures
+      if(rayBasSave(m)){rayNotify();rayCloudSoon();}
+    });
   }).catch(_dbg).then(function(){_rayBasBusy=false;});
 }
 setTimeout(rayBasMeasure,8000);setInterval(rayBasMeasure,120000);
