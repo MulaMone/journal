@@ -1631,23 +1631,14 @@ fn ray_gap(r: &Ray, cur: f64) -> f64 {
         _ => cur,
     }
 }
-/// The gap rays use is fixed for a whole trading day (it rolls at 17:00 ET, when the futures take their break), so a line never moves while you trade.
-const GAP_STEP: f64 = 60.0; // a reading this far from the stored gap is a futures contract switch (a roll) and replaces it at once
-fn gap_day(ms: i64) -> i64 {
-    let t = ms / 1000;
-    (t + off(t) - 17 * 3600).div_euclid(86400)
-}
-/// May a new reading replace the stored gap? The first one, the first of a new trading day, or a contract switch.
+/// The newest reading is the gap. A reading is stored when it moved 1 point or more, or the stored one is over an hour old.
+const GAP_STEP: f64 = 60.0; // a reading this far from the stored gap is a futures contract switch (a roll): only the minutes after it count
 fn gap_accept(old: Option<&(f64, i64, String)>, v: f64, now: i64) -> bool {
-    old.map_or(true, |o| gap_day(o.1) != gap_day(now) || (o.0 - v).abs() > GAP_STEP)
+    old.map_or(true, |o| (o.0 - v).abs() >= 1.0 || now - o.1 > 3_600_000)
 }
-/// Does reading `x` replace `o` when two copies meet? Same trading day and no contract switch: the day's first reading stays (every window ends on one value); else the newer one.
+/// Does reading `x` replace `o` when two copies meet? The newer one.
 fn gap_newer(o: &(f64, i64, String), x: &(f64, i64, String)) -> bool {
-    if gap_day(o.1) == gap_day(x.1) && (o.0 - x.0).abs() <= GAP_STEP {
-        x.1 < o.1
-    } else {
-        x.1 > o.1
-    }
+    x.1 > o.1
 }
 /// The ray's price on this kind of chart.
 fn ray_shown(r: &Ray, cfd: bool, cur: f64) -> f64 {
@@ -1997,7 +1988,7 @@ fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
                 sm.drain(..keep);
             }
             if gap_accept(old.as_ref(), gap, now_ms()) && (step || old.as_ref().map_or(true, |o| (o.0 - gap).abs() <= GAP_STEP)) {
-                let mut v: Vec<f64> = sm.iter().map(|x| x.1).collect();
+                let mut v: Vec<f64> = sm[sm.len().saturating_sub(600)..].iter().map(|x| x.1).collect();
                 v.sort_by(|a, b| a.total_cmp(b));
                 let val = if v.len() >= 20 { v[v.len() / 2] } else { gap };
                 let mut d = RayDb::default();

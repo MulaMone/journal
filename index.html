@@ -4030,15 +4030,12 @@ function rayBasAll(){ // read every frame for every ray, so parse the stored tex
   if(raw===_rbRaw) return _rbVal;
   var o=ls("chart_rays_bas",{});_rbVal=o&&typeof o==="object"&&!Array.isArray(o)?o:{};_rbRaw=raw;return _rbVal;
 }
-// The gap rays use is fixed for a whole trading day (it rolls at 17:00 ET, when the futures take their break) so a line never moves while you trade. It is replaced
-// by the first new reading of a new trading day, or at once when a reading is more than RAY_GAP_STEP away from it (the futures contract changed at a roll).
+// The newest reading is the gap. A new reading is stored when it moved 1 point or more, or the stored one is over an hour old (no rewriting and no redraw for noise).
+// A reading more than RAY_GAP_STEP away is a futures contract switch: the fit only uses the minutes after it.
 var RAY_GAP_STEP=60;
-function rayDayKey(ms){var o=0;try{o=etOffsetHoursAt(ms);}catch(e){window._dbg&&_dbg(e);}return Math.floor((ms/1000-o*3600-17*3600)/86400);}
-function rayBasOK(old,v,now){return !old||typeof old.v!=="number"||rayDayKey(old.u||0)!==rayDayKey(now)||Math.abs(old.v-v)>RAY_GAP_STEP;}
-function rayBasNewer(o,x){ // does reading x replace o? Same trading day and no contract switch: the day's first reading stays (every device ends up on one value); else the newer one
-  if(rayDayKey(o.u||0)===rayDayKey(x.u||0)&&Math.abs(o.v-x.v)<=RAY_GAP_STEP) return (x.u||0)<(o.u||0);
-  return (x.u||0)>(o.u||0);
-}
+function rayBasChanged(old,v,now){return !old||typeof old.v!=="number"||Math.abs(old.v-v)>=1||now-(old.u||0)>3600000;}
+function rayBasNewer(o,x){return (x.u||0)>(o.u||0);} // does reading x replace o? The newer one
+
 // A ray keeps the exact price of the chart it was last placed on: c = CFD price (set only when placed on a CFD chart), else p = futures price.
 // g = the gap on its own anchor candle, valid while gt == t (measured by the native GPU chart). Until then the latest gap stands in.
 function rayGap(r,sym){if(r.gt===r.t&&typeof r.g==="number")return r.g;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // the gap the ray froze when it was placed
@@ -4074,7 +4071,7 @@ function rayBasCut(F,C){
   F.forEach(function(q,i){var y=at(q[0]);if(y==null)return;var d=y-q[1];if(prev!=null&&Math.abs(d-prev)>RAY_GAP_STEP*1.5) cut=i;prev=d;});
   return cut?F.slice(cut):F;
 }
-var _rayBasBusy=false;
+var _rayBasBusy=0,_rayBasRun=0; // _rayBasBusy = when the running measurement started, so one that hangs is dropped after a minute
 // The gap straight from NinjaTrader: EdgeFeed's 1-minute NQ bars against OANDA's 1-minute candles of the same minutes. No timing guess and no minimum bar count, so it works with the market closed
 // (Friday's minutes are still there). Middle value of the newest minutes after the last contract switch; null when EdgeFeed can't be reached or has too few minutes.
 function rayBasFromNT(C){
@@ -4090,28 +4087,41 @@ function rayBasFromNT(C){
     return {v:d[d.length>>1],n:d.length};
   }).catch(function(e){clearTimeout(tmo);window._dbg&&_dbg(e);return null;});
 }
+function rayFetchT(url,opt,ms){ // fetch that gives up after ms, so a hung request can never block the measurement
+  var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},ms);
+  return fetch(url,Object.assign({signal:ac.signal},opt||{})).then(function(r){clearTimeout(tm);return r;},function(e){clearTimeout(tm);throw e;});
+}
+function rayBasNote(r){window._rayBasLast={t:Date.now(),r:r};}
+function rayBasStatus(){ // console: when it last tried, what came of it, and the stored gap
+  var l=window._rayBasLast,b=rayBasAll().NQ,o={lastTry:l?new Date(l.t).toString():"never",result:l?l.r:"not run yet",gap:b||"none",gapAgeMin:b&&b.u?Math.round((Date.now()-b.u)/60000):null};
+  console.log(JSON.stringify(o,null,1));return o;
+}
 function rayBasMeasure(){
-  if(_rayBasBusy||document.hidden||navigator.onLine===false)return;
-  var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk)return;
-  _rayBasBusy=true;
+  if(navigator.onLine===false){rayBasNote("skipped: offline");return;}
+  if(_rayBasBusy&&Date.now()-_rayBasBusy<60000)return;
+  var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk){rayBasNote("skipped: no OANDA token saved");return;}
+  var my=++_rayBasRun;_rayBasBusy=Date.now();
   var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
   Promise.all([
-    fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H}).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}).catch(function(e){window._dbg&&_dbg(e);return [];}), // the bar table is only the fallback
-    fetch("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("oa "+r.status);return r.json();})
+    rayFetchT(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H},15000).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}).catch(function(e){window._dbg&&_dbg(e);return [];}), // only the fallback
+    rayFetchT("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}},15000).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();})
   ]).then(function(a){
     var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
     var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
     return rayBasFromNT(C).then(function(nt){
       var f=nt,src="nt";
       if(!f){f=rayBasFit(rayBasCut(F,C),C);src="web";}
-      if(!f) return;
+      if(!f){rayBasNote("no reading: EdgeFeed unreachable or too few matching minutes, and the bar fit had too little");return;}
       var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
-      if(!rayBasOK(m.NQ,f.v,now)) return; // today's gap is already fixed
+      if(!rayBasChanged(m.NQ,f.v,now)){rayBasNote("measured "+f.v.toFixed(2)+" ("+src+"): within 1 point of the stored gap, kept");return;}
       m.NQ={v:+f.v.toFixed(2),u:now,s:src}; // CFD minus futures
       if(rayBasSave(m)){rayNotify();rayCloudSoon();}
+      rayBasNote("stored "+f.v.toFixed(2)+" ("+src+")");
     });
-  }).catch(_dbg).then(function(){_rayBasBusy=false;});
+  }).catch(function(e){window._dbg&&_dbg(e);rayBasNote("failed: "+String(e&&e.message||e));}).then(function(){if(_rayBasRun===my)_rayBasBusy=0;});
 }
+document.addEventListener("visibilitychange",function(){if(!document.hidden)rayBasMeasure();});
+window.addEventListener("online",rayBasMeasure);window.addEventListener("focus",rayBasMeasure);
 setTimeout(rayBasMeasure,8000);setInterval(rayBasMeasure,120000);
 // One time: every ray already on the chart takes the measured gap and keeps it (they carried the old, never-measured one). Runs once a gap is stored, then sets a flag.
 function rayStampOnce(){
