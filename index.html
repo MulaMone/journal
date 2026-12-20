@@ -4160,12 +4160,12 @@ function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
   var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rSel=null,rTap=null,rayFlag=false,raySwallow=0,stale=false;
   rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
-  // The ray LINES are painted by this series primitive in the chart's bottom layer, so the candles sit on top of them. Dots, handles, text and price tags stay on the canvas above.
+  // The ray LINES are painted by this series primitive's drawBackground: the chart draws every background pass after the grid and before any series (candles, EMAs, pivot lines), so the lines sit above the grid and under the candles. Dots, handles, text and price tags stay on the canvas above.
   var rayReq=null,raySig="",rayPrim={
     attached:function(p){rayReq=p.requestUpdate;},
     detached:function(){rayReq=null;},
     updateAllViews:function(){},
-    paneViews:function(){return [{zOrder:function(){return "bottom";},renderer:function(){return {draw:function(target){
+    paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(){},drawBackground:function(target){
       if(dead||!rays.length) return;
       target.useMediaCoordinateSpace(function(sc){
         var c=sc.context,pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH()-(chartDiv._entryH||0);
