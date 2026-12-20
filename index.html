@@ -4000,12 +4000,12 @@ function alPanel(onChange){
 // last edit. They live in localStorage "edge_chart_rays" ({SYM:[...]}), deletes leave a tombstone in "edge_chart_rays_del", and both sync through
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
 var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff","#8a94a6","#b4e332","#00e5ff"];
-var RAY_TPL=[{n:"BZ",col:"#006064",w:3},{n:"Z",col:"#90bff9",w:2}]; // one-tap ray templates: colour + width
+var RAY_TPL=[{n:"BZ",col:"#056656",w:3},{n:"Z",col:"#90bff9",w:2}]; // one-tap ray templates: colour + width
 var RAY_TICK={NQ:0.25,ES:0.25,YM:1,RTY:0.1,GC:0.1,CL:0.01,NG:0.001,DXY:0.005,BTC:5}; // one arrow-key step
 var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
 var RAY_LOCK_ON='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 var RAY_LOCK_OFF=RAY_LOCK_ON.replace("0 1 8 0v4","0 1 8 0"); // locked rays cannot be dragged, nudged or re-priced
-function rayTagText(col){return col==="#00804a"||col==="#c62828"||col==="#006064"?"#ffffff":"#040d1a";}
+function rayTagText(col){return col==="#00804a"||col==="#c62828"||col==="#056656"?"#ffffff":"#040d1a";}
 var _rayAtt=[],_rayBusy=false,_rayAgain=false,_rayTimer=0;
 // The web chart keys its feed by OANDA name (NAS100_USD); the 400R and GPU charts say NQ. Rays are always kept under the short name.
 var RAY_SYM={NAS100_USD:"NQ",SPX500_USD:"ES",XAU_USD:"GC",WTICO_USD:"CL",NATGAS_USD:"NG",US30_USD:"YM",US2000_USD:"RTY",BTCUSD_CB:"BTC"};

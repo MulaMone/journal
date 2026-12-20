@@ -1678,7 +1678,7 @@ struct RayAdd {
     t: i64,
 }
 const RAY_COLS: [&str; 9] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff", "#8a94a6", "#b4e332", "#00e5ff"];
-const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#006064", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
+const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#056656", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
 
@@ -7404,7 +7404,7 @@ impl eframe::App for App {
                     // BZ / Z colours: price tag only while the ray is clicked
                     if sel || !RAY_TPL.iter().any(|t| t.1 == r.col) {
                         painter.rect_filled(tag, 2.0, col);
-                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(price, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" || r.col == "#006064" { Color32::WHITE } else { BG });
+                        painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(price, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" || r.col == "#056656" { Color32::WHITE } else { BG });
                     }
                     geo.push((r.id.clone(), xs, ys));
                 }
