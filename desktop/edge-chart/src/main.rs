@@ -5135,6 +5135,7 @@ impl eframe::App for App {
             self.title_green = nt_on;
             set_title_green(frame, nt_on);
         }
+        fit_window(frame);
         {
             let mut s = self.shared.lock().unwrap();
             if s.ord_sym != self.sym {
@@ -8277,6 +8278,104 @@ fn set_title_green(frame: &eframe::Frame, green: bool) {
 #[cfg(not(windows))]
 fn set_title_green(_frame: &eframe::Frame, _green: bool) {}
 
+// ───────── window fit (Windows) ─────────
+// A Windows window has ~8px (x display scale) of INVISIBLE resize border on the left, right and bottom. A window placed with --pos lands that far inside where it was
+// asked for (the strip beside it shows whatever is behind), can open taller than the screen, and a maximized window can leave the frame colour showing at the sides.
+// fit_window measures the real visible frame (DWM extended frame bounds) against the monitor work area and moves / sizes the window so the VISIBLE frame is where it should be.
+static WINFIX_POS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // the window was started with --pos
+static WINFIX_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // the one-time --pos correction has been done
+static WINFIX_ZOOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WINFIX_TRIES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // corrections tried in the current state (max 3, so it can never fight the system)
+static WINFIX_T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn fit_window(frame: &eframe::Frame) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::sync::atomic::Ordering::Relaxed;
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rc {
+        l: i32,
+        t: i32,
+        r: i32,
+        b: i32,
+    }
+    #[repr(C)]
+    struct MonInfo {
+        cb: u32,
+        monitor: Rc,
+        work: Rc,
+        flags: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowRect(h: isize, r: *mut Rc) -> i32;
+        fn IsZoomed(h: isize) -> i32;
+        fn IsIconic(h: isize) -> i32;
+        fn MonitorFromWindow(h: isize, flags: u32) -> isize;
+        fn GetMonitorInfoW(m: isize, mi: *mut MonInfo) -> i32;
+        fn SetWindowPos(h: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmGetWindowAttribute(h: isize, attr: u32, v: *mut Rc, size: u32) -> i32;
+    }
+    let Ok(h) = frame.window_handle() else { return };
+    let RawWindowHandle::Win32(w) = h.as_raw() else { return };
+    let hwnd = w.hwnd.get();
+    let t0 = *WINFIX_T0.get_or_init(std::time::Instant::now);
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            return;
+        }
+        let zoomed = IsZoomed(hwnd) != 0;
+        if WINFIX_ZOOM.swap(zoomed, Relaxed) != zoomed {
+            WINFIX_TRIES.store(0, Relaxed); // maximized / restored: a fresh state, fresh tries
+        }
+        let (mut rect, mut vis) = (Rc::default(), Rc::default());
+        if GetWindowRect(hwnd, &mut rect) == 0 || DwmGetWindowAttribute(hwnd, 9, &mut vis, 16) != 0 {
+            return; // 9 = DWMWA_EXTENDED_FRAME_BOUNDS (the visible frame, without the invisible border)
+        }
+        let mut mi = MonInfo { cb: std::mem::size_of::<MonInfo>() as u32, monitor: Rc::default(), work: Rc::default(), flags: 0 };
+        if GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut mi) == 0 {
+            return; // 2 = MONITOR_DEFAULTTONEAREST
+        }
+        let wa = mi.work;
+        // invisible border thickness on each side
+        let (bl, bt, br, bb) = (vis.l - rect.l, vis.t - rect.t, rect.r - vis.r, rect.b - vis.b);
+        if bl < 0 || bt < 0 || br < 0 || bb < 0 || bl > 40 || br > 40 || bb > 40 || bt > 40 {
+            return; // not a normal frame: leave it alone
+        }
+        // where the VISIBLE frame should be
+        let (l, t, r, b);
+        if zoomed {
+            (l, t, r, b) = (wa.l, wa.t, wa.r, wa.b);
+        } else if t0.elapsed() < Duration::from_secs(4) {
+            // just opened: the requested --pos is where the visible frame should start (the window rect was placed there, so the frame sits bl / bt inside it)
+            let (x0, y0) = if WINFIX_POS.load(Relaxed) && !WINFIX_START.swap(true, Relaxed) { (rect.l, rect.t) } else { (vis.l, vis.t) };
+            let wd = (vis.r - vis.l).min(wa.r - wa.l);
+            let ht = (vis.b - vis.t).min(wa.b - wa.t); // never taller / wider than the screen
+            let x = x0.clamp(wa.l, (wa.r - wd).max(wa.l));
+            let y = y0.clamp(wa.t, (wa.b - ht).max(wa.t));
+            (l, t, r, b) = (x, y, x + wd, y + ht);
+        } else {
+            return; // later on the window is the user's: never move it
+        }
+        let want = Rc { l: l - bl, t: t - bt, r: r + br, b: b + bb };
+        let near = |a: i32, c: i32| (a - c).abs() <= 1;
+        if near(want.l, rect.l) && near(want.t, rect.t) && near(want.r, rect.r) && near(want.b, rect.b) {
+            return;
+        }
+        if WINFIX_TRIES.fetch_add(1, Relaxed) >= 3 {
+            return;
+        }
+        // SWP_NOZORDER | SWP_NOACTIVATE
+        SetWindowPos(hwnd, 0, want.l, want.t, want.r - want.l, want.b - want.t, 0x0004 | 0x0010);
+    }
+}
+#[cfg(not(windows))]
+fn fit_window(_frame: &eframe::Frame) {}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
@@ -8298,6 +8397,7 @@ fn main() -> eframe::Result {
     let mut vb = egui::ViewportBuilder::default().with_title("EDGE — Matrix").with_inner_size([w, h]).with_min_inner_size([500.0, 350.0]);
     vb = vb.with_icon(egui::IconData { rgba: include_bytes!("../icon_rgba.bin").to_vec(), width: 64, height: 64 });
     if let Some((x, y)) = pair("--pos") {
+        WINFIX_POS.store(true, std::sync::atomic::Ordering::Relaxed);
         vb = vb.with_position([x, y]);
     }
     let lg = get("--link").and_then(|v| v.parse::<usize>().ok()).filter(|g| *g < LINK_COLORS.len());
