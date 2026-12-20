@@ -3563,6 +3563,45 @@ fn btc_ema_pts(b: &[Candle], len: usize, cs: &[Candle], secs: i64, per: i64) -> 
 }
 
 // NO STEPS: every EMA line in Edge is drawn smooth, one point per candle (a higher-timeframe EMA ramps between its closes); never as a stair-step.
+/// VWAP of the current anchor period (NQ, hlc3, like TradingView). Returns the index of the period's first candle and, for every candle from there on,
+/// (vwap, std). The std is volume-weighted: sqrt(sum(v*p*p)/sum(v) - vwap^2), reset at each anchor. Bars before any volume has traded are NaN.
+/// `key` maps a candle's ET wall-clock seconds to its period: the session (18:00 ET) or the week (Sunday 18:00 ET).
+fn vwap_period(cs: &[Candle], key: fn(i64) -> i64) -> (usize, Vec<(f64, f64)>) {
+    let n = cs.len();
+    if n == 0 {
+        return (0, vec![]);
+    }
+    let k = key(cs[n - 1].e);
+    let mut s = n - 1;
+    while s > 0 && key(cs[s - 1].e) == k {
+        s -= 1;
+    }
+    let (mut sv, mut spv, mut spv2) = (0.0f64, 0.0f64, 0.0f64);
+    let mut out = Vec::with_capacity(n - s);
+    for c in &cs[s..] {
+        let v = if c.v > 0.0 { c.v } else { 0.0 };
+        let tp = (c.h + c.l + c.c) / 3.0;
+        if tp.is_finite() {
+            sv += v;
+            spv += v * tp;
+            spv2 += v * tp * tp;
+        }
+        if sv > 0.0 {
+            let m = spv / sv;
+            out.push((m, (spv2 / sv - m * m).max(0.0).sqrt()));
+        } else {
+            out.push((f64::NAN, 0.0));
+        }
+    }
+    (s, out)
+}
+fn vwap_session_key(e: i64) -> i64 {
+    (e + 21600).div_euclid(86400)
+}
+fn vwap_week_key(e: i64) -> i64 {
+    ((e + 21600).div_euclid(86400) - 4).div_euclid(7) // epoch day 0 is a Thursday: Monday (after the +6h shift) = day 4 of the week
+}
+
 fn ema_of(src: &[f64], len: usize) -> Vec<Option<f64>> {
     let k = 2.0 / (len as f64 + 1.0);
     let (mut s, mut v) = (0.0, 0.0);
@@ -4573,7 +4612,8 @@ struct App {
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
     show_pq: bool, // D: previous-quarter lines
-    show_ma: bool, // MA button (NQ, 2m - 1h): the timeframe MAs + 4h 21 + 1k lines (INTRADAY shows them all by itself)
+    show_ma: bool, // MA button (NQ, 2m - 1h): the timeframe MAs + 4h 21 + 1k lines + the VWAPs (INTRADAY shows the MAs by itself)
+    show_vwap: bool, // VWAP button (NQ, INTRADAY only): the weekly / session VWAP; on by default, not saved
     show_piv_i: bool, // intraday PIV (on by default)
     show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
     show_py: bool, // W: previous-year lines
@@ -4697,6 +4737,7 @@ impl App {
             show_pm: true,
             show_pq: true,
             show_ma: false,
+            show_vwap: true,
             show_piv_i: true,
             show_piv: false,
             show_py: true,
@@ -5432,8 +5473,15 @@ impl eframe::App for App {
                     self.intraday = !self.intraday;
                     self.seen_version = u64::MAX; // re-apply the default zoom for the new mode
                 }
-                if self.sym == "NQ" && INTRA_TFS.contains(&self.tf.as_str()) && ui.selectable_label(self.show_ma, "MA").on_hover_text("Moving averages: 5m 20 / 5m 50 (5m chart), 2m 14 (2m chart), D 14 / D 31, 4h 21 and the 1k 13 / 1k 50 lines").clicked() {
-                    self.show_ma = !self.show_ma;
+                if self.sym == "NQ" && INTRA_TFS.contains(&self.tf.as_str()) {
+                    if self.intraday {
+                        // INTRADAY already shows every MA, so there the button switches the VWAPs only
+                        if ui.selectable_label(self.show_vwap, "VWAP").on_hover_text("Show / hide the weekly (2 std) and session (1 std) VWAP").clicked() {
+                            self.show_vwap = !self.show_vwap;
+                        }
+                    } else if ui.selectable_label(self.show_ma, "MA").on_hover_text("Moving averages: 5m 20 / 5m 50 (5m chart), 2m 14 (2m chart), D 14 / D 31, 4h 21 and the 1k 13 / 1k 50 lines, plus the weekly / session VWAP").clicked() {
+                        self.show_ma = !self.show_ma;
+                    }
                 }
                 if ui.selectable_label(self.show_fvg, "FVG").clicked() {
                     self.show_fvg = !self.show_fvg;
@@ -7226,6 +7274,71 @@ impl eframe::App for App {
                         painter.rect_filled(tr, 0.0, hexc(0x040d1a, 1.0));
                         painter.rect_stroke(tr, 0.0, Stroke::new(1.0, lav), egui::StrokeKind::Inside);
                         painter.text(tr.center(), Align2::CENTER_CENTER, "1k", small.clone(), lav);
+                    }
+                }
+            }
+
+            // ═════════ VWAP (NQ, the MA button or INTRADAY's VWAP button): weekly with +/-2 std bands, session with +/-1 std bands, current week / session only. Same lines as the web chart. ═════════
+            if ma_set && (!intraday || self.show_vwap) && !cs.is_empty() {
+                let mut vtags: Vec<(f32, Color32, &str)> = vec![];
+                let lx = x_of((cs.len() - 1) as f32);
+                // (period key, std multiple, [upper, middle, lower] line colours, tag colours, tags, dotted bands)
+                let sets: [(fn(i64) -> i64, f64, [u32; 3], [u32; 3], [&str; 3], bool); 2] = [
+                    (vwap_week_key, 2.0, [0x801922, 0x8a8f98, 0x1b5e20], [0xc94b57, 0xb4b9c2, 0x3f9a49], ["W +2", "W VWAP", "W -2"], false),
+                    (vwap_session_key, 1.0, [0xffffff, 0xffffff, 0xffffff], [0xffffff, 0xffffff, 0xffffff], ["S +1", "S VWAP", "S -1"], true),
+                ];
+                for (key, mult, lc, tc, tags, dotted) in sets.iter() {
+                    let (s0, vals) = vwap_period(&cs, *key);
+                    if vals.len() < 2 {
+                        continue;
+                    }
+                    for line_i in [0usize, 2, 1] {
+                        // the bands first, the VWAP itself on top
+                        let off = match line_i {
+                            0 => *mult,
+                            2 => -*mult,
+                            _ => 0.0,
+                        };
+                        let lo = first_vis.saturating_sub(1).max(s0);
+                        let hi = (last_vis + 1).min(cs.len() - 1);
+                        let pos: Vec<Pos2> = if lo <= hi {
+                            (lo..=hi)
+                                .filter_map(|i| {
+                                    let (m, sd) = vals[i - s0];
+                                    if m.is_nan() { None } else { Some(Pos2::new(x_of(i as f32), y_of(m + off * sd))) }
+                                })
+                                .collect()
+                        } else {
+                            vec![]
+                        };
+                        if pos.len() >= 2 {
+                            let st = Stroke::new(1.0, rgb(lc[line_i]));
+                            if *dotted && line_i != 1 {
+                                dashed_by_x(&clip, &pos, x_of(0.0), 3.0, 3.0, st);
+                            } else {
+                                clip.add(egui::Shape::line(pos, st));
+                            }
+                        }
+                        if let Some(&(m, sd)) = vals.last() {
+                            if !m.is_nan() {
+                                vtags.push((y_of(m + off * sd), rgb(tc[line_i]), tags[line_i]));
+                            }
+                        }
+                    }
+                }
+                vtags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                for t in vtags.iter_mut() {
+                    while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
+                        t.0 += 15.0; // step down until the row is free
+                    }
+                    ema_tag_ys.push(t.0);
+                }
+                for (ly, col, tag) in vtags {
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
                     }
                 }
             }
