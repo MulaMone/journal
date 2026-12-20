@@ -14530,7 +14530,7 @@ function chartTab(){
       for(var mi=1;mi<candles.length&&tf!=="1w"&&tf!=="1m"&&tf!=="1y";mi++){
         var dm=new Date(dayT(candles[mi])*1000),dp=new Date(dayT(candles[mi-1])*1000);
         if(dm.getUTCMonth()!==dp.getUTCMonth()){
-          if(tf==="1d"&&dm.getUTCFullYear()!==dp.getUTCFullYear()) yearBoundaries.push(candles[mi].time);
+          if((tf==="1d"||tf==="8h")&&dm.getUTCFullYear()!==dp.getUTCFullYear()) yearBoundaries.push(candles[mi].time);
           else monthBoundaries.push(candles[mi].time);
         }
       }
@@ -14563,7 +14563,7 @@ function chartTab(){
         }
       }
       // Daily: Apr / Jul / Oct month starts are quarter breaks (gold) instead of plain MONTH lines.
-      if(tf==="1d"){
+      if(tf==="1d"||tf==="8h"){
         monthBoundaries=monthBoundaries.filter(function(t){
           if(new Date((t+anchorShift)*1000).getUTCMonth()%3!==0) return true;
           quarterBoundaries.push(t);return false;
@@ -16733,16 +16733,18 @@ function expiryEvents(sym){
       // MONTH / QUARTER separator lines: daily bars group by the month of (time + session shift) (BTC: UTC days), weekly bars by the quarter holding their Wednesday.
       var HV_MID="#8a8f98",HV_UP="#801922",HV_LO="#1b5e20",HV_LW=1; // colours / thickness: change here
       function hvHasVol(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;}
-      if((tf==="1d"||tf==="1w")&&!eodOnly&&candles.length&&hvHasVol()) (function(){
+      if((tf==="1d"||tf==="1w"||tf==="8h")&&!eodOnly&&candles.length&&hvHasVol()) (function(){
         var AS=(24-dailyAlign)*3600,repaint=null;
-        function hvOn(){return tf==="1d"?window._vwdSess===true:showFvg;}
-        function hvKey(c){
-          if(tf==="1d"){var d=new Date(((sym==="BTC"&&c.u!=null)?c.u:c.time+AS)*1000);return d.getUTCFullYear()*12+d.getUTCMonth();}
-          var q=new Date((c.time+AS+2*86400)*1000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);
+        function hvOn(){return tf==="1w"?showFvg:window._vwdSess===true;} // D / 8h: the VWAP button; W: with the RSI (FVG button)
+        // kind "M": month of the bar's session time (D / 8h, same as the MONTH line). kind "Q": quarter (W: the quarter holding the bar's Wednesday; 8h: quarter of the session time, same as the QUARTER line)
+        function hvKey(c,kind){
+          if(tf==="1w"){var q=new Date((c.time+AS+2*86400)*1000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);}
+          var d=new Date(((sym==="BTC"&&c.u!=null)?c.u:c.time+AS)*1000);
+          return kind==="Q"?d.getUTCFullYear()*4+Math.floor(d.getUTCMonth()/3):d.getUTCFullYear()*12+d.getUTCMonth();
         }
-        function hvRun(){
-          var n=candles.length,k=hvKey(candles[n-1]),s0=n-1,i,sv=0,spv=0,spv2=0,out=[];
-          while(s0>0&&hvKey(candles[s0-1])===k) s0--;
+        function hvRun(kind){
+          var n=candles.length,k=hvKey(candles[n-1],kind),s0=n-1,i,sv=0,spv=0,spv2=0,out=[];
+          while(s0>0&&hvKey(candles[s0-1],kind)===k) s0--;
           for(i=s0;i<n;i++){
             var c=candles[i],v=c.vol>0?c.vol:0,tp=(c.high+c.low+c.close)/3;
             if(!isFinite(tp)) continue;
@@ -16758,21 +16760,28 @@ function expiryEvents(sym){
           paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
             if(!hvOn()||!candles.length) return;
             target.useMediaCoordinateSpace(function(scope){
-              var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),o=hvRun(),P=tf==="1d"?"M":"Q",tg=[];
-              if(o.length<2) return;
+              var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),tg=[];
               ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
               ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
-              [{f:function(p){return p.m+2*p.sd;},c:HV_UP,t:P+" +2",tc:"#c94b57"},{f:function(p){return p.m-2*p.sd;},c:HV_LO,t:P+" -2",tc:"#3f9a49"},{f:function(p){return p.m;},c:HV_MID,t:P+" VWAP",tc:"#b4b9c2"}].concat(tf==="1w"?[{f:function(p){return p.m+p.sd;},c:"#ffffff",t:P+" +1",tc:"#ffffff",d:[3,3]},{f:function(p){return p.m-p.sd;},c:"#ffffff",t:P+" -1",tc:"#ffffff",d:[3,3]}]:[]).forEach(function(L){
-                var pen=false,lx=null,ly=null,i,x,y;
-                ctx.strokeStyle=L.c;ctx.lineWidth=HV_LW;ctx.lineJoin="round";ctx.setLineDash(L.d||[]);ctx.beginPath();
-                for(i=0;i<o.length;i++){
-                  x=ts.timeToCoordinate(o[i].time);y=series.priceToCoordinate(L.f(o[i]));
-                  if(x==null||y==null){pen=false;continue;}
-                  if(pen) ctx.lineTo(x,y); else {ctx.moveTo(x,y);pen=true;}
-                  lx=x;ly=y;
-                }
-                ctx.stroke();ctx.setLineDash([]);
-                if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:L.t,tcol:L.tc});
+              // D: monthly (grey mid, solid +/-2). W: quarterly (grey mid, solid +/-2, white dotted +/-1). 8h: monthly (cyan mid, solid +/-2) AND quarterly (grey mid, dotted +/-2, white dotted +/-1)
+              var sets=[];
+              if(tf==="1d") sets.push({kind:"M",P:"M",mid:HV_MID,mt:"#b4b9c2",d2:[],one:false});
+              else if(tf==="1w") sets.push({kind:"Q",P:"Q",mid:HV_MID,mt:"#b4b9c2",d2:[],one:true});
+              else sets.push({kind:"M",P:"M",mid:"#22d3ee",mt:"#22d3ee",d2:[],one:false},{kind:"Q",P:"Q",mid:HV_MID,mt:"#b4b9c2",d2:[3,3],one:true});
+              sets.forEach(function(S){
+                var o=hvRun(S.kind);if(o.length<2) return;
+                [{f:function(p){return p.m+2*p.sd;},c:HV_UP,t:S.P+" +2",tc:"#c94b57",d:S.d2},{f:function(p){return p.m-2*p.sd;},c:HV_LO,t:S.P+" -2",tc:"#3f9a49",d:S.d2},{f:function(p){return p.m;},c:S.mid,t:S.P+" VWAP",tc:S.mt,d:[]}].concat(S.one?[{f:function(p){return p.m+p.sd;},c:"#ffffff",t:S.P+" +1",tc:"#ffffff",d:[3,3]},{f:function(p){return p.m-p.sd;},c:"#ffffff",t:S.P+" -1",tc:"#ffffff",d:[3,3]}]:[]).forEach(function(L){
+                  var pen=false,lx=null,ly=null,i,x,y;
+                  ctx.strokeStyle=L.c;ctx.lineWidth=HV_LW;ctx.lineJoin="round";ctx.setLineDash(L.d);ctx.beginPath();
+                  for(i=0;i<o.length;i++){
+                    x=ts.timeToCoordinate(o[i].time);y=series.priceToCoordinate(L.f(o[i]));
+                    if(x==null||y==null){pen=false;continue;}
+                    if(pen) ctx.lineTo(x,y); else {ctx.moveTo(x,y);pen=true;}
+                    lx=x;ly=y;
+                  }
+                  ctx.stroke();ctx.setLineDash([]);
+                  if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:L.t,tcol:L.tc});
+                });
               });
               tg.sort(function(a,b){return a.y-b.y;});
               for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15;
@@ -17530,8 +17539,8 @@ function expiryEvents(sym){
           paintMb();chartDiv.appendChild(mb);
         })();
         // VWAP (daily chart, any symbol with volume): the monthly VWAP. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
-        if(tf==="1d"&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
-          var vb=h("button",{className:"btn vwap-btn",title:"Show / hide the monthly VWAP (2 std bands)","aria-label":"Monthly VWAP"});
+        if((tf==="1d"||tf==="8h")&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
+          var vb=h("button",{className:"btn vwap-btn",title:tf==="8h"?"Show / hide the monthly and quarterly VWAP":"Show / hide the monthly VWAP (2 std bands)","aria-label":"VWAP"});
           vb.textContent=mob?"V":"VWAP";
           var vbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
           function paintVb(){var on=window._vwdSess===true;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}

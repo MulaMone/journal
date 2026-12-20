@@ -5587,8 +5587,8 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if self.tf == "D" && !self.intraday && self.shared.lock().unwrap().vol_seen {
-                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text("Monthly VWAP with 2 std bands (from the latest MONTH line)").clicked() {
+                if (self.tf == "D" || self.tf == "8h") && !self.intraday && self.shared.lock().unwrap().vol_seen {
+                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly and quarterly VWAP (from the latest MONTH / QUARTER line)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line)" }).clicked() {
                         self.show_vwap_d = !self.show_vwap_d;
                     }
                 }
@@ -6291,9 +6291,9 @@ impl eframe::App for App {
                         let (ya, ma, _) = ymd(gt(&cs[i], utc) + anchor);
                         let (yp, mp, _) = ymd(gt(&cs[i - 1], utc) + anchor);
                         if ma != mp || ya != yp {
-                            if tf == "D" && ya != yp {
+                            if (tf == "D" || tf == "8h") && ya != yp {
                                 yb.push(i)
-                            } else if tf == "D" && ma % 3 == 0 {
+                            } else if (tf == "D" || tf == "8h") && ma % 3 == 0 {
                                 qb.push(i)
                             } else {
                                 mb.push(i)
@@ -7382,30 +7382,48 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ Daily: monthly VWAP (the VWAP button). Weekly: quarterly VWAP (shown with the RSI, i.e. the FVG button). Any symbol with volume. ═════════
-            // +/-2 std bands, current month / quarter only, like the web chart. The anchor follows the MONTH / QUARTER separator lines (same grouping as above).
+            // ═════════ Daily: monthly VWAP (VWAP button). Weekly: quarterly VWAP (with the RSI = FVG button). 8h: both (VWAP button). Any symbol with volume. ═════════
+            // +/-2 std bands (W / 8h quarterly also +/-1 white dotted), current month / quarter only. The anchor follows the MONTH / QUARTER separator lines (same grouping as above).
             let has_vol = cs.iter().rev().take(30).any(|c| c.v > 0.0);
             self.shared.lock().unwrap().vol_seen = has_vol;
-            if has_vol && !is_range && ((tf == "D" && self.show_vwap_d && !intraday) || (tf == "W" && rsi_on)) {
-                let key = |c: &Candle| -> i64 {
-                    if tf == "D" {
-                        let (y, m, _) = ymd(gt(c, utc) + anchor);
-                        y * 12 + m
-                    } else {
-                        let (y, m, _) = ymd(gt(c, utc) + anchor + 2 * 86400);
-                        y * 4 + m / 3
-                    }
-                };
-                let (s0, vals) = vwap_period_by(&cs, &key);
-                if vals.len() >= 2 {
-                    let p = if tf == "D" { "M" } else { "Q" };
-                    let mut vtags: Vec<(f32, Color32, String)> = vec![];
-                    let lx = x_of((cs.len() - 1) as f32);
-                    // (std multiple, line colour, tag colour, tag)
-                    for (off, lc, tc, tag) in [(2.0f64, 0x801922u32, 0xc94b57u32, format!("{p} +2")), (-2.0, 0x1b5e20, 0x3f9a49, format!("{p} -2")), (0.0, 0x8a8f98, 0xb4b9c2, format!("{p} VWAP")), (1.0, 0xffffff, 0xffffff, format!("{p} +1")), (-1.0, 0xffffff, 0xffffff, format!("{p} -1"))] {
-                        if off.abs() == 1.0 && tf != "W" {
-                            continue; // the +/-1 white dotted pair is the quarterly VWAP only
+            if has_vol && !is_range && (((tf == "D" || tf == "8h") && self.show_vwap_d && !intraday) || (tf == "W" && rsi_on)) {
+                // (quarter?, mid colour, mid tag colour, dotted +/-2, white +/-1)
+                let mut sets: Vec<(bool, u32, u32, bool, bool)> = vec![];
+                if tf == "D" {
+                    sets.push((false, 0x8a8f98, 0xb4b9c2, false, false));
+                } else if tf == "W" {
+                    sets.push((true, 0x8a8f98, 0xb4b9c2, false, true));
+                } else {
+                    sets.push((false, 0x22d3ee, 0x22d3ee, false, false));
+                    sets.push((true, 0x8a8f98, 0xb4b9c2, true, true));
+                }
+                let lx = x_of((cs.len() - 1) as f32);
+                let mut vtags: Vec<(f32, Color32, String)> = vec![];
+                for (quarter, midc, midtc, dot2, one) in sets {
+                    let key = |c: &Candle| -> i64 {
+                        if tf == "W" {
+                            let (y, m, _) = ymd(gt(c, utc) + anchor + 2 * 86400);
+                            y * 4 + m / 3
+                        } else {
+                            let (y, m, _) = ymd(gt(c, utc) + anchor);
+                            if quarter { y * 4 + m / 3 } else { y * 12 + m }
                         }
+                    };
+                    let (s0, vals) = vwap_period_by(&cs, &key);
+                    if vals.len() < 2 {
+                        continue;
+                    }
+                    let p = if quarter { "Q" } else { "M" };
+                    let mut rows: Vec<(f64, u32, u32, String, bool)> = vec![
+                        (2.0, 0x801922, 0xc94b57, format!("{p} +2"), dot2),
+                        (-2.0, 0x1b5e20, 0x3f9a49, format!("{p} -2"), dot2),
+                        (0.0, midc, midtc, format!("{p} VWAP"), false),
+                    ];
+                    if one {
+                        rows.push((1.0, 0xffffff, 0xffffff, format!("{p} +1"), true));
+                        rows.push((-1.0, 0xffffff, 0xffffff, format!("{p} -1"), true));
+                    }
+                    for (off, lc, tc, tag, dotted) in rows {
                         let lo = first_vis.saturating_sub(1).max(s0);
                         let hi = (last_vis + 1).min(cs.len() - 1);
                         let pos: Vec<Pos2> = if lo <= hi {
@@ -7419,7 +7437,7 @@ impl eframe::App for App {
                             vec![]
                         };
                         if pos.len() >= 2 {
-                            if off.abs() == 1.0 {
+                            if dotted {
                                 dashed_by_x(&clip, &pos, x_of(0.0), 3.0, 3.0, Stroke::new(1.0, rgb(lc)));
                             } else {
                                 clip.add(egui::Shape::line(pos, Stroke::new(1.0, rgb(lc))));
@@ -7431,20 +7449,20 @@ impl eframe::App for App {
                             }
                         }
                     }
-                    vtags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                    for t in vtags.iter_mut() {
-                        while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
-                            t.0 += 15.0; // step down until the row is free
-                        }
-                        ema_tag_ys.push(t.0);
+                }
+                vtags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                for t in vtags.iter_mut() {
+                    while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
+                        t.0 += 15.0; // step down until the row is free
                     }
-                    for (ly, col, tag) in vtags {
-                        if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
-                            let tw = text_w(&painter, &tag, &small);
-                            let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
-                            clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
-                            clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, &tag, small.clone(), col);
-                        }
+                    ema_tag_ys.push(t.0);
+                }
+                for (ly, col, tag) in vtags {
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tw = text_w(&painter, &tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, &tag, small.clone(), col);
                     }
                 }
             }
