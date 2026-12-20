@@ -2319,7 +2319,7 @@ var _edgeQ=new URLSearchParams(location.search);window._edgeDetached=_edgeQ.get(
 var _isLocal=window.location.protocol==="file:";function ss(k,v){if(window._edgeDetached)return;try{if(k==="trades"&&!_loadingFromCloud) _stampTrades(v);localStorage.setItem("edge_"+k,JSON.stringify(v));if(window._syncToCloud&&!_isLocal) window._syncToCloud();}catch(e){window._dbg&&_dbg(e);updateSyncStatus("error");var warn=document.getElementById("storage-warn");if(!warn){warn=document.createElement("div");warn.id="storage-warn";warn.style.cssText="position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#ff444420;border:1px solid #ff4444;color:#ff4444;font-family:monospace;font-size:11px;padding:8px 16px;border-radius:4px;z-index:9999;letter-spacing:1px;";warn.textContent="⚠ LOCAL STORAGE FULL — DATA NOT SAVED. Clear browser data or export trades.";document.body.appendChild(warn);}}}
 // ── RSI 14 lane on the daily / weekly chart (shown only while the FVG button is on). Settings sync through "rsi_cfg" (ss -> cloud). ──
 var RSI_PRE={cyan:{n:"Edge cyan",line:"#00e5ff",ma:"#ff9f1a",band:"0,229,255"},gold:{n:"Gold",line:"#ffd54a",ma:"#e8f0ff",band:"255,213,74"},white:{n:"White",line:"#ffffff",ma:"#00e5ff",band:"143,163,199"},orange:{n:"Orange",line:"#ff9f1a",ma:"#00e5ff",band:"255,159,26"}};
-function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,fm:"live",h4:false},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(s&&typeof s==="object"&&s.fm===undefined&&s.cl===true) d.fm="hide";if(["live","dash","hide"].indexOf(d.fm)<0) d.fm="live";if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
+function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,fm:"live",h4:false,mab:false},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(s&&typeof s==="object"&&s.fm===undefined&&s.cl===true) d.fm="hide";if(["live","dash","hide"].indexOf(d.fm)<0) d.fm="live";if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
 function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 bars each side, previous pivot 5 to 60 bars back
   var LB=5,out=[],n=cs.length,i,j,lo,hi,pl=-1,ph=-1;
   for(i=LB;i<n-LB;i++){
@@ -2333,6 +2333,8 @@ function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 b
 }
 function rsi4On(){if(window._edgeDetached){if(window._rsi4Det===undefined) window._rsi4Det=rsiCfg().h4===true;return window._rsi4Det;}return rsiCfg().h4===true;} // 4H RSI lane on / off; a detached window cannot save (ss does nothing there), so it keeps its own choice in memory, starting from the main window's
 function rsi4Flip(){if(window._edgeDetached){window._rsi4Det=!rsi4On();return;}var c=rsiCfg();c.h4=!c.h4;ss("rsi_cfg",c);rsiGpuSync();}
+function maOn(){if(window._edgeDetached){if(window._maDet===undefined) window._maDet=rsiCfg().mab===true;return window._maDet;}return rsiCfg().mab===true;} // MA button (NQ, 2m to 1h): shows the timeframe MAs + 4h 21 + 1k lines; a detached window keeps its own choice, starting from the main window's (it cannot save)
+function maFlip(){if(window._edgeDetached){window._maDet=!maOn();return;}var c=rsiCfg();c.mab=!c.mab;ss("rsi_cfg",c);rsiGpuSync();} // saved with the RSI settings (rsi_cfg.mab), so it syncs across devices and the GPU chart gets it too
 function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one
   if(!window._edgeDesktop||window._edgeDetached) return;
   try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(rsiCfg()),cache:"no-store",signal:ac.signal}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
@@ -11686,6 +11688,22 @@ function rangeAgg(rows,R){
   if(cur)out.push(cur);
   return out;
 }
+// 1k EMAs (13 and 50) for the timeframe charts: the same maths as the 400R chart's k1Calc (EMA of the 1k bar closes, first close as the seed), from the stored 400R rows. These are FUTURES prices
+// (the caller adds the futures->CFD gap). Refreshed at most once a minute; the big history is kept in memory, written to the saved copy only every 10 minutes.
+var _k1E={p13:null,p50:null,t:0,busy:false,idb:0,sig:""};
+function k1EmaRefresh(cb){
+  if(_k1E.busy||Date.now()-_k1E.t<55000) return;
+  _k1E.busy=true;_k1E.t=Date.now();
+  rangeFetchBig().then(function(rows){
+    if(!rows||!rows.length) return;
+    _bigCache={t:Date.now(),rows:rows};
+    if(Date.now()-_k1E.idb>600000){_k1E.idb=Date.now();chartIdbPut(RANGE_BIG_KEY,_bigCache);}
+    var lr=rows[rows.length-1],sig=rows.length+"|"+lr.id+"|"+lr.c+"|"+lr.h+"|"+lr.l;
+    if(sig===_k1E.sig) return;
+    var bars=rangeAgg(rows,1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
+    _k1E.p13=r[0];_k1E.p50=r[1];_k1E.sig=sig;
+  }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){_k1E.busy=false;if(cb) cb();});
+}
 function rangeChartTab(){
   var is1k=State.chart_interval==="1000R"; // 1000 pt view: same screen, bars stacked from the 400R ones, 50 EMA only
   var el=div();el.style.padding="16px 16px 8px";
@@ -14442,6 +14460,7 @@ function chartTab(){
           var eh=Math.round(ph*0.29);
           entryPane.style.bottom=th+"px";entryPane.style.height=eh+"px";chartDiv._entryH=eh;
           chartDiv.querySelectorAll(".zoom-bar,.roll-btn").forEach(function(b){b.style.bottom=(th+eh+8)+"px";});
+          chartDiv.querySelectorAll(".ma-btn").forEach(function(b){b.style.bottom=(th+eh+8+(isMobile()?44:34))+"px";}); // the MA button stays just above ROLL
           if(eh!==entryH){entryH=eh;series.priceScale().applyOptions({scaleMargins:{top:0.08,bottom:eh/ph+0.04}});} // candles stay above the pane
         };
         entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{entryFit();edgeEntryPaint(entryPane,chart,candles,entryVol,window._xhairOff?null:entryXh);}catch(e){_dbg(e);}};
@@ -14799,6 +14818,7 @@ function chartTab(){
               var p0=Math.max(1,ph-1-eh);series.priceScale().applyOptions({scaleMargins:eh?{top:0.08*ph/p0,bottom:0.04*ph/p0}:{top:0.2,bottom:0.1}}); // the lane is its own pane now: margins are fractions of the candle pane
             }
             if(rsiRepaint) rsiRepaint();
+            if(h4EmaRepaint) h4EmaRepaint(); // the 4h 21 EMA comes and goes with the RSI button
           };
           window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};window._rsiApply=function(){if(rsiApply) rsiApply();};
           chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label); py is relative to the chart
@@ -14886,7 +14906,7 @@ function chartTab(){
           requestAnimationFrame(function(){try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});
         })();
         // ── Daily chart only: EMA 14 (blue) + EMA 31 (red) of the daily closes, shown only while the FVG button is on ──
-        var dEmaRepaint=null;
+        var dEmaRepaint=null,h4EmaRepaint=null;
         if(tf==="1d") (function(){
           var DE=[{len:14,tag:"D 14",col:"#2f80ff"},{len:31,tag:"D 31",col:"#ff3b3b"}],dk=null,dp=[[],[]];
           function dEma(){
@@ -14941,10 +14961,54 @@ function chartTab(){
             updateAllViews:function(){}
           });
         })();
-        applyFvg=function(){if(fvgRepaint) fvgRepaint();if(dEmaRepaint) dEmaRepaint();if(rsiApply) rsiApply();};
+        // ── 4h chart only: EMA 21 of the 4h closes (hot pink), shown with the RSI button (rsi4On). NO STEPS: one smooth point per candle, never a stair-step line (same rule for every EMA in Edge). ──
+        if(tf==="4h"&&!eodOnly) (function(){
+          var COL="#ff4fa3",L=21,key=null,pts=[];
+          function calc(){
+            var n=candles.length,k0=n+"|"+(n?candles[n-1].close:0);
+            if(k0===key) return pts;
+            key=k0;pts=[];
+            var k=2/(L+1),s=0,v=0,i;
+            for(i=0;i<n;i++){
+              if(i<L-1){s+=candles[i].close;}
+              else if(i===L-1){s+=candles[i].close;v=s/L;pts.push({time:candles[i].time,value:v});}
+              else{v=candles[i].close*k+v*(1-k);pts.push({time:candles[i].time,value:v});}
+            }
+            return pts;
+          }
+          series.attachPrimitive({
+            attached:function(param){h4EmaRepaint=param.requestUpdate;},
+            detached:function(){h4EmaRepaint=null;},
+            paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
+              if(!rsi4On()) return;
+              target.useMediaCoordinateSpace(function(scope){
+                var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),P=calc(),pen=false,lx=null,ly=null,i,x,y;
+                if(P.length<2) return;
+                ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+                ctx.strokeStyle=COL;ctx.lineWidth=2;ctx.lineJoin="round";ctx.beginPath();
+                for(i=0;i<P.length;i++){
+                  x=ts.timeToCoordinate(P[i].time);y=series.priceToCoordinate(P[i].value);
+                  if(x==null||y==null){pen=false;continue;}
+                  if(pen) ctx.lineTo(x,y); else {ctx.moveTo(x,y);pen=true;}
+                  lx=x;ly=y;
+                }
+                ctx.stroke();
+                if(lx!=null&&ly>=8&&ly<=H-8){
+                  ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
+                  var tw=ctx.measureText("4h 21").width,tx=lx+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
+                  ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,ly-7,tw+4,14);
+                  ctx.fillStyle=COL;ctx.fillText("4h 21",tx,ly);
+                }
+                ctx.restore();
+              });
+            }};}}];},
+            updateAllViews:function(){}
+          });
+        })();
+        applyFvg=function(){if(fvgRepaint) fvgRepaint();if(dEmaRepaint) dEmaRepaint();if(h4EmaRepaint) h4EmaRepaint();if(rsiApply) rsiApply();};
         fvgLive=function(){ // live ticks: re-run fill/close on the zones (throttled), then repaint
           var now=Date.now();if(now-fvgAt<400) return;fvgAt=now;
-          try{fvgCalc();if(fvgRepaint) fvgRepaint();if(dEmaRepaint) dEmaRepaint();if(rsiRepaint) rsiRepaint();}catch(e){_dbg(e);}
+          try{fvgCalc();if(fvgRepaint) fvgRepaint();if(dEmaRepaint) dEmaRepaint();if(h4EmaRepaint) h4EmaRepaint();if(rsiRepaint) rsiRepaint();}catch(e){_dbg(e);}
         };
       })();}catch(e){_dbg(e);}
 
@@ -16305,13 +16369,19 @@ function expiryEvents(sym){
 
       // ── Intraday mode, NQ only: 5m EMA(20) solid + 5m EMA(50) dashed burnt orange. Built from OANDA M5 candles whatever the chart timeframe (2m / 5m / 30m / 1h). ──
       // Canvas overlay on the candle series (same mechanism as the BTC EMAs), so it never touches the chart's data / time scale.
-      if(intraday&&!eodOnly&&sym==="NQ"&&candles.length) (function(){
+      // NO STEPS: every EMA line in Edge is drawn smooth, one point per candle (a higher-timeframe EMA ramps between its closes); never as a stair-step.
+      // Also drawn here (4h 21, 1k 13 / 1k 50) and shown by the MA button on NQ 2m to 1h (maOn): the 5m 20 / 5m 50 only on the 5m chart there; INTRADAY mode shows the full set on every one of these timeframes.
+      if((intraday||INTRA_TFS.indexOf(tf)>-1)&&!eodOnly&&sym==="NQ"&&candles.length) (function(){
         var COL="#1d4ed8",PER=300,bars=[],repaint=null;
-        var SP=[{len:20,tag:"5m 20",col:COL,tcol:"#3b6fe0",dash:false,ema:[],pts:[]},{len:50,tag:"5m 50",col:"#ce4b05",tcol:"#ee6a1f",dash:true,ema:[],pts:[]}];
+        function show(){return !!intraday||maOn();}
+        var need5=!!intraday||periodSec===PER; // the 5m EMAs: INTRADAY on any of these timeframes, the MA button only on the 5m chart
+        var SP=need5?[{len:20,tag:"5m 20",col:COL,tcol:"#3b6fe0",dash:false,ema:[],pts:[]},{len:50,tag:"5m 50",col:"#ce4b05",tcol:"#ee6a1f",dash:true,ema:[],pts:[]}]:[];
         if(periodSec===120) SP.push({len:14,tag:"2m 14",col:"#ffb020",tcol:"#ffb020",dash:false,own:true,ema:[],pts:[]}); // 2m chart only: EMA(14) of the chart's own 2m closes
         // Daily EMA 14 (purple) + 31 (red), same lines as the daily chart. No steps: each day's line runs from the previous daily EMA to that day's
         // daily EMA (so it lands exactly on the daily chart's value at every daily close); today's line ends on the LIVE daily EMA (the forming daily bar).
         var DS=[{len:14,tag:"D 14",col:"#a855f7",tcol:"#a855f7",dash:false,pts:[]},{len:31,tag:"D 31",col:"#ff3b3b",tcol:"#ff3b3b",dash:false,pts:[]}];
+        var H4={tag:"4h 21",col:"#ff4fa3",tcol:"#ff4fa3",dash:false,pts:[]}; // 4h EMA 21, built from OANDA H4 bars (18:00 ET anchor, like the 4h chart)
+        var h4Bars=null,h4Key=null,h4LoadAt=0;
         var dBars=null,dKey=null,dLoadAt=0,AH=dailyAlign*3600;
         function dayKey(t){return Math.floor((t-AH)/86400);}
         function dlyCalc(){
@@ -16340,7 +16410,7 @@ function expiryEvents(sym){
             }
           });
         }
-        var dIdbKey="nqema|"+oandaInst+"|D|"+dailyAlign;
+        var dIdbKey="nqema|"+oandaInst+"|D|"+dailyAlign,h4IdbKey="nqema|"+oandaInst+"|H4|"+dailyAlign;
         function dlyApply(d){
           var out=[];((d&&d.candles)||[]).forEach(function(c){if(!c.mid) return;var u=Math.floor(new Date(c.time).getTime()/1000);out.push({k:dayKey(u-etOff(u)),c:parseFloat(c.mid.c),done:c.complete!==false});});
           if(out.length){dBars=out;dKey=null;if(repaint) repaint();}
@@ -16352,12 +16422,108 @@ function expiryEvents(sym){
             if(d&&d.candles&&d.candles.length) chartIdbPut(dIdbKey,{t:Date.now(),data:d});
           }).catch(_dbg);
         }
-        chartIdbGet(dIdbKey).then(function(e){ // paint the saved daily bars right away; the fetch below replaces them
-          if(myLoadToken!==_chartLoadToken||dBars||!e||!e.data||Date.now()-e.t>=CHART_CACHE_TTL) return;
-          dlyApply(e.data);
-        });
-        dlyLoad();
-        var dlyTimer=setInterval(function(){if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(dlyTimer);return;}dlyLoad();},300000); // picks up the 5pm ET roll-over
+        // 4h 21: each 4h bar's line runs from the previous 4h EMA to this bar's 4h EMA (no steps; it lands on the 4h chart's value at every 4h close); the forming 4h bar ends on the LIVE value
+        function h4Apply(d){
+          var out=[];((d&&d.candles)||[]).forEach(function(c){if(!c.mid) return;var u=Math.floor(new Date(c.time).getTime()/1000);out.push({s:u-etOff(u),c:parseFloat(c.mid.c),done:c.complete!==false});});
+          if(out.length){h4Bars=out;h4Key=null;if(repaint) repaint();}
+        }
+        function h4Load(){
+          chartFetchJson(OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity=H4&price=M&count=300&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York")).then(function(d){
+            if(myLoadToken!==_chartLoadToken) return;
+            h4Apply(d);
+            if(d&&d.candles&&d.candles.length) chartIdbPut(h4IdbKey,{t:Date.now(),data:d});
+          }).catch(_dbg);
+        }
+        function h4Calc(){
+          if(!h4Bars||!candles.length) return;
+          var B=h4Bars,n=candles.length,key=n+"|"+candles[n-1].close+"|"+B.length+"|"+B[B.length-1].c+"|"+B[B.length-1].done;
+          if(!B[B.length-1].done&&B[B.length-1].s+14400<=candles[n-1].time&&Date.now()-h4LoadAt>20000){h4LoadAt=Date.now();h4Load();} // a new 4h bar started since the bars were fetched
+          if(key===h4Key) return;h4Key=key;
+          var L=21,k=2/(L+1),E=new Array(B.length),sm=0,v=0,i,j,ss=B.map(function(b){return b.s;}),pts=[],lastC=candles[n-1].close;
+          for(i=0;i<B.length;i++){
+            if(i<L-1){sm+=B[i].c;E[i]=null;}
+            else if(i===L-1){sm+=B[i].c;v=sm/L;E[i]=v;}
+            else{v=B[i].c*k+v*(1-k);E[i]=v;}
+          }
+          for(i=0;i<n;i++){
+            var ct=candles[i].time,lo=0,hi=B.length;
+            while(lo<hi){var m=(lo+hi)>>1;if(ss[m]<=ct) lo=m+1;else hi=m;}
+            j=lo-1; // the 4h bar this candle sits in
+            if(j<1||E[j-1]==null||E[j]==null) continue;
+            var end=j+1<B.length?ss[j+1]:ss[j]+14400;if(ct>=end) continue;
+            var prev=E[j-1],tgt=(j===B.length-1&&!B[j].done)?(1-k)*prev+k*lastC:E[j]; // the forming 4h bar: the live 4h EMA
+            var f=Math.min(1,Math.max(0,(ct+periodSec-ss[j])/(end-ss[j])));
+            pts.push({time:ct,value:prev+f*(tgt-prev)});
+          }
+          H4.pts=pts;
+        }
+        // 1k 13 / 1k 50: drawn like the 400R chart (dashed price line from the newest bar forward, coloured price box on the axis, lavender 1k tag). The values are futures prices:
+        // the stored futures->CFD gap (the one the rays use, CFD minus futures) is added so they sit where the futures chart's lines sit on these CFD candles. No gap stored yet = not drawn.
+        function k1Vals(){
+          var e=window._k1E||_k1E,b=rayBasAll().NQ;
+          if(!e||e.p13==null||e.p50==null||!b||typeof b.v!=="number"||!isFinite(b.v)) return null;
+          return [{p:e.p13+b.v,c:"#ffffff",l:"#c4b5fd"},{p:e.p50+b.v,c:"#7e22ce",l:"#7e22ce"}];
+        }
+        function k1Spots(H,h){ // y of each axis box: on its price, held inside the pane, never on top of each other
+          var K=k1Vals();if(!K) return [];
+          var lo=h/2,hi=H-h/2,o=K.map(function(k){var y=series.priceToCoordinate(k.p);return y==null?null:{k:k,y:Math.max(lo,Math.min(hi,y))};}).filter(Boolean).sort(function(a,b){return a.k.p-b.k.p;});
+          if(o.length===2&&o[0].y-o[1].y<h+1){if(o[1].y+h+1<=hi) o[0].y=o[1].y+h+1;else o[1].y=o[0].y-h-1;}
+          return o;
+        }
+        chartDiv.querySelectorAll(".k1tf-tag").forEach(function(t){t.remove();}); // tags of an earlier build of this chart
+        var k1Tags=[];
+        function k1Hide(){k1Tags.forEach(function(t){t.style.display="none";});}
+        function mkK1Tag(){ // DOM, so the stairs step like the 1k button's without repainting the chart
+          edge1kCss();var d=document.createElement("div");d.className="k1tf-tag";d.style.cssText="position:absolute;z-index:3;width:34px;height:17px;box-sizing:border-box;border:1px solid #c4b5fd;background:#040d1a;align-items:flex-end;justify-content:center;gap:2px;padding-bottom:2px;pointer-events:none;";
+          [4,7,11].forEach(function(bh,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+bh+"px;background:#c4b5fd;animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";d.appendChild(r);});
+          chartDiv.appendChild(d);return d;
+        }
+        function k1Draw(ctx,W,H,ts){
+          var n=candles.length,L=n?ts.timeToCoordinate(candles[n-1].time):null,K=k1Vals(),h=17,at=K?k1Spots(H,h):[],i;
+          if(K&&L!=null&&L<=W){ // price line: dashed, from the newest bar forward
+            ctx.lineWidth=1;ctx.setLineDash([4,4]);
+            K.forEach(function(k){var y=series.priceToCoordinate(k.p);if(y==null||y<0||y>H) return;ctx.strokeStyle=k.l;ctx.beginPath();ctx.moveTo(Math.max(L,0),Math.round(y)+0.5);ctx.lineTo(W,Math.round(y)+0.5);ctx.stroke();});
+            ctx.setLineDash([]);
+          }
+          for(i=at.length;i<k1Tags.length;i++) k1Tags[i].style.display="none"; // never hide and re-show a tag on a redraw: that restarts its animation
+          at.forEach(function(s2,q){
+            var t=k1Tags[q]||(k1Tags[q]=mkK1Tag()),l=(W-34)+"px",tp=Math.round(s2.y-h/2)+"px";
+            if(t.style.display!=="flex") t.style.display="flex";if(t.style.left!==l) t.style.left=l;if(t.style.top!==tp) t.style.top=tp;
+          });
+        }
+        function k1AxisView(){return {zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
+          if(!show()) return;
+          target.useMediaCoordinateSpace(function(sc){
+            var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,h=17,at=k1Spots(H,h);
+            if(!at.length) return;
+            ctx.save();ctx.font="12px "+chart.options().layout.fontFamily;ctx.textBaseline="middle";
+            at.forEach(function(s2){
+              var txt=series.priceFormatter().format(s2.k.p),w=Math.ceil(ctx.measureText(txt).width)+16;
+              ctx.fillStyle=s2.k.c;ctx.fillRect(0,Math.round(s2.y-h/2),Math.min(w,W),h);
+              ctx.fillStyle=s2.k.c==="#7e22ce"?"#fff":"#000";ctx.textAlign="left";ctx.fillText(txt,11,Math.round(s2.y)+1);
+            });
+            ctx.restore();
+          });
+        }};}};}
+        var k1Pv=[k1AxisView()];
+        var loaded=false;
+        function ensure(){ // data is fetched the first time the lines are shown (INTRADAY on, or the MA button pressed), then kept
+          if(loaded) return;loaded=true;
+          chartIdbGet(h4IdbKey).then(function(e){
+            if(myLoadToken!==_chartLoadToken||h4Bars||!e||!e.data||Date.now()-e.t>=CHART_CACHE_TTL) return;
+            h4Apply(e.data);
+          });
+          h4Load();
+          var h4Timer=setInterval(function(){if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(h4Timer);return;}h4Load();},300000);
+          k1EmaRefresh(function(){if(repaint) repaint();});
+          chartIdbGet(dIdbKey).then(function(e){ // paint the saved daily bars right away; the fetch below replaces them
+            if(myLoadToken!==_chartLoadToken||dBars||!e||!e.data||Date.now()-e.t>=CHART_CACHE_TTL) return;
+            dlyApply(e.data);
+          });
+          dlyLoad();
+          var dlyTimer=setInterval(function(){if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(dlyTimer);return;}dlyLoad();},300000); // picks up the 5pm ET roll-over
+          if(need5) m5Start();
+        }
         var o14k=null,o14p=[];
         function own14(){
           var k=candles.length+"|"+(candles.length?candles[candles.length-1].close:0);
@@ -16414,11 +16580,15 @@ function expiryEvents(sym){
           paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
             target.useMediaCoordinateSpace(function(scope){
               var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale();
+              if(!show()){k1Hide();return;} // MA button off and INTRADAY off: nothing drawn
+              ensure();
+              if(Date.now()-_k1E.t>60000) k1EmaRefresh(function(){if(repaint) repaint();}); // the 1k EMAs move with the forming 1k bar
               ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
               ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
               try{dlyCalc();}catch(e){_dbg(e);}
+              try{h4Calc();}catch(e){_dbg(e);}
               var tg=[];
-              SP.concat(DS).forEach(function(sp){
+              SP.concat(DS,[H4]).forEach(function(sp){
                 var pts=sp.own?own14():sp.pts,pen=false,lx=null,ly=null,i,x,y;
                 if(pts.length<2) return;
                 ctx.strokeStyle=sp.col;ctx.lineWidth=2;ctx.lineJoin="round";ctx.setLineDash(sp.dash?[6,4]:[]);ctx.beginPath();
@@ -16438,11 +16608,15 @@ function expiryEvents(sym){
                 ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
                 ctx.fillStyle=t.tcol;ctx.fillText(t.tag,tx,t.y); // 20 tag text a touch lighter than its line so it reads on the dark box
               });
+              try{k1Draw(ctx,W,H,ts);}catch(e){_dbg(e);}
               ctx.restore();
             });
           }};}}];},
+          priceAxisPaneViews:function(){return k1Pv;},
           updateAllViews:function(){}
         });
+        window._maRepaint=function(){if(repaint) repaint();}; // the MA button asks for a redraw
+        function m5Start(){
         var m5Key="nqema|"+oandaInst+"|M5";
         chartIdbGet(m5Key).then(function(e){
           var raw=e&&e.data&&e.data.candles,fresh=raw&&raw.length>=2900&&Date.now()-e.t<CHART_CACHE_TTL;
@@ -16469,6 +16643,8 @@ function expiryEvents(sym){
             }).catch(_dbg);
           },30000);
         }).catch(_dbg);
+        }
+        if(show()) ensure();
       })();
 
       // ── NQ, all timeframes: big round numbers (every 5000: 20000 / 25000 / 30000 ...) as amber price-axis labels + dashed amber line ──
@@ -16758,6 +16934,7 @@ function expiryEvents(sym){
       })();
 
       // ── BTC only: 50 EMAs from 1w / 1d / 8h / 1h / 5m, drawn on every chart timeframe ──
+      // NO STEPS: every EMA line in Edge is drawn smooth, one point per candle (a higher-timeframe EMA ramps between its closes); never as a stair-step.
       // Each EMA(50) is built from Coinbase candles of ITS OWN timeframe. One higher than the chart waits for its bar to
       // complete (with a price line across); equal / lower ones track the live bar. 1h is green while rising / red while falling.
       // 5m and 1h are dashed. The tag (timeframe) sits at the end of each line.
@@ -17227,6 +17404,16 @@ function expiryEvents(sym){
           rb.addEventListener("click",function(e){e.stopPropagation();flipRb();});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){rb.addEventListener(ev,function(e){e.stopPropagation();});});
           paintRb();chartDiv.appendChild(rb);
+        })();
+        // MA: NQ, 2m to 1h. Just above ROLL. Shows the timeframe MAs (5m 20 / 5m 50 on the 5m chart only, 2m 14 on 2m, D 14 / D 31, 4h 21) and the 1k 13 / 1k 50 lines; INTRADAY mode shows them all by itself.
+        if(sym==="NQ"&&!eodOnly&&INTRA_TFS.indexOf(tf)>-1) (function(){
+          var mb=h("button",{className:"btn ma-btn",title:"Show / hide the moving averages (4h 21, daily, 5m, 1k)","aria-label":"Moving averages"});
+          mb.textContent="MA";
+          var mbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
+          function paintMb(){var on=maOn(),bt=mb.style.bottom;mb.style.cssText=mbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) mb.style.bottom=bt;}
+          mb.addEventListener("click",function(e){e.stopPropagation();maFlip();paintMb();try{if(window._maRepaint) window._maRepaint();}catch(er){window._dbg&&_dbg(er);}});
+          ["pointerdown","touchstart","dblclick"].forEach(function(ev){mb.addEventListener(ev,function(e){e.stopPropagation();});});
+          paintMb();chartDiv.appendChild(mb);
         })();
       })();
 

@@ -152,6 +152,9 @@ struct Shared {
     main: Vec<Candle>,
     daily: Vec<Candle>,
     m5: Vec<Candle>,
+    h4: Vec<Candle>, // NQ 4h bars (18:00 ET anchor) behind the 4h 21 EMA on the 2m - 1h charts
+    k1e: Option<(f64, f64)>, // 1k EMA 13 / 50 of the NQ futures 1k bars (futures prices), kept by k1_poll
+    k1_want: bool,           // a chart is showing the 1k EMAs (MA button or INTRADAY): k1_poll only works while this is set
     htf: Vec<Candle>,
     status: String,
     version: u64, // bumps when a fresh full load replaces the main data
@@ -1959,6 +1962,78 @@ fn ray_http(mut st: std::net::TcpStream) {
 
 /// Whenever NinjaTrader is feeding a symbol, measure CFD minus futures (same minute, last 1m close of each) and keep it in the ray file, so the
 /// CFD charts (here and on the web) can shift rays onto the CFD price. Runs in the background whatever view is open; follows the roll by itself.
+/// 1k EMA 13 / 50 of the NQ futures 1k bars, the same maths as the web chart (the web's k1Calc): the whole saved 400R history from Supabase, stacked into 1k bars, EMA of the closes seeded with the first close.
+/// Runs only while a chart shows them (Shared.k1_want); the history is read once, then the newest rows are re-read every minute. Futures prices: the chart adds the futures -> CFD gap when it is on CFD candles.
+fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
+    let mut rows: Vec<(i64, Candle)> = vec![];
+    let mut last_try: Option<std::time::Instant> = None;
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        if !shared.lock().unwrap().k1_want {
+            continue;
+        }
+        if last_try.map_or(false, |t| t.elapsed() < Duration::from_secs(60)) {
+            continue;
+        }
+        last_try = Some(std::time::Instant::now());
+        let mut ok = true;
+        if rows.is_empty() {
+            loop {
+                let q = match rows.last() {
+                    Some(r) => format!("order=id.asc&limit=1000&id=gt.{}", r.0),
+                    None => "order=id.asc&limit=1000".to_string(),
+                };
+                match rb_rows(&q) {
+                    Ok(p) => {
+                        let n = p.len();
+                        rows.extend(p);
+                        if n < 1000 {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        rows.clear(); // a half-read history would give the wrong EMA: start again next minute
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+        } else {
+            let from = rows[rows.len() - 1].0;
+            match rb_rows(&format!("order=id.asc&limit=1000&id=gte.{from}")) {
+                Ok(p) if !p.is_empty() => {
+                    rows.retain(|r| r.0 < p[0].0);
+                    rows.extend(p);
+                }
+                Ok(_) => {}
+                Err(_) => ok = false,
+            }
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let _ = ok; // a failed refresh of the newest rows keeps the last good history
+        let mut clean = rows.clone();
+        rb_drop_ghosts(&mut clean);
+        let cs: Vec<Candle> = clean.iter().map(|r| r.1).collect();
+        if cs.is_empty() {
+            continue;
+        }
+        let bars = k1_bars(&cs);
+        let ema = |len: f64| -> f64 {
+            let mut v: Option<f64> = None;
+            for (b, _) in &bars {
+                v = Some(match v {
+                    None => b.c,
+                    Some(x) => x + (b.c - x) * 2.0 / (len + 1.0),
+                });
+            }
+            ((v.unwrap_or(0.0)) * 4.0).round() / 4.0
+        };
+        shared.lock().unwrap().k1e = Some((ema(13.0), ema(50.0)));
+        ctx.request_repaint();
+    }
+}
 fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
     let mut samples: HashMap<String, Vec<(i64, f64)>> = HashMap::new(); // the last day of closed-minute gaps per symbol: the day's gap is their middle value, not one thin print
     loop {
@@ -2247,6 +2322,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                     }
                     s.daily.clear();
                     s.m5.clear();
+                    s.h4.clear();
                     s.htf.clear();
                 }
                 let gran = TFS.iter().find(|t| t.0 == tf).map(|t| t.1).unwrap_or("M5");
@@ -2311,10 +2387,12 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 if !same_sym {
                     let sd = cached_get(&cache, &sym, "D");
                     let sm = cached_get(&cache, &sym, "M5");
+                    let s4 = cached_get(&cache, &sym, "H4");
                     let sh = hg.map(|g| cached_get(&cache, &sym, g)).unwrap_or_default();
                     let mut s = shared.lock().unwrap();
                     if !sd.is_empty() { s.daily = sd; }
                     if !sm.is_empty() { s.m5 = sm; }
+                    if !s4.is_empty() { s.h4 = s4; }
                     if !sh.is_empty() { s.htf = tail_n(sh, hg.map_or(500, htf_count)); }
                 }
                 // levels (D), 5m and the HTF gaps load at the same time as the main candles
@@ -2329,6 +2407,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 };
                 let h_d = if need_aux { Some(job("D", 800, cached_get(&cache, &sym, "D"))) } else { None };
                 let h_m5 = if need_aux && gran != "M5" { Some(job("M5", 3000, cached_get(&cache, &sym, "M5"))) } else { None };
+                let h_h4 = if need_aux && sym == "NQ" && gran != "H4" { Some(job("H4", 300, cached_get(&cache, &sym, "H4"))) } else { None }; // 4h 21 EMA on the 2m - 1h charts
                 let h_htf = if need_htf {
                     hg.map(|g| job(g, HTFS.iter().find(|h| h.1 == g).map(|h| h.2).unwrap_or(500), cached_get(&cache, &sym, g)))
                 } else {
@@ -2407,6 +2486,10 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 if let Some(Ok(m)) = h_m5.map(|h| h.join()).and_then(|r| r.ok()) {
                     cache.lock().unwrap().insert((sym.clone(), "M5".to_string()), m.clone());
                     shared.lock().unwrap().m5 = m;
+                }
+                if let Some(Ok(b)) = h_h4.map(|h| h.join()).and_then(|r| r.ok()) {
+                    cache.lock().unwrap().insert((sym.clone(), "H4".to_string()), b.clone());
+                    shared.lock().unwrap().h4 = b;
                 }
                 if let (Some(h), Some(g)) = (h_htf, hg) {
                     if let Ok(Ok(b)) = h.join() {
@@ -2549,6 +2632,11 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         }
                         if let Ok(cs) = fetch(&base, &tok, inst_for(sym), "D", 2, al) {
                             merge(&mut shared.lock().unwrap().daily, cs);
+                        }
+                        if sym == "NQ" && gran != "H4" {
+                            if let Ok(cs) = fetch(&base, &tok, inst_for(sym), "H4", 2, al) {
+                                merge(&mut shared.lock().unwrap().h4, cs);
+                            }
                         }
                         if let Some((hs, hg)) = &htf_cur {
                             if let Ok(cs) = fetch(&base, &tok, inst_for(hs), hg, 3, align_for(hs)) {
@@ -3474,6 +3562,7 @@ fn btc_ema_pts(b: &[Candle], len: usize, cs: &[Candle], secs: i64, per: i64) -> 
     out
 }
 
+// NO STEPS: every EMA line in Edge is drawn smooth, one point per candle (a higher-timeframe EMA ramps between its closes); never as a stair-step.
 fn ema_of(src: &[f64], len: usize) -> Vec<Option<f64>> {
     let k = 2.0 / (len as f64 + 1.0);
     let (mut s, mut v) = (0.0, 0.0);
@@ -3527,6 +3616,38 @@ fn ema_points(cs: &[Candle], m5: &[Candle], len: usize, per: i64) -> Vec<(usize,
     pts
 }
 
+// NO STEPS: every EMA line in Edge is drawn smooth, one point per candle (a higher-timeframe EMA ramps between its closes); never as a stair-step.
+/// 4h EMA(21) on a 2m - 1h chart, no steps. Each 4h bar's line runs from the previous 4h EMA to that bar's 4h EMA (so it lands exactly on the 4h chart's value at every 4h close);
+/// the forming 4h bar ends on the LIVE 4h EMA. `h4` = 4h bars (18:00 ET anchor), `cs` = chart candles.
+fn h4_ema_pts(cs: &[Candle], h4: &[Candle], per: i64) -> Vec<(usize, f64)> {
+    const L: usize = 21;
+    let mut pts = vec![];
+    let nb = h4.len();
+    if cs.is_empty() || nb <= L + 1 {
+        return pts;
+    }
+    let closes: Vec<f64> = h4.iter().map(|b| b.c).collect();
+    let em = ema_of(&closes, L);
+    let k = 2.0 / (L as f64 + 1.0);
+    let last_c = cs[cs.len() - 1].c;
+    for (i, c) in cs.iter().enumerate() {
+        let j = h4.partition_point(|b| b.e <= c.e); // bars that start at or before this candle
+        if j < 2 {
+            continue;
+        }
+        let j = j - 1; // the 4h bar this candle sits in
+        let (Some(prev), Some(cur)) = (em[j - 1], em[j]) else { continue };
+        let start = h4[j].e;
+        let end = if j + 1 < nb { h4[j + 1].e } else { start + 14400 };
+        if c.e >= end {
+            continue;
+        }
+        let tgt = if j == nb - 1 && !h4[j].done { (1.0 - k) * prev + k * last_c } else { cur };
+        let f = (((c.e + per - start) as f64) / ((end - start) as f64)).clamp(0.0, 1.0);
+        pts.push((i, prev + f * (tgt - prev)));
+    }
+    pts
+}
 /// Daily EMA(len) on an intraday chart, no steps. Each day's line runs from the previous daily EMA to that day's daily EMA (so it lands exactly on the
 /// daily chart's value at every daily close); today's line ends on the LIVE daily EMA (the forming daily bar). `ds` = daily bars, `cs` = chart candles.
 fn d_ema_pts(cs: &[Candle], ds: &[Candle], len: usize, per: i64) -> Vec<(usize, f64)> {
@@ -4438,6 +4559,7 @@ struct App {
     show_pw: bool, // 30m: previous-week lines (off by default, like the web chart)
     show_pm: bool, // 8h: previous-month lines
     show_pq: bool, // D: previous-quarter lines
+    show_ma: bool, // MA button (NQ, 2m - 1h): the timeframe MAs + 4h 21 + 1k lines (INTRADAY shows them all by itself)
     show_piv_i: bool, // intraday PIV (on by default)
     show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
     show_py: bool, // W: previous-year lines
@@ -4503,6 +4625,8 @@ impl App {
             std::thread::spawn(order_stream);
             let (sh5, ctx5) = (sh.clone(), ctx.clone());
             std::thread::spawn(move || trade_poll(sh5, ctx5));
+            let (sh6, ctx6) = (sh.clone(), ctx.clone());
+            std::thread::spawn(move || k1_poll(sh6, ctx6));
             if has_token {
                 let (shg, bg, tg) = (sh.clone(), base.clone(), tok.clone());
                 std::thread::spawn(move || gap_poll(shg, bg, tg));
@@ -4558,6 +4682,7 @@ impl App {
             show_pw: false,
             show_pm: true,
             show_pq: true,
+            show_ma: false,
             show_piv_i: true,
             show_piv: false,
             show_py: true,
@@ -5293,6 +5418,9 @@ impl eframe::App for App {
                     self.intraday = !self.intraday;
                     self.seen_version = u64::MAX; // re-apply the default zoom for the new mode
                 }
+                if self.sym == "NQ" && INTRA_TFS.contains(&self.tf.as_str()) && ui.selectable_label(self.show_ma, "MA").on_hover_text("Moving averages: 5m 20 / 5m 50 (5m chart), 2m 14 (2m chart), D 14 / D 31, 4h 21 and the 1k 13 / 1k 50 lines").clicked() {
+                    self.show_ma = !self.show_ma;
+                }
                 if ui.selectable_label(self.show_fvg, "FVG").clicked() {
                     self.show_fvg = !self.show_fvg;
                 }
@@ -5496,10 +5624,10 @@ impl eframe::App for App {
             let snapc = |v: f32| ((v * ppp).floor() + 0.5) / ppp; // centre of a physical pixel: 1px lines stay crisp
             let hair = 1.0 / ppp;
 
-            let (cs, ds, m5, hb, ver, stale) = {
+            let (cs, ds, m5, hb, h4s, ver, stale) = {
                 let s = self.shared.lock().unwrap();
                 let stale = s.have != s.want; // a button was pressed and the loader has not answered yet
-                (if stale { vec![] } else { s.main.clone() }, s.daily.clone(), s.m5.clone(), s.htf.clone(), s.version, stale)
+                (if stale { vec![] } else { s.main.clone() }, s.daily.clone(), s.m5.clone(), s.htf.clone(), s.h4.clone(), s.version, stale)
             };
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
             let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
@@ -6935,8 +7063,11 @@ impl eframe::App for App {
             }
 
             let mut ema_tag_ys: Vec<f32> = vec![]; // tag rows already used by the intraday EMA tags (the daily EMA tags step clear of them)
-            // ═════════ 5m EMA 20 / 50 (NQ, intraday mode) ═════════
-            if intraday && self.sym == "NQ" && m5.len() > 50 {
+            // The MAs of NQ's 2m - 1h charts: INTRADAY shows the full set on all of them; the MA button shows D 14 / D 31, 4h 21 and the 1k lines, the 5m 20 / 5m 50 only on the 5m chart and the 2m 14 only on 2m.
+            let ma_set = self.sym == "NQ" && !is_range && (intraday || (self.show_ma && INTRA_TFS.contains(&tf)));
+            self.shared.lock().unwrap().k1_want = ma_set;
+            // ═════════ 5m EMA 20 / 50 (NQ, intraday mode; the MA button on the 5m chart) ═════════
+            if ma_set && (intraday || tf == "5m") && m5.len() > 50 {
                 for (len, tag, col, tcol, dashed) in [(20usize, "5m 20", 0x1d4ed8u32, 0x3b6fe0u32, false), (50, "5m 50", 0xce4b05, 0xee6a1f, true)] {
                     let pts = ema_points(&cs, &m5, len, secs);
                     let line: Vec<Pos2> = pts
@@ -6971,8 +7102,8 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ 2m EMA 14 (NQ, intraday mode, 2m chart only) ═════════
-            if intraday && self.sym == "NQ" && tf == "2m" && cs.len() > EMA_FAST {
+            // ═════════ 2m EMA 14 (NQ, intraday mode or the MA button, 2m chart only) ═════════
+            if ma_set && tf == "2m" && cs.len() > EMA_FAST {
                 let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
                 let em = ema_of(&closes, EMA_FAST);
                 let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(cs.len() - 1))
@@ -6995,7 +7126,7 @@ impl eframe::App for App {
             }
 
             // ═════════ Daily EMA 14 (purple) + 31 (red) on the intraday chart (NQ): the daily chart's lines, smooth, ending on the live daily EMA ═════════
-            if intraday && self.sym == "NQ" && !is_range && !ds.is_empty() {
+            if ma_set && !ds.is_empty() {
                 let mut dtags: Vec<(f32, Color32, &str)> = vec![];
                 for (len, col, tag) in [(D_EMA_FAST, 0xa855f7u32, "D 14"), (D_EMA_SLOW, 0xff3b3bu32, "D 31")] {
                     let pts = d_ema_pts(&cs, &ds, len, secs);
@@ -7025,6 +7156,82 @@ impl eframe::App for App {
                         let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                         clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
+                    }
+                }
+            }
+
+            // ═════════ 4h 21 EMA (hot pink) on the 2m - 1h charts (INTRADAY or the MA button): the 4h chart's line, smooth, ending on the live 4h EMA ═════════
+            if ma_set && !h4s.is_empty() {
+                let pts = h4_ema_pts(&cs, &h4s, secs);
+                let line: Vec<Pos2> = pts.iter().filter(|(i, _)| *i + 1 >= first_vis && *i <= last_vis + 1).map(|(i, v)| Pos2::new(x_of(*i as f32), y_of(*v))).collect();
+                if line.len() >= 2 {
+                    clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(0xff4fa3))));
+                }
+                if let Some((_, v)) = pts.last() {
+                    let (lx, mut ly) = (x_of((cs.len() - 1) as f32), y_of(*v));
+                    while ema_tag_ys.iter().any(|y| (y - ly).abs() < 15.0) {
+                        ly += 15.0; // step down until the row is free
+                    }
+                    ema_tag_ys.push(ly);
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tag = "4h 21";
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(0xff4fa3));
+                    }
+                }
+            }
+
+            // ═════════ 1k 13 / 1k 50 (NQ, INTRADAY or the MA button): like the 400R chart, a dashed price line from the newest bar forward and a coloured price box on the axis ═════════
+            // Futures prices. On CFD candles the stored futures -> CFD gap (the one the rays use, CFD minus futures) is added; none stored yet = not drawn. On NinjaTrader's futures candles no gap.
+            if ma_set && !cs.is_empty() {
+                let k1 = self.shared.lock().unwrap().k1e;
+                let shift: Option<f64> = if src_nt { Some(0.0) } else { self.rays.bas.get(&self.sym).map(|o| o.0) };
+                if let (Some((a, b)), Some(g)) = (k1, shift) {
+                    let lx = x_of((cs.len() - 1) as f32).max(plot.left());
+                    let lav = rgb(0xc4b5fd);
+                    let mut sp: Vec<(f64, u32, u32, Color32)> = vec![(a + g, 0xffffff, 0xc4b5fd, Color32::BLACK), (b + g, 0x7e22ce, 0x7e22ce, Color32::WHITE)];
+                    sp.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
+                    let mut ys: Vec<f32> = sp.iter().map(|x| y_of(x.0).clamp(plot.top() + 9.0, plot.bottom() - 9.0)).collect();
+                    if ys.len() == 2 && ys[0] - ys[1] < 19.0 {
+                        if ys[1] + 19.0 <= plot.bottom() - 9.0 {
+                            ys[0] = ys[1] + 19.0;
+                        } else {
+                            ys[1] = ys[0] - 19.0;
+                        }
+                    }
+                    for (q, (price, boxc, linec, txtc)) in sp.iter().enumerate() {
+                        let y = y_of(*price);
+                        if y >= plot.top() && y <= plot.bottom() {
+                            dashed_by_x(&clip, &[Pos2::new(lx, y), Pos2::new(plot.right(), y)], x_of(0.0), 4.0, 4.0, Stroke::new(1.0, rgb(*linec)));
+                        }
+                        let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys[q] - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                        pill(&painter, r, rgb(*boxc), &fmt_price(*price, step), *txtc, FontId::monospace(11.0));
+                        let tr = Rect::from_min_size(Pos2::new(plot.right() - 36.0, ys[q] - 8.5), Vec2::new(34.0, 17.0));
+                        painter.rect_filled(tr, 0.0, hexc(0x040d1a, 1.0));
+                        painter.rect_stroke(tr, 0.0, Stroke::new(1.0, lav), egui::StrokeKind::Inside);
+                        painter.text(tr.center(), Align2::CENTER_CENTER, "1k", small.clone(), lav);
+                    }
+                }
+            }
+
+            // ═════════ 4h chart: EMA 21 (hot pink) of the 4h closes, shown with the RSI (the FVG button), like the web chart's RSI button. One smooth point per candle, no steps. ═════════
+            if tf == "4h" && rsi_on && !is_range && cs.len() > 21 {
+                let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
+                let em = ema_of(&closes, 21);
+                let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(cs.len() - 1)).filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v)))).collect();
+                if line.len() >= 2 {
+                    clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(0xff4fa3))));
+                }
+                if let Some(Some(v)) = em.last() {
+                    let (lx, ly) = (x_of((cs.len() - 1) as f32), y_of(*v));
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tag = "4h 21";
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(0xff4fa3));
                     }
                 }
             }
