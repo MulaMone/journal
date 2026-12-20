@@ -2335,6 +2335,8 @@ function rsi4On(){if(window._edgeDetached){if(window._rsi4Det===undefined) windo
 function rsi4Flip(){if(window._edgeDetached){window._rsi4Det=!rsi4On();return;}var c=rsiCfg();c.h4=!c.h4;ss("rsi_cfg",c);rsiGpuSync();}
 function maOn(){return window._maSess===true;} // MA button (NQ, 2m to 1h): always starts OFF on load / refresh, never saved or synced (this window only)
 function maFlip(){window._maSess=!maOn();}
+function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
+function vwFlip(){window._vwOff=vwOn();}
 function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one
   if(!window._edgeDesktop||window._edgeDetached) return;
   try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(rsiCfg()),cache:"no-store",signal:ac.signal}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
@@ -16651,7 +16653,7 @@ function expiryEvents(sym){
                 ctx.stroke();ctx.setLineDash([]);
                 if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:sp.tag,tcol:sp.tcol}); // tag at the end of the line
               });
-              try{vwDraw(ctx,ts,H,tg);}catch(e){_dbg(e);}
+              if(!intraday||vwOn()){try{vwDraw(ctx,ts,H,tg);}catch(e){_dbg(e);}} // INTRADAY: the VWAP button hides / shows the VWAPs only (the MAs stay on)
               tg.sort(function(a,b){return a.y-b.y;});
               for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15; // lines that end close together: keep their tags from covering each other
               tg.forEach(function(t){
@@ -17458,11 +17460,11 @@ function expiryEvents(sym){
         })();
         // MA: NQ, 2m to 1h. Just above ROLL. Shows the timeframe MAs (5m 20 / 5m 50 on the 5m chart only, 2m 14 on 2m, D 14 / D 31, 4h 21) and the 1k 13 / 1k 50 lines; INTRADAY mode shows them all by itself.
         if(sym==="NQ"&&!eodOnly&&INTRA_TFS.indexOf(tf)>-1) (function(){
-          var mb=h("button",{className:"btn ma-btn",title:"Show / hide the moving averages (4h 21, daily, 5m, 1k)","aria-label":"Moving averages"});
-          mb.textContent="MA";
+          var mb=h("button",{className:"btn ma-btn",title:intraday?"Show / hide the weekly and session VWAP":"Show / hide the moving averages (4h 21, daily, 5m, 1k) and the VWAPs","aria-label":intraday?"VWAP":"Moving averages"});
+          mb.textContent=intraday?(mob?"V":"VWAP"):"MA"; // INTRADAY already shows every MA, so there the button switches the VWAPs only
           var mbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
-          function paintMb(){var on=maOn(),bt=mb.style.bottom;mb.style.cssText=mbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) mb.style.bottom=bt;}
-          mb.addEventListener("click",function(e){e.stopPropagation();maFlip();paintMb();try{if(window._maRepaint) window._maRepaint();}catch(er){window._dbg&&_dbg(er);}});
+          function paintMb(){var on=intraday?vwOn():maOn(),bt=mb.style.bottom;mb.style.cssText=mbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) mb.style.bottom=bt;}
+          mb.addEventListener("click",function(e){e.stopPropagation();if(intraday) vwFlip(); else maFlip();paintMb();try{if(window._maRepaint) window._maRepaint();}catch(er){window._dbg&&_dbg(er);}});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){mb.addEventListener(ev,function(e){e.stopPropagation();});});
           paintMb();chartDiv.appendChild(mb);
         })();
