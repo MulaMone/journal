@@ -4884,6 +4884,20 @@ impl App {
         }
         self.rays_save();
     }
+    /// delete every ray of the current symbol (a tombstone each, so the other windows and the web chart drop them too)
+    fn ray_clear_all(&mut self) {
+        let ids: Vec<String> = self.rays.map.get(&self.sym).map(|l| l.iter().map(|r| r.id.clone()).collect()).unwrap_or_default();
+        self.rays.map.remove(&self.sym);
+        for id in ids {
+            if !self.rays.del.iter().any(|d| *d == id) {
+                self.rays.del.push(id);
+            }
+        }
+        self.ray_sel = None;
+        self.ray_menu = None;
+        self.ray_drag = None;
+        self.rays_save();
+    }
     fn ray_menu_ui(&mut self, ctx: &egui::Context) {
         let Some(mut m) = self.ray_menu.take() else { return };
         let Some(r0) = self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == m.id)).cloned() else { return };
@@ -5071,12 +5085,32 @@ impl App {
         let Some(a) = self.ray_add.take() else { return };
         let mut keep = true;
         let mut add = false;
+        let mut clear = false;
+        let n_rays = self.rays.map.get(&self.sym).map_or(0, |l| l.len());
+        let armed_id = egui::Id::new("ray_clear_armed");
+        let armed = ctx.data(|d| d.get_temp::<bool>(armed_id)).unwrap_or(false);
         let frame = egui::Frame::new().fill(rgb(0x0a1424)).stroke(Stroke::new(1.0, rgb(0x2a3a58))).corner_radius(8.0).inner_margin(egui::Margin::same(8));
         let area = egui::Area::new(egui::Id::new("ray_add")).order(egui::Order::Foreground).fixed_pos(a.pos).show(ctx, |u| {
             frame.show(u, |u| {
                 let b = egui::Button::new(egui::RichText::new(format!("Add horizontal ray at {}", fmt_price(a.px, tick_size(&self.sym)))).monospace().size(14.0).color(Color32::WHITE)).fill(rgb(0x0a1424)).stroke(Stroke::new(1.5, rgb(0x22d3ee)));
                 if u.add(b).clicked() {
                     add = true;
+                }
+                if n_rays > 0 {
+                    // delete every ray of this symbol: the first click arms it, the second deletes
+                    u.add_space(4.0);
+                    let label = if armed { "Click again to confirm".to_string() } else { format!("Delete all rays ({n_rays})") };
+                    let db = egui::Button::new(egui::RichText::new(label).monospace().size(14.0).color(if armed { rgb(0xffd0d6) } else { rgb(0xff8f9b) }))
+                        .fill(if armed { rgb(0x5a1d28) } else { rgb(0x0a1424) })
+                        .stroke(Stroke::new(1.5, rgb(0xff4d5e)))
+                        .min_size(Vec2::new(u.available_width(), 0.0));
+                    if u.add(db).clicked() {
+                        if armed {
+                            clear = true;
+                        } else {
+                            ctx.data_mut(|d| d.insert_temp(armed_id, true));
+                        }
+                    }
                 }
             });
         });
@@ -5087,6 +5121,13 @@ impl App {
         if add {
             self.ray_new(a.t, a.px);
             keep = false;
+        }
+        if clear {
+            self.ray_clear_all();
+            keep = false;
+        }
+        if !keep {
+            ctx.data_mut(|d| d.insert_temp(armed_id, false)); // the next menu starts unarmed
         }
         if keep {
             self.ray_add = Some(a);

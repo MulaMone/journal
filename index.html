@@ -4310,6 +4310,15 @@ function edgeRaysAttach(o){
     var m=document.createElement("div");m.className="al-menu";
     m.innerHTML='<div class="row">'+AL_RAY+'<span>Add horizontal ray at '+alFmt(snap(p))+'</span></div>';
     m.firstChild.addEventListener("click",function(){hideMenu();add(p,x);});
+    if(rays.length){ // second row: delete every ray of this symbol (asks twice)
+      var dr=document.createElement("div");dr.className="row dg";
+      var di=document.createElement("span");di.style.display="flex";di.innerHTML=AL_TRASH;
+      var dt=document.createElement("span");dt.textContent="Delete all rays ("+rays.length+")";
+      dr.appendChild(di);dr.appendChild(dt);
+      var darm=false;
+      dr.addEventListener("click",function(){if(!darm){darm=true;dt.textContent="Tap again to confirm";return;}hideMenu();api.clearAll();});
+      m.appendChild(dr);
+    }
     openEl(m,x,y);
   }
   function editMenu(r,x,y){
@@ -4455,6 +4464,11 @@ function edgeRaysAttach(o){
   window.addEventListener("pointermove",onMove);window.addEventListener("pointerup",onUp);window.addEventListener("pointercancel",onUp);window.addEventListener("storage",onStore);
   var api={
     draw:draw,context:context,add:add,close:hideMenu,
+    count:function(){return rays.length;},
+    clearAll:function(){ // every ray of this symbol: tombstones for the cloud sync, like deleting one ray at a time
+      if(dead||!rays.length) return 0;
+      var n=rays.length;rays.forEach(function(q){rayTomb(q.id);});rays=[];rSel=null;rHover=null;rDrag=null;save();rayCloudNow();draw();return n;
+    },
     reload:function(){if(dead) return;if(rDrag||menu){stale=true;return;}rays=rayList(sym);}, // not while one is being dragged or edited
     stop:function(){
       dead=true;hideMenu();
@@ -4610,6 +4624,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     function lab(t){var d=document.createElement("div");d.className="lbl";d.textContent=t;m.appendChild(d);}
     if(pr!=null) row(AL_BELL,"Add alert at "+alFmt(pr),function(){addAt(pr);});
     if(p!=null) row(AL_RAY,"Add horizontal ray at "+alFmt(p),function(){RAY.add(p,menuSrc==="chip"?null:x);});
+    try{var rayN=RAY.count();if(rayN>0) row(AL_TRASH,"Delete all rays ("+rayN+")",function(){RAY.clearAll();},true);}catch(e){window._dbg&&_dbg(e);}
     try{var ow=(!fut||(window._edgeTk&&window._edgeTk.div===chartDiv))&&window._edgeTicket&&p!=null?window._edgeTicket.rowsFor(p):null;if(ow&&ow.length){ow.forEach(function(o){row(o.icon,o.text,o.fn);});var sp0=document.createElement("div");sp0.className="sep";m.appendChild(sp0);}}catch(e){window._dbg&&_dbg(e);}
     var L=levels();
     if(L.length){
