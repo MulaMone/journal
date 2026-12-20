@@ -13445,10 +13445,11 @@ function chartTab(){
 
   // PIV (1d / 1h / 4h): show / hide pivot lines for the CURRENT month (daily, "PIV \u00B7 M") or week (1h / 4h, "PIV \u00B7 W"). Off by default (ON by default in INTRADAY) and after every reload (kept only for the session in window._pivOn / window._pivOnI). Series are collected in pivSeries by the PIV block below.
   var showPiv=intraday?window._pivOnI!==false:window._pivOn===true,pivSeries=[],pivLive=null,pivBtn=null,pivX3=false,pivRepaint=null;
-  if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||intraday)&&!eodOnly){
+  var pivLow=["2m","5m","15m","30m"].indexOf(tf)>=0; // 30m and lower: today's pivots from the prior day's H / L / C (also the D set in INTRADAY mode)
+  if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||pivLow||intraday)&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
     pivBtn.textContent="PIV";
-    pivBtn.title=intraday?"Show / hide the weekly, monthly and quarterly pivots (tagged W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week")+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
+    pivBtn.title=intraday?"Show / hide the "+(pivLow?"daily, ":"")+"weekly, monthly and quarterly pivots (tagged "+(pivLow?"D / ":"")+"W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide "+(pivLow?"today":"this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week"))+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
       var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
       pivBtn.style.cssText=bs+(showPiv?"border-color:#cc5500;color:#cc5500;background:#cc550018;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");
@@ -15825,10 +15826,12 @@ function expiryEvents(sym){
       // P = (H+L+C)/3 · R1 = 2P-L · S1 = 2P-H · R2 = P+(H-L) · S2 = P-(H-L) · R3 = H+2(P-L) · S3 = L-2(H-P).
       // Solid lines from the first candle of the period, run out ahead of price (no need to wait for candles to print).
       // R3 / S3 only appear once R2 or S2 has traded this period (both together), then stay for the rest of the period.
-      if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h")&&!intraday&&!eodOnly&&pivBtn&&candles.length>2) (function(){
-        var wantM=tf==="1d",wantQ=tf==="1w";
+      if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||pivLow)&&!intraday&&!eodOnly&&pivBtn&&candles.length>2) (function(){
+        var wantM=tf==="1d",wantQ=tf==="1w",wantD=pivLow; // wantD (30m and lower): today's pivots from the prior day's H / L / C
         var qOf=function(t){var q=new Date(t*1000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);}; // calendar quarter of a (session-shifted) time
-        var keyOf=wantM
+        var keyOf=wantD
+          ?function(c){return Math.floor(dayT(c)/86400);}
+          :wantM
           ?function(c){var dd=new Date((c.time+anchorShift)*1000);return dd.getUTCFullYear()*12+dd.getUTCMonth();}
           :wantQ
           ?function(c){return qOf(c.time+anchorShift+2*86400);} // weekly bar -> quarter, same rule as the PQ lines (a bar straddling a boundary counts where most of it sits)
@@ -15871,6 +15874,38 @@ function expiryEvents(sym){
           var c=candles[candles.length-1];
           if(c.high>=pivL.R2||c.low<=pivL.S2){pivX3=true;applyVis();}
         };
+        if(wantD){
+          // Prior day's H / L / C from the shared daily candles (same source and session day as the PD lines), not from the intraday bars (which may not reach back a full day).
+          // The day is the daily bar holding the newest candle; when a candle opens the next day (live), the levels are rebuilt from fresh daily candles.
+          var dayEnd=Infinity,rollAt=0,dayGen=0;
+          var buildD=function(){
+            var gen=++dayGen;
+            dailyLv(60).then(function(d){
+              if(myLoadToken!==_chartLoadToken||gen!==dayGen||!candles.length) return;
+              var ds=((d&&d.candles)||[]).map(function(c){
+                var _pu=Math.floor(new Date(c.time).getTime()/1000);
+                return {t:_pu-etOff(_pu),h:parseFloat(c.mid.h),l:parseFloat(c.mid.l),c:parseFloat(c.mid.c)};
+              });
+              if(ds.length<3){dayEnd=0;return;} // dayEnd 0: the next live candle retries (throttled)
+              var curT=candles[candles.length-1].time,di=ds.length-1;
+              while(di>0&&ds[di].t>curT) di--;
+              if(di<1||curT>=ds[di].t+86400){dayEnd=0;return;} // no prior day, or the daily cache has no bar for the newest candle's day yet (right after the 17:00 rollover): never draw the wrong day, retry
+              dayEnd=ds[di].t+86400;
+              var si=candles.length-1;
+              while(si>0&&candles[si-1].time>=ds[di].t) si--;
+              startIdx=si;
+              draw(ds[di-1]);
+            }).catch(function(e){dayEnd=0;_dbg(e);});
+          };
+          var baseLive=pivLive;
+          pivLive=function(){
+            if(baseLive) baseLive();
+            var c=candles.length?candles[candles.length-1]:null;
+            if(c&&c.time>=dayEnd&&Date.now()-rollAt>30000){rollAt=Date.now();buildD();}
+          };
+          buildD();
+          return;
+        }
         // where the current period starts, and the period before it
         var curKey=keyOf(candles[candles.length-1]);
         startIdx=candles.length-1;
@@ -15973,8 +16008,8 @@ function expiryEvents(sym){
           if(pw&&pw.first>ds[0].t) add(2,"PW",pw,DAYC);
           // day (rank 1): the daily candle before the one holding the latest chart candle
           if(di>=1) add(1,"PD",ds[di-1],DAYC);
-          // PIV (intraday): weekly / monthly / quarterly pivots of the CURRENT period from the prior period's H / L / C. One PIV button shows all three;
-          // tags are outlined pills prefixed W / M / Q so they read apart from the filled prior-period pills. R3 / S3 of a set appear once that set's R2 or S2 has traded.
+          // PIV (intraday): daily (30m and lower) / weekly / monthly / quarterly pivots of the CURRENT period from the prior period's H / L / C. One PIV button shows all three;
+          // tags are outlined pills prefixed D / W / M / Q so they read apart from the filled prior-period pills. R3 / S3 of a set appear once that set's R2 or S2 has traded.
           var pivSets=[];
           function addPiv(rank,pre,o,keyFn,ck){
             if(!o||!(o.first>ds[0].t)) return;
@@ -15986,9 +16021,14 @@ function expiryEvents(sym){
               lv.push({rank:rank,k:pre+" "+n,price:r[1],col:col,piv:true,x3:!!r[2],set:set,w:n==="P"?2:1});
             });
           }
-          addPiv(8,"Q",pq,qtKey,cqk);
-          addPiv(7,"M",pm,moKey,cmk);
-          addPiv(6,"W",pw,wkKey,cwk);
+          addPiv(9,"Q",pq,qtKey,cqk);
+          addPiv(8,"M",pm,moKey,cmk);
+          addPiv(7,"W",pw,wkKey,cwk);
+          // D (30m and lower): today's pivots from the prior day's H / L / C = the same daily candle the PD pills use
+          if(pivLow&&di>=1&&curT<ds[di].t+86400){
+            var dyKey=function(t){return Math.floor((t+anchorShift)/86400);};
+            addPiv(6,"D",{h:ds[di-1].h,l:ds[di-1].l,c:ds[di-1].c,first:ds[di-1].t},dyKey,dyKey(ds[di].t));
+          }
           function pivTest(c){
             pivSets.forEach(function(st){
               if(!st.hit&&st.keyFn(c.time)===st.ck&&(c.high>=st.r2||c.low<=st.s2)) st.hit=true;

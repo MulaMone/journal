@@ -3194,9 +3194,9 @@ struct Lv {
     w: f32,
 }
 
-/// Intraday PIV: weekly / monthly / quarterly pivots of the current period from the prior period's H / L / C.
+/// Intraday PIV: daily (30m and lower only, `with_day`) / weekly / monthly / quarterly pivots of the current period from the prior period's H / L / C.
 /// R3 / S3 of a set only appear once that set's R2 or S2 has traded in the current period.
-fn intraday_pivots(ds: &[Candle], cs: &[Candle], cur_e: i64, anchor: i64, utc: bool) -> Vec<Lv> {
+fn intraday_pivots(ds: &[Candle], cs: &[Candle], cur_e: i64, anchor: i64, utc: bool, with_day: bool) -> Vec<Lv> {
     let mut out = vec![];
     if ds.len() < 3 {
         return out;
@@ -3205,10 +3205,23 @@ fn intraday_pivots(ds: &[Candle], cs: &[Candle], cur_e: i64, anchor: i64, utc: b
     while di > 0 && gt(&ds[di], utc) > cur_e {
         di -= 1;
     }
-    for (rank, pre, per) in [(8, "Q", Per::Quarter), (7, "M", Per::Month), (6, "W", Per::Week)] {
-        let m = agg(ds, per, anchor, utc);
+    for (rank, pre, per) in [(9, "Q", Per::Quarter), (8, "M", Per::Month), (7, "W", Per::Week), (6, "D", Per::Day)] {
+        if per == Per::Day && !with_day {
+            continue;
+        }
         let ck = key_of(per, gt(&ds[di], utc), anchor);
-        let Some(x) = m.get(&(ck - 1)) else { continue };
+        let x: Hlc = if per == Per::Day {
+            // the daily candle before the one holding the newest chart candle (what the PD tags use); a stale daily series (no bar for the newest candle's day) draws nothing
+            if di < 1 || key_of(Per::Day, cur_e, anchor) != ck {
+                continue;
+            }
+            let d = &ds[di - 1];
+            Hlc { h: d.h, l: d.l, c: d.c, first: gt(d, utc) }
+        } else {
+            let m = agg(ds, per, anchor, utc);
+            let Some(x) = m.get(&(ck - 1)) else { continue };
+            *x
+        };
         if x.first <= gt(&ds[0], utc) {
             continue;
         }
@@ -5247,9 +5260,11 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if self.intraday || matches!(self.tf.as_str(), "D" | "W" | "4h" | "1h") {
+                if self.intraday || matches!(self.tf.as_str(), "D" | "W" | "4h" | "1h" | "2m" | "5m" | "30m") {
                     let (lbl, tip) = match self.tf.as_str() {
+                        "2m" | "5m" | "30m" if self.intraday => ("PIV", "Daily, weekly, monthly and quarterly pivots, tagged D / W / M / Q; R3 / S3 of a set appear once that set's R2 or S2 trades"),
                         _ if self.intraday => ("PIV", "Weekly, monthly and quarterly pivots, tagged W / M / Q; R3 / S3 of a set appear once that set's R2 or S2 trades"),
+                        "2m" | "5m" | "30m" => ("PIV", "Today's pivots from the prior day (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
                         "D" => ("PIV", "This month's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
                         "W" => ("PIV", "This quarter's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
                         _ => ("PIV", "This week's pivots (P, R1, R2, S1, S2); R3 / S3 appear once R2 or S2 trades"),
@@ -6244,7 +6259,7 @@ impl eframe::App for App {
             if intraday {
                 let mut lv = intraday_levels(&ds, gt(&last, utc), anchor, utc);
                 if self.show_piv_i {
-                    lv.extend(intraday_pivots(&ds, &cs, gt(&last, utc), anchor, utc));
+                    lv.extend(intraday_pivots(&ds, &cs, gt(&last, utc), anchor, utc, secs <= 1800));
                     lv.sort_by(|a, b| b.rank.cmp(&a.rank)); // stable: highest timeframe first
                 }
                 for l in &lv {
@@ -6381,13 +6396,14 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ PIV: pivots of the CURRENT month (D) / quarter (W) / week (4h, 1h), from the prior period's high / low / close ═════════
+            // ═════════ PIV: pivots of the CURRENT day (30m and lower) / month (D) / quarter (W) / week (4h, 1h), from the prior period's high / low / close ═════════
             // P = (H+L+C)/3, R1 = 2P-L, S1 = 2P-H, R2 = P+(H-L), S2 = P-(H-L), R3 = H+2(P-L), S3 = L-2(H-P).
             // Solid lines from the period's first bar out to the right edge (ahead of price). R3 / S3 join once R2 or S2 has traded this period, and stay.
-            if self.show_piv && n > 0 && !is_range && !intraday && matches!(tf, "D" | "W" | "4h" | "1h") {
+            if self.show_piv && n > 0 && !is_range && !intraday && (matches!(tf, "D" | "W" | "4h" | "1h") || secs <= 1800) {
                 let (per, pextra) = match tf {
                     "D" => (Per::Month, 0),
                     "W" => (Per::Quarter, 2 * 86400), // weekly bars: same quarter split as the PQ lines
+                    _ if secs <= 1800 => (Per::Day, 0), // 30m and lower: today's pivots from the prior day's H / L / C
                     _ => (Per::Week, 0),
                 };
                 let gs = period_groups(&cs, &ds, per, anchor, pextra, utc);
