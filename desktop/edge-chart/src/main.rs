@@ -7402,7 +7402,10 @@ impl eframe::App for App {
                     let mut vtags: Vec<(f32, Color32, String)> = vec![];
                     let lx = x_of((cs.len() - 1) as f32);
                     // (std multiple, line colour, tag colour, tag)
-                    for (off, lc, tc, tag) in [(2.0f64, 0x801922u32, 0xc94b57u32, format!("{p} +2")), (-2.0, 0x1b5e20, 0x3f9a49, format!("{p} -2")), (0.0, 0x8a8f98, 0xb4b9c2, format!("{p} VWAP"))] {
+                    for (off, lc, tc, tag) in [(2.0f64, 0x801922u32, 0xc94b57u32, format!("{p} +2")), (-2.0, 0x1b5e20, 0x3f9a49, format!("{p} -2")), (0.0, 0x8a8f98, 0xb4b9c2, format!("{p} VWAP")), (1.0, 0xffffff, 0xffffff, format!("{p} +1")), (-1.0, 0xffffff, 0xffffff, format!("{p} -1"))] {
+                        if off.abs() == 1.0 && tf != "W" {
+                            continue; // the +/-1 white dotted pair is the quarterly VWAP only
+                        }
                         let lo = first_vis.saturating_sub(1).max(s0);
                         let hi = (last_vis + 1).min(cs.len() - 1);
                         let pos: Vec<Pos2> = if lo <= hi {
@@ -7416,7 +7419,11 @@ impl eframe::App for App {
                             vec![]
                         };
                         if pos.len() >= 2 {
-                            clip.add(egui::Shape::line(pos, Stroke::new(1.0, rgb(lc))));
+                            if off.abs() == 1.0 {
+                                dashed_by_x(&clip, &pos, x_of(0.0), 3.0, 3.0, Stroke::new(1.0, rgb(lc)));
+                            } else {
+                                clip.add(egui::Shape::line(pos, Stroke::new(1.0, rgb(lc))));
+                            }
                         }
                         if let Some(&(m, sd)) = vals.last() {
                             if !m.is_nan() {
