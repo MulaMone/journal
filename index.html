@@ -14780,10 +14780,18 @@ function chartTab(){
         if((tf==="1d"||tf==="1w"||tf==="4h")&&!entryPane) (function(){
           function rsiOn(){return tf==="4h"?rsi4On():showFvg;} var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
           function rsiGet(){var n=candles.length,fo=n>0&&candles[n-1].complete===false&&!(typeof cdChg!=="undefined"&&Date.now()-cdChg>600000),hold=rsiCfg().fm==="hide"&&fo,key=n+"|"+(n?candles[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?candles.slice(0,n-1):candles;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}rsiData.fo=fo&&!hold;return rsiData;} // "Forming bar" setting: hide leaves the forming candle out of the RSI, dash draws it dashed
+          // Visible candle indices from the visible TIME range, not the logical range: the logical index counts every point of the shared time scale (other series can add
+          // points before the first candle, e.g. on 4h), so it is offset from the candles[] index and the first few visible bars lost their RSI.
+          function rsiVis(){
+            var n=candles.length,vr=chart.timeScale().getVisibleRange();if(!n||!vr) return null;
+            var a=0,b=n,m;while(a<b){m=(a+b)>>1;if(candles[m].time<vr.from) a=m+1;else b=m;} // first bar at or after the left edge
+            var i0=Math.max(0,a-1);a=0;b=n;while(a<b){m=(a+b)>>1;if(candles[m].time<=vr.to) a=m+1;else b=m;} // a = bars at or before the right edge
+            return [i0,Math.min(n-1,a)];
+          }
           function rsiRange(){ // visible RSI range (always keeping 30 and 70 in view), shared by the lane painter and the pane's price scale
             var C=rsiCfg();if(C.sc==="fixed") return [0,100];
-            var n=candles.length,lr=chart.timeScale().getVisibleLogicalRange();if(!lr||!n) return [0,100];
-            var d=rsiGet(),i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i,lo=30,hi=70;
+            var n=candles.length,vv=rsiVis();if(!vv||!n) return [0,100];
+            var d=rsiGet(),i0=vv[0],i1=vv[1],i,lo=30,hi=70;
             for(i=i0;i<=i1;i++){if(d.r[i]!=null){if(d.r[i]<lo) lo=d.r[i];if(d.r[i]>hi) hi=d.r[i];}if(C.ma&&d.m[i]!=null){if(d.m[i]<lo) lo=d.m[i];if(d.m[i]>hi) hi=d.m[i];}}
             var pd=(hi-lo)*0.06;return [Math.max(0,lo-pd),Math.min(100,hi+pd)];
           }
@@ -14831,7 +14839,7 @@ function chartTab(){
           };
           chart.subscribeCrosshairMove(function(pm){ // hovered bar for the title values; the crosshair lines themselves are the library's, across both panes
             var nh=null;
-            if(rsiOn()&&entryH&&pm&&pm.point&&pm.logical!=null&&!window._xhairOff) nh=Math.max(0,Math.min(candles.length-1,Math.round(pm.logical)));
+            if(rsiOn()&&entryH&&pm&&pm.point&&pm.time!=null&&!window._xhairOff){var _a=0,_b=candles.length,_m;while(_a<_b){_m=(_a+_b)>>1;if(candles[_m].time<pm.time) _a=_m+1;else _b=_m;}nh=Math.max(0,Math.min(candles.length-1,_a));} // by time, like rsiVis
             if(nh!==rsiHov){rsiHov=nh;if(rsiRepaint) rsiRepaint();}
           });
           var rsiPrim={
@@ -14843,8 +14851,8 @@ function chartTab(){
                 try{
                   var x=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,eh=H,pT=0,pB=H,ts=chart.timeScale(),d=rsiGet(),C=rsiCfg(),P=RSI_PRE[C.p],n=candles.length;
                   if(eh<30||!n) return;
-                  var lr=ts.getVisibleLogicalRange();if(!lr) return;
-                  var i0=Math.max(0,Math.floor(lr.from)-1),i1=Math.min(n-1,Math.ceil(lr.to)+1),i;
+                  var vv=rsiVis();if(!vv) return;
+                  var i0=vv[0],i1=vv[1],i;
                   var rg=rsiRange(),lo=rg[0],hi=rg[1];
                   rsiMap={pT:pT,eh:eh,lo:lo,hi:hi};
                   var Yr=function(v){return pT+8+(hi-v)/(hi-lo)*(eh-16);};
