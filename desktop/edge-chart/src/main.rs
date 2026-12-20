@@ -1624,10 +1624,26 @@ struct Ray {
     g: Option<f64>,
     gt: Option<i64>,
 }
-fn ray_gap(r: &Ray, cur: f64) -> f64 {
-    match r.g {
-        Some(g) if r.gt == Some(r.t) => g,
-        _ => cur,
+/// The gap a ray is drawn with on a CFD chart: the trading day's gap (`cur`), not the one the ray was placed with, so a ray stays on the real futures price.
+fn ray_gap(_r: &Ray, cur: f64) -> f64 {
+    cur
+}
+/// The gap rays use is fixed for a whole trading day (it rolls at 17:00 ET, when the futures take their break), so a line never moves while you trade.
+const GAP_STEP: f64 = 60.0; // a reading this far from the stored gap is a futures contract switch (a roll) and replaces it at once
+fn gap_day(ms: i64) -> i64 {
+    let t = ms / 1000;
+    (t + off(t) - 17 * 3600).div_euclid(86400)
+}
+/// May a new reading replace the stored gap? The first one, the first of a new trading day, or a contract switch.
+fn gap_accept(old: Option<&(f64, i64, String)>, v: f64, now: i64) -> bool {
+    old.map_or(true, |o| gap_day(o.1) != gap_day(now) || (o.0 - v).abs() > GAP_STEP)
+}
+/// Does reading `x` replace `o` when two copies meet? Same trading day and no contract switch: the day's first reading stays (every window ends on one value); else the newer one.
+fn gap_newer(o: &(f64, i64, String), x: &(f64, i64, String)) -> bool {
+    if gap_day(o.1) == gap_day(x.1) && (o.0 - x.0).abs() <= GAP_STEP {
+        x.1 < o.1
+    } else {
+        x.1 > o.1
     }
 }
 /// The ray's price on this kind of chart.
@@ -1818,7 +1834,7 @@ fn ray_merge(a: &RayDb, b: &RayDb) -> RayDb {
     }
     let mut bas = a.bas.clone();
     for (k, v) in &b.bas {
-        if bas.get(k).map_or(true, |o| o.1 < v.1) {
+        if bas.get(k).map_or(true, |o| gap_newer(o, v)) {
             bas.insert(k.clone(), v.clone());
         }
     }
@@ -1941,6 +1957,7 @@ fn ray_http(mut st: std::net::TcpStream) {
 /// Whenever NinjaTrader is feeding a symbol, measure CFD minus futures (same minute, last 1m close of each) and keep it in the ray file, so the
 /// CFD charts (here and on the web) can shift rays onto the CFD price. Runs in the background whatever view is open; follows the roll by itself.
 fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
+    let mut samples: HashMap<String, Vec<(i64, f64)>> = HashMap::new(); // the last day of closed-minute gaps per symbol: the day's gap is their middle value, not one thin print
     loop {
         std::thread::sleep(Duration::from_secs(10));
         for (sym, inst) in SYMS.iter() {
@@ -1964,10 +1981,24 @@ fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
             if !gap.is_finite() || gap.abs() > 2000.0 {
                 continue;
             }
+            let sm = samples.entry(sym.to_string()).or_default();
+            if sm.last().map_or(true, |x| x.0 != nt_t) {
+                sm.push((nt_t, gap));
+            }
+            sm.retain(|x| nt_t - x.0 <= 86400);
             let old = ray_read().bas.get(*sym).cloned();
-            if old.map_or(true, |o| (o.0 - gap).abs() > 2.0 && now_ms() - o.1 > 60_000) {
+            // a contract switch: the last three minutes all sit far from the stored gap (one odd print never counts)
+            let step = old.as_ref().map_or(false, |o| sm.len() >= 3 && sm[sm.len() - 3..].iter().all(|x| (o.0 - x.1).abs() > GAP_STEP));
+            if step {
+                let keep = sm.len() - 3;
+                sm.drain(..keep);
+            }
+            if gap_accept(old.as_ref(), gap, now_ms()) && (step || old.as_ref().map_or(true, |o| (o.0 - gap).abs() <= GAP_STEP)) {
+                let mut v: Vec<f64> = sm.iter().map(|x| x.1).collect();
+                v.sort_by(|a, b| a.total_cmp(b));
+                let val = if v.len() >= 20 { v[v.len() / 2] } else { gap };
                 let mut d = RayDb::default();
-                d.bas.insert(sym.to_string(), (gap, now_ms(), "nt".to_string()));
+                d.bas.insert(sym.to_string(), (val, now_ms(), "nt".to_string()));
                 ray_commit(&d);
             }
         }

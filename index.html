@@ -4024,10 +4024,24 @@ function raySetList(sym,list){
 function rayTomb(id){var d=ls("chart_rays_del",[]);if(!Array.isArray(d))d=[];d.push(id);try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(d.slice(-300)));}catch(e){_dbg(e);}}
 // Rays are stored on FUTURES prices. A CFD chart adds the futures->CFD gap: RAYBAS {SYM:{v,u}} (v = CFD minus futures, u = ms measured), newest wins.
 // The native GPU chart measures it live (NinjaTrader and CFD feeds side by side) and it travels with the rays.
-function rayBasAll(){var o=ls("chart_rays_bas",{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};}
+var _rbRaw=null,_rbVal={};
+function rayBasAll(){ // read every frame for every ray, so parse the stored text only when it changed
+  var raw=null;try{raw=localStorage.getItem("edge_chart_rays_bas");}catch(e){window._dbg&&_dbg(e);}
+  if(raw===_rbRaw) return _rbVal;
+  var o=ls("chart_rays_bas",{});_rbVal=o&&typeof o==="object"&&!Array.isArray(o)?o:{};_rbRaw=raw;return _rbVal;
+}
+// The gap rays use is fixed for a whole trading day (it rolls at 17:00 ET, when the futures take their break) so a line never moves while you trade. It is replaced
+// by the first new reading of a new trading day, or at once when a reading is more than RAY_GAP_STEP away from it (the futures contract changed at a roll).
+var RAY_GAP_STEP=60;
+function rayDayKey(ms){var o=0;try{o=etOffsetHoursAt(ms);}catch(e){window._dbg&&_dbg(e);}return Math.floor((ms/1000-o*3600-17*3600)/86400);}
+function rayBasOK(old,v,now){return !old||typeof old.v!=="number"||rayDayKey(old.u||0)!==rayDayKey(now)||Math.abs(old.v-v)>RAY_GAP_STEP;}
+function rayBasNewer(o,x){ // does reading x replace o? Same trading day and no contract switch: the day's first reading stays (every device ends up on one value); else the newer one
+  if(rayDayKey(o.u||0)===rayDayKey(x.u||0)&&Math.abs(o.v-x.v)<=RAY_GAP_STEP) return (x.u||0)<(o.u||0);
+  return (x.u||0)>(o.u||0);
+}
 // A ray keeps the exact price of the chart it was last placed on: c = CFD price (set only when placed on a CFD chart), else p = futures price.
 // g = the gap on its own anchor candle, valid while gt == t (measured by the native GPU chart). Until then the latest gap stands in.
-function rayGap(r,sym){if(r.gt===r.t&&typeof r.g==="number")return r.g;var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;}
+function rayGap(r,sym){var b=rayBasAll()[sym];return b&&typeof b.v==="number"?b.v:0;} // the trading day's gap, not the one the ray was placed with
 function rayShown(r,sym,cfd){var own=typeof r.c==="number";return cfd?(own?r.c:r.p+rayGap(r,sym)):(own?r.c-rayGap(r,sym):r.p);}
 function raySet(r,sym,cfd,v,gn){ // place the ray at price v of this chart (set r.t first)
   if(r.gt!==r.t) r.gt=0; // 0 = waiting for the gap of its candle
@@ -4039,7 +4053,7 @@ function raySet(r,sym,cfd,v,gn){ // place the ray at price v of this chart (set 
     if(gv!=null){r.g=+gv.toFixed(2);r.gt=r.t;}
   }
 }
-function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v)||(x.s==="web"&&(x.u||0)<1796212000000))return; /* drops the wrong gap the first web estimate saved on 2 Dec 2026 */if(!out[k]||(x.u||0)>(out[k].u||0))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
+function rayBasMerge(a,b){var out={};[a,b].forEach(function(m){Object.keys(m||{}).forEach(function(k){var x=m[k];if(!x||typeof x.v!=="number"||!isFinite(x.v)||(x.s==="web"&&(x.u||0)<1796212000000))return; /* drops the wrong gap the first web estimate saved on 2 Dec 2026 */if(!out[k]||rayBasNewer(out[k],x))out[k]={v:x.v,u:x.u||0,s:x.s||"nt"};});});return out;}
 // Keeps the gap fresh with NinjaTrader closed: the server-side 400R bars (CME delayed quote) are futures prices with a time, OANDA's 1m candles are the CFD. For each possible
 // quote delay d (the stored time minus d is when the price really printed) take CFD(t-d)-price over all recent bars; the right delay is the one where that difference is steadiest,
 // and the gap is its mean. NinjaTrader's exact reading (source "nt") is left alone for 30 min after it was taken.
@@ -4052,11 +4066,18 @@ function rayBasFit(F,C){ // F [[t,price]] closed-bar closes, C [[minuteStart,ope
     if(!best||mad<best.mad)best={v:med,d:d,mad:mad,n:a.length};}
   return best&&best.mad<=6?best:null;
 }
+// A contract switch shows as a jump in (CFD - futures) between neighbouring closed bars; keep only the bars after the last jump, so the fit never mixes two contracts.
+function rayBasCut(F,C){
+  if(F.length<2||!C.length) return F;
+  function at(x){var lo=0,hi=C.length-1;if(x<C[0][0]||x>C[hi][0]+60)return null;while(lo<hi){var m=(lo+hi+1)>>1;if(C[m][0]<=x)lo=m;else hi=m-1;}return C[lo][2];}
+  var prev=null,cut=0;
+  F.forEach(function(q,i){var y=at(q[0]);if(y==null)return;var d=y-q[1];if(prev!=null&&Math.abs(d-prev)>RAY_GAP_STEP*1.5) cut=i;prev=d;});
+  return cut?F.slice(cut):F;
+}
 var _rayBasBusy=false;
 function rayBasMeasure(){
   if(_rayBasBusy||document.hidden||navigator.onLine===false)return;
   var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk)return;
-  var cur=rayBasAll().NQ;if(cur&&cur.s==="nt"&&Date.now()-cur.u<1800000)return;
   _rayBasBusy=true;
   var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
   Promise.all([
@@ -4065,8 +4086,10 @@ function rayBasMeasure(){
   ]).then(function(a){
     var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
     var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
-    var f=rayBasFit(F,C);if(!f)return;
-    var m=rayBasAll();m.NQ={v:+f.v.toFixed(2),u:Date.now(),s:"web"}; // CFD minus futures
+    var f=rayBasFit(rayBasCut(F,C),C);if(!f)return;
+    var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
+    if(!rayBasOK(m.NQ,f.v,now)) return; // today's gap is already fixed
+    m.NQ={v:+f.v.toFixed(2),u:now,s:"web"}; // CFD minus futures
     if(rayBasSave(m)){rayNotify();rayCloudSoon();}
   }).catch(_dbg).then(function(){_rayBasBusy=false;});
 }
