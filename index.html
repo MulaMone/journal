@@ -14675,7 +14675,7 @@ function chartTab(){
                     var badgeW=0;
                     if(yestBadge){ // reserve the top-left corner for the badge so session labels step around it
                       ctx.font="bold 13px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
-                      rows[0]=[[8,8+badgeW]];rows[1]=[[8,8+badgeW]];
+                      var bx=paneW-badgeW-8;rows[0]=[[bx,bx+badgeW]];rows[1]=[[bx,bx+badgeW]];
                       ctx.font="9px 'Courier New',monospace";
                     }
                     vis.forEach(function(v){
@@ -14733,9 +14733,9 @@ function chartTab(){
                     if(yestBadge){
                       ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";
                       ctx.globalAlpha=1;
-                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(8,2,badgeW,21);
-                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(8.5,2.5,badgeW-1,20);
-                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,15,6);
+                      ctx.fillStyle=yestBadge.col+"18";var bx2=paneW-badgeW-8;ctx.fillRect(bx2,2,badgeW,21);
+                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(bx2+0.5,2.5,badgeW-1,20);
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,bx2+7,6);
                     }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;

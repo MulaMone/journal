@@ -6452,7 +6452,7 @@ impl eframe::App for App {
                 None
             };
             if let Some((_, _, bw)) = &yest_badge {
-                let x0 = plot.left() + 8.0; // reserve the top-left corner (two rows) so session labels step around the badge
+                let x0 = plot.right() - *bw - 8.0; // reserve the top-right corner (two rows): the top-left holds the PIV / PW / FVG buttons
                 rows.push(vec![(x0, x0 + *bw)]);
                 rows.push(vec![(x0, x0 + *bw)]);
             }
@@ -6565,7 +6565,7 @@ impl eframe::App for App {
                 }
             }
             if let Some((txt, col, bw)) = &yest_badge {
-                let r = Rect::from_min_size(Pos2::new(plot.left() + 8.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
+                let r = Rect::from_min_size(Pos2::new(plot.right() - *bw - 8.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
                 clip.rect_filled(r, 0.0, hexc(*col, 0.09));
                 clip.rect_stroke(r, 0.0, Stroke::new(1.0, rgb(*col)), egui::StrokeKind::Inside);
                 clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, txt, FontId::monospace(13.0), rgb(*col));
