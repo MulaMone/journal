@@ -5588,7 +5588,7 @@ impl eframe::App for App {
                     }
                 }
                 if (self.tf == "D" || self.tf == "8h") && !self.intraday && self.shared.lock().unwrap().vol_seen {
-                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly and quarterly VWAP (from the latest MONTH / QUARTER line)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line)" }).clicked() {
+                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly, quarterly and weekly VWAP (from the latest MONTH / QUARTER line, weekly from Sunday 18:00 ET)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line)" }).clicked() {
                         self.show_vwap_d = !self.show_vwap_d;
                     }
                 }
@@ -7382,41 +7382,47 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ Daily: monthly VWAP (VWAP button). Weekly: quarterly VWAP (with the RSI = FVG button). 8h: both (VWAP button). Any symbol with volume. ═════════
+            // ═════════ Daily: monthly VWAP (VWAP button). Weekly: quarterly VWAP (with the RSI = FVG button). 8h: monthly, quarterly and weekly (VWAP button). Any symbol with volume. ═════════
             // +/-2 std bands (W / 8h quarterly also +/-1 white dotted), current month / quarter only. The anchor follows the MONTH / QUARTER separator lines (same grouping as above).
             let has_vol = cs.iter().rev().take(30).any(|c| c.v > 0.0);
             self.shared.lock().unwrap().vol_seen = has_vol;
             if has_vol && !is_range && (((tf == "D" || tf == "8h") && self.show_vwap_d && !intraday) || (tf == "W" && rsi_on)) {
-                // (quarter?, mid colour, mid tag colour, dotted +/-2, white +/-1)
-                let mut sets: Vec<(bool, u32, u32, bool, bool)> = vec![];
+                // (period: 0 month / 1 quarter / 2 week (8h only, blue), mid colour, mid tag colour, dotted +/-2, white +/-1)
+                let mut sets: Vec<(u8, u32, u32, bool, bool)> = vec![];
                 if tf == "D" {
-                    sets.push((false, 0x8a8f98, 0xb4b9c2, false, false));
+                    sets.push((0, 0x8a8f98, 0xb4b9c2, false, false));
                 } else if tf == "W" {
-                    sets.push((true, 0x8a8f98, 0xb4b9c2, false, true));
+                    sets.push((1, 0x8a8f98, 0xb4b9c2, false, true));
                 } else {
-                    sets.push((false, 0x00e5ff, 0x00e5ff, false, false));
-                    sets.push((true, 0x8a8f98, 0xb4b9c2, true, true));
+                    sets.push((0, 0x00e5ff, 0x00e5ff, false, false));
+                    sets.push((1, 0x8a8f98, 0xb4b9c2, true, true));
+                    sets.push((2, 0x2f7bff, 0x2f7bff, true, false));
                 }
                 let lx = x_of((cs.len() - 1) as f32);
                 let mut vtags: Vec<(f32, Color32, String)> = vec![];
-                for (quarter, midc, midtc, dot2, one) in sets {
+                for (period, midc, midtc, dot2, one) in sets {
                     let key = |c: &Candle| -> i64 {
                         if tf == "W" {
                             let (y, m, _) = ymd(gt(c, utc) + anchor + 2 * 86400);
                             y * 4 + m / 3
+                        } else if period == 2 {
+                            // weekly (8h chart): Sunday 18:00 ET anchor, same as the intraday weekly VWAP (BTC: UTC weeks)
+                            ((gt(c, utc) + anchor).div_euclid(86400) - 4).div_euclid(7)
                         } else {
                             let (y, m, _) = ymd(gt(c, utc) + anchor);
-                            if quarter { y * 4 + m / 3 } else { y * 12 + m }
+                            if period == 1 { y * 4 + m / 3 } else { y * 12 + m }
                         }
                     };
                     let (s0, vals) = vwap_period_by(&cs, &key);
                     if vals.len() < 2 {
                         continue;
                     }
-                    let p = if quarter { "Q" } else { "M" };
+                    let p = match period { 1 => "Q", 2 => "W", _ => "M" };
+                    // the weekly bands are blue (the monthly / quarterly ones red / green)
+                    let (up_lc, up_tc, lo_lc, lo_tc) = if period == 2 { (0x2f7bff, 0x5b95ff, 0x2f7bff, 0x5b95ff) } else { (0x801922, 0xc94b57, 0x1b5e20, 0x3f9a49) };
                     let mut rows: Vec<(f64, u32, u32, String, bool)> = vec![
-                        (2.0, 0x801922, 0xc94b57, format!("{p} +2"), dot2),
-                        (-2.0, 0x1b5e20, 0x3f9a49, format!("{p} -2"), dot2),
+                        (2.0, up_lc, up_tc, format!("{p} +2"), dot2),
+                        (-2.0, lo_lc, lo_tc, format!("{p} -2"), dot2),
                         (0.0, midc, midtc, format!("{p} VWAP"), false),
                     ];
                     if one {
@@ -7723,8 +7729,11 @@ impl eframe::App for App {
             let mkt_closed = {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                 let l = &cs[n - 1];
-                if self.px_seen.0 != self.sym || self.px_seen.1 != self.tf {
-                    // just switched: stale until the price actually moves
+                if self.px_seen.0 == self.sym && self.px_seen.1 != self.tf {
+                    // timeframe switch on the same symbol: the price clock carries over, so the live RSI dot / bar timers stay on at once
+                    self.px_seen = (self.sym.clone(), self.tf.clone(), n, l.c, l.h, l.l, self.px_seen.6);
+                } else if self.px_seen.0 != self.sym || self.px_seen.1 != self.tf {
+                    // just switched symbol: stale until the price actually moves
                     let old = std::time::Instant::now().checked_sub(Duration::from_secs(660)).unwrap_or_else(std::time::Instant::now);
                     self.px_seen = (self.sym.clone(), self.tf.clone(), n, l.c, l.h, l.l, old);
                 } else if (self.px_seen.3, self.px_seen.4, self.px_seen.5) != (l.c, l.h, l.l) || (self.px_seen.2 != n) {
