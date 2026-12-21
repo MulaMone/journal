@@ -15895,8 +15895,9 @@ function expiryEvents(sym){
       //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FRG closed above the prior day's high ·
       //  "inside" = the day's whole range sat inside the prior day's range. INSIDE alone = inside day that did not flip color.
       //  30m chart: label at the top of every finished day. Intraday mode: boxed "YEST:" badge for the day before the latest candle.
-      //  Skipped for BTC (UTC days), a day still trading gets no label until its session has closed.
-      if(!eodOnly&&sym!=="BTC"&&sym!=="US10Y"&&candles.length&&(tf==="30m"||intraday)) (function(){
+      //  BTC uses UTC days. A day still trading gets no label until its session has closed.
+      if(!eodOnly&&sym!=="US10Y"&&candles.length&&(tf==="30m"||intraday)) (function(){
+        function dkOf(d){return sym==="BTC"?Math.floor(d.u/86400):Math.floor((d.t+anchorShift)/86400);} // BTC groups on UTC days
         var SIG_RED="#ff4444",SIG_GRN="#00b862",SIG_BLU="#8ab4ff";
         function sigClass(cu,pv){
           var inside=cu.h<=pv.h&&cu.l>=pv.l,k=null,brk=null;
@@ -15921,7 +15922,7 @@ function expiryEvents(sym){
             var m=c&&c.mid;if(!m) return;
             var pu=Math.floor(new Date(c.time).getTime()/1000),o=parseFloat(m.o),h=parseFloat(m.h),l=parseFloat(m.l),cl=parseFloat(m.c);
             if(!isFinite(pu)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(cl)) return;
-            ds.push({t:pu-etOff(pu),o:o,h:h,l:l,c:cl,done:c.complete!==false});
+            ds.push({u:pu,t:pu-etOff(pu),o:o,h:h,l:l,c:cl,done:c.complete!==false});
           });
           if(ds.length<3||!candles.length) return;
           if(tf==="30m"){
@@ -15929,7 +15930,7 @@ function expiryEvents(sym){
             for(var i=1;i<ds.length;i++){
               if(!ds[i].done) continue; // still trading: no label until the session has closed
               var r=sigClass(ds[i],ds[i-1]);
-              if(r) byKey[Math.floor((ds[i].t+anchorShift)/86400)]=r;
+              if(r) byKey[dkOf(ds[i])]=r;
             }
             var cur=null,out=[];
             candles.forEach(function(c){
@@ -15942,7 +15943,7 @@ function expiryEvents(sym){
           if(intraday||tf==="30m"){
             var curT=candles[candles.length-1].time,di=ds.length-1;
             while(di>0&&ds[di].t>curT) di--;
-            if(di>=2&&Math.floor((ds[di].t+anchorShift)/86400)===Math.floor(dayT(candles[candles.length-1])/86400)){
+            if(di>=2&&dkOf(ds[di])===Math.floor(dayT(candles[candles.length-1])/86400)){
               var yr=sigClass(ds[di-1],ds[di-2]);
               if(yr){
                 var yp=sigParts(yr);

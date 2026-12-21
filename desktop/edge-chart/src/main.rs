@@ -6428,8 +6428,8 @@ impl eframe::App for App {
             // top-of-plot label rows: the session labels (WEEK / MONTH ...), the FRD / FRG / INSIDE day labels and the YEST badge all share them, so nothing overlaps
             let mut rows: Vec<Vec<(f32, f32)>> = vec![];
             // Intraday: a boxed badge top-left telling what YESTERDAY was (FRD / FRG / INSIDE), from the daily candle before the one holding the newest chart candle.
-            // Skipped for BTC (UTC days) and when the daily series is stale (no bar for the newest candle's day).
-            let yest_badge: Option<(String, u32, f32)> = if (intraday || tf == "30m") && !utc && n > 0 && ds.len() >= 3 {
+            // Uses UTC days for BTC. Skipped when the daily series is stale (no bar for the newest candle's day).
+            let yest_badge: Option<(String, u32, f32)> = if (intraday || tf == "30m") && n > 0 && ds.len() >= 3 {
                 let cur_e = gt(&cs[n - 1], utc);
                 let mut di = ds.len() - 1;
                 while di > 0 && gt(&ds[di], utc) > cur_e {
@@ -6511,8 +6511,8 @@ impl eframe::App for App {
                 }
             }
             // 30m: FRD / FRG / INSIDE at the top of every finished day (plain text, no tint). Line 1 = the day type, line 2 = "inside" / "broke low" / "broke high".
-            // Built from the daily candles; a day still trading has no finished daily candle, so it gets no label until its session has closed. Not for BTC (UTC days).
-            if tf == "30m" && !utc && !dg.is_empty() && ds.len() >= 3 {
+            // Built from the daily candles; a day still trading has no finished daily candle, so it gets no label until its session has closed.
+            if tf == "30m" && !dg.is_empty() && ds.len() >= 3 {
                 let mut by_key: HashMap<i64, SigDay> = HashMap::new();
                 for i in 1..ds.len() {
                     if !ds[i].done {
