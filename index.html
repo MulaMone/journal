@@ -14674,7 +14674,7 @@ function chartTab(){
                     var rows=[];
                     var badgeW=0;
                     if(yestBadge){ // reserve the top-left corner for the badge so session labels step around it
-                      ctx.font="bold 11px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
+                      ctx.font="bold 13px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
                       rows[0]=[[8,8+badgeW]];rows[1]=[[8,8+badgeW]];
                       ctx.font="9px 'Courier New',monospace";
                     }
@@ -14711,10 +14711,10 @@ function chartTab(){
                         sx1+=sbs;
                         if(sx1<0||sx0>paneW) return;
                         var lx=Math.max(sx0,0)+4,span=sx1-lx;
-                        ctx.font="bold 10px 'Courier New',monospace";var w1=ctx.measureText(s.l1.txt).width;
+                        ctx.font="bold 13px 'Courier New',monospace";var w1=ctx.measureText(s.l1.txt).width;
                         if(span<w1) return; // too squeezed to read
                         var w2=0;
-                        if(s.l2){ctx.font="8px 'Courier New',monospace";w2=ctx.measureText(s.l2.txt).width;if(span<w2) w2=0;}
+                        if(s.l2){ctx.font="11px 'Courier New',monospace";w2=ctx.measureText(s.l2.txt).width;if(span<w2) w2=0;}
                         var wmax=Math.max(w1,w2),need=w2?2:1,sn=0;
                         for(;;sn++){
                           var okRow=true;
@@ -14725,17 +14725,17 @@ function chartTab(){
                         }
                         for(var rr2=0;rr2<need;rr2++) (rows[sn+rr2]=rows[sn+rr2]||[]).push([lx,lx+wmax]);
                         ctx.textBaseline="top";
-                        ctx.font="bold 10px 'Courier New',monospace";ctx.fillStyle=s.l1.col;ctx.fillText(s.l1.txt,lx,2+sn*12);
-                        if(w2){ctx.font="8px 'Courier New',monospace";ctx.fillStyle=s.l2.col;ctx.fillText(s.l2.txt,lx,2+(sn+1)*12+1);}
+                        ctx.font="bold 13px 'Courier New',monospace";ctx.fillStyle=s.l1.col;ctx.fillText(s.l1.txt,lx,2+sn*12);
+                        if(w2){ctx.font="11px 'Courier New',monospace";ctx.fillStyle=s.l2.col;ctx.fillText(s.l2.txt,lx,2+(sn+1)*12+2);}
                       });
                     }
                     // Intraday: boxed badge top-left telling what YESTERDAY was (FRD / FRG / INSIDE)
                     if(yestBadge){
-                      ctx.font="bold 11px 'Courier New',monospace";ctx.textBaseline="top";
+                      ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";
                       ctx.globalAlpha=1;
-                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(8,2,badgeW,17);
-                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(8.5,2.5,badgeW-1,16);
-                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,15,5);
+                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(8,2,badgeW,21);
+                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(8.5,2.5,badgeW-1,20);
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,15,6);
                     }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
@@ -15939,10 +15939,10 @@ function expiryEvents(sym){
             });
             sigLabels=out;
           }
-          if(intraday){
+          if(intraday||tf==="30m"){
             var curT=candles[candles.length-1].time,di=ds.length-1;
             while(di>0&&ds[di].t>curT) di--;
-            if(di>=2){
+            if(di>=2&&Math.floor((ds[di].t+anchorShift)/86400)===Math.floor(dayT(candles[candles.length-1])/86400)){
               var yr=sigClass(ds[di-1],ds[di-2]);
               if(yr){
                 var yp=sigParts(yr);

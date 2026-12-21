@@ -3399,6 +3399,58 @@ fn intraday_levels(ds: &[Candle], cur_e: i64, anchor: i64, utc: bool) -> Vec<Lv>
     lv
 }
 
+/// FRD / FRG / INSIDE for one session day (`cu`) against the day before it (`pv`):
+///  FRD = red candle (close < open) after a green day · FRG = green candle (close > open) after a red day (a doji, or the same colour as the day before, is neither).
+///  `brk`: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FRG closed above the prior day's high.
+///  `inside`: the day's whole range sat inside the prior day's range. INSIDE alone = an inside day that did not flip colour.
+/// Same rule as the web chart (30m day labels + the intraday "YEST:" badge).
+#[derive(Clone, Copy)]
+struct SigDay {
+    k: Option<&'static str>,
+    inside: bool,
+    brk: Option<&'static str>,
+}
+fn sig_class(cu: &Candle, pv: &Candle) -> Option<SigDay> {
+    let inside = cu.h <= pv.h && cu.l >= pv.l;
+    let (mut k, mut brk) = (None, None);
+    if cu.c < cu.o && pv.c > pv.o {
+        k = Some("FRD");
+        if cu.c < pv.l {
+            brk = Some("broke low");
+        }
+    } else if cu.c > cu.o && pv.c < pv.o {
+        k = Some("FRG");
+        if cu.c > pv.h {
+            brk = Some("broke high");
+        }
+    }
+    if k.is_none() && !inside {
+        return None;
+    }
+    Some(SigDay { k, inside, brk })
+}
+const SIG_RED: u32 = 0xff4444;
+const SIG_GRN: u32 = 0x00b862;
+const SIG_BLU: u32 = 0x8ab4ff;
+/// Text + colour of the two label lines: line 1 = FRD / FRG / INSIDE, line 2 = "inside" / "broke low" / "broke high" (or none).
+fn sig_parts(r: &SigDay) -> ((&'static str, u32), Option<(&'static str, u32)>) {
+    let kc = match r.k {
+        Some("FRD") => SIG_RED,
+        Some("FRG") => SIG_GRN,
+        _ => SIG_BLU,
+    };
+    let l1 = (r.k.unwrap_or("INSIDE"), kc);
+    let mut l2 = None;
+    if r.k.is_some() {
+        if r.inside {
+            l2 = Some(("inside", SIG_BLU));
+        } else if let Some(b) = r.brk {
+            l2 = Some((b, kc));
+        }
+    }
+    (l1, l2)
+}
+
 struct Group {
     i0: usize,
     i1: usize,
@@ -6373,6 +6425,37 @@ impl eframe::App for App {
                     }
                 }
             }
+            // top-of-plot label rows: the session labels (WEEK / MONTH ...), the FRD / FRG / INSIDE day labels and the YEST badge all share them, so nothing overlaps
+            let mut rows: Vec<Vec<(f32, f32)>> = vec![];
+            // Intraday: a boxed badge top-left telling what YESTERDAY was (FRD / FRG / INSIDE), from the daily candle before the one holding the newest chart candle.
+            // Skipped for BTC (UTC days) and when the daily series is stale (no bar for the newest candle's day).
+            let yest_badge: Option<(String, u32, f32)> = if (intraday || tf == "30m") && !utc && n > 0 && ds.len() >= 3 {
+                let cur_e = gt(&cs[n - 1], utc);
+                let mut di = ds.len() - 1;
+                while di > 0 && gt(&ds[di], utc) > cur_e {
+                    di -= 1;
+                }
+                if di >= 2 && key_of(Per::Day, cur_e, anchor) == key_of(Per::Day, gt(&ds[di], utc), anchor) {
+                    sig_class(&ds[di - 1], &ds[di - 2]).map(|r| {
+                        let (l1, l2) = sig_parts(&r);
+                        let txt = match l2 {
+                            Some(t2) => format!("YEST: {} \u{b7} {}", l1.0, t2.0),
+                            None => format!("YEST: {}", l1.0),
+                        };
+                        let bw = text_w(&painter, &txt, &FontId::monospace(13.0)) + 14.0;
+                        (txt, l1.1, bw)
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some((_, _, bw)) = &yest_badge {
+                let x0 = plot.left() + 8.0; // reserve the top-left corner (two rows) so session labels step around the badge
+                rows.push(vec![(x0, x0 + *bw)]);
+                rows.push(vec![(x0, x0 + *bw)]);
+            }
             // vertical lines + labels
             {
                 let vis_marks: Vec<(f32, &str, u32)> = marks
@@ -6386,7 +6469,6 @@ impl eframe::App for App {
                     dash_v(&clip, *x, plot.top(), plot.bottom(), 4.0, 4.0, Stroke::new(hair, hexc(*c, if *l == "ETH" { 0.3 } else { 0.6 })));
                 }
                 let obst: Vec<f32> = vis_marks.iter().filter(|m| m.1 != "ETH").map(|m| m.0).collect();
-                let mut rows: Vec<Vec<(f32, f32)>> = vec![];
                 for (x, l, c) in vis_marks.iter().filter(|m| m.1 != "ETH") {
                     let mut pick: Option<(String, f32, f32)> = None;
                     for txt in [l.to_string(), l.chars().next().unwrap().to_string()] {
@@ -6427,6 +6509,66 @@ impl eframe::App for App {
                     }
                     clip.text(Pos2::new(x0.max(plot.left()) + 4.0, plot.bottom() - 3.0), Align2::LEFT_BOTTOM, name, tiny.clone(), hexc(0xffb020, 0.85));
                 }
+            }
+            // 30m: FRD / FRG / INSIDE at the top of every finished day (plain text, no tint). Line 1 = the day type, line 2 = "inside" / "broke low" / "broke high".
+            // Built from the daily candles; a day still trading has no finished daily candle, so it gets no label until its session has closed. Not for BTC (UTC days).
+            if tf == "30m" && !utc && !dg.is_empty() && ds.len() >= 3 {
+                let mut by_key: HashMap<i64, SigDay> = HashMap::new();
+                for i in 1..ds.len() {
+                    if !ds[i].done {
+                        continue;
+                    }
+                    if let Some(r) = sig_class(&ds[i], &ds[i - 1]) {
+                        by_key.insert(key_of(Per::Day, gt(&ds[i], utc), anchor), r);
+                    }
+                }
+                let f8 = FontId::monospace(11.0);
+                let sigf = FontId::monospace(13.0);
+                for g in dg.iter() {
+                    let Some(r) = by_key.get(&g.2) else { continue };
+                    let (l1, l2) = sig_parts(r);
+                    let (x0, x1) = (x_of(g.0 as f32), x_of(g.1 as f32) + sp);
+                    if x1 < plot.left() || x0 > plot.right() {
+                        continue;
+                    }
+                    let lx = x0.max(plot.left()) + 4.0;
+                    let span = x1 - lx;
+                    let w1 = text_w(&painter, l1.0, &sigf);
+                    if span < w1 {
+                        continue; // too squeezed to read
+                    }
+                    let mut w2 = 0.0f32;
+                    if let Some(t2) = l2 {
+                        let w = text_w(&painter, t2.0, &f8);
+                        if span >= w {
+                            w2 = w;
+                        }
+                    }
+                    let wmax = w1.max(w2);
+                    let need = if w2 > 0.0 { 2 } else { 1 };
+                    let mut sn = 0usize;
+                    while (0..need).any(|k| rows.get(sn + k).map_or(false, |row| row.iter().any(|s| lx < s.1 + 3.0 && lx + wmax > s.0 - 3.0))) {
+                        sn += 1;
+                    }
+                    for k in 0..need {
+                        while rows.len() <= sn + k {
+                            rows.push(vec![]);
+                        }
+                        rows[sn + k].push((lx, lx + wmax));
+                    }
+                    clip.text(Pos2::new(lx, plot.top() + 2.0 + sn as f32 * 12.0), Align2::LEFT_TOP, l1.0, sigf.clone(), rgb(l1.1));
+                    if w2 > 0.0 {
+                        if let Some(t2) = l2 {
+                            clip.text(Pos2::new(lx, plot.top() + 2.0 + (sn + 1) as f32 * 12.0 + 2.0), Align2::LEFT_TOP, t2.0, f8.clone(), rgb(t2.1));
+                        }
+                    }
+                }
+            }
+            if let Some((txt, col, bw)) = &yest_badge {
+                let r = Rect::from_min_size(Pos2::new(plot.left() + 8.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
+                clip.rect_filled(r, 0.0, hexc(*col, 0.09));
+                clip.rect_stroke(r, 0.0, Stroke::new(1.0, rgb(*col)), egui::StrokeKind::Inside);
+                clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, txt, FontId::monospace(13.0), rgb(*col));
             }
 
             // ═════════ RTH shading (<=30m) ═════════
