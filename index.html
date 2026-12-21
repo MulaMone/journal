@@ -14611,6 +14611,8 @@ function chartTab(){
       // shaded + labelled WED, collapsing to W when zoomed out.
       // The Wednesday that is still being traded is NOT shaded until its session closes (it keeps its plain day label).
       var wedBands=[],liveWedT0=null;
+      // FRD / FRG / INSIDE day labels (30m chart) and the intraday "YEST:" badge. Filled in later, once the shared daily candles are in.
+      var sigLabels=[],yestBadge=null;
       if(tf==="30m"){
         var lastWk=null,curW=null,nowDk=Math.floor(dayT(candles[candles.length-1])/86400);
         candles.forEach(function(c){
@@ -14670,6 +14672,12 @@ function chartTab(){
                     ctx.globalAlpha=1;
                     ctx.font="9px 'Courier New',monospace";ctx.textBaseline="top";
                     var rows=[];
+                    var badgeW=0;
+                    if(yestBadge){ // reserve the top-left corner for the badge so session labels step around it
+                      ctx.font="bold 11px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
+                      rows[0]=[[8,8+badgeW]];rows[1]=[[8,8+badgeW]];
+                      ctx.font="9px 'Courier New',monospace";
+                    }
                     vis.forEach(function(v){
                       var m=v.m,x=v.x;
                       if(m.label==="ETH") return; // ETH is line-only, no text label
@@ -14693,6 +14701,42 @@ function chartTab(){
                       ctx.fillStyle=v.col;
                       for(var ci=0;ci<pick.txt.length;ci++) ctx.fillText(pick.txt.charAt(ci),pick.l0+ci*6.9,2+n*12);
                     });
+                    // FRD / FRG / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
+                    // Placed with the same row packing as the session labels so nothing overlaps (WEEK / MONTH labels win the first row).
+                    if(sigLabels.length){
+                      var sts=chart.timeScale(),sbs=sts.options().barSpacing;
+                      sigLabels.forEach(function(s){
+                        var sx0=sts.timeToCoordinate(s.t0),sx1=sts.timeToCoordinate(s.t1);
+                        if(sx0==null||sx1==null) return;
+                        sx1+=sbs;
+                        if(sx1<0||sx0>paneW) return;
+                        var lx=Math.max(sx0,0)+4,span=sx1-lx;
+                        ctx.font="bold 10px 'Courier New',monospace";var w1=ctx.measureText(s.l1.txt).width;
+                        if(span<w1) return; // too squeezed to read
+                        var w2=0;
+                        if(s.l2){ctx.font="8px 'Courier New',monospace";w2=ctx.measureText(s.l2.txt).width;if(span<w2) w2=0;}
+                        var wmax=Math.max(w1,w2),need=w2?2:1,sn=0;
+                        for(;;sn++){
+                          var okRow=true;
+                          for(var rr=0;rr<need;rr++){
+                            if((rows[sn+rr]||[]).some(function(sp){return lx<sp[1]+3&&lx+wmax>sp[0]-3;})){okRow=false;break;}
+                          }
+                          if(okRow) break;
+                        }
+                        for(var rr2=0;rr2<need;rr2++) (rows[sn+rr2]=rows[sn+rr2]||[]).push([lx,lx+wmax]);
+                        ctx.textBaseline="top";
+                        ctx.font="bold 10px 'Courier New',monospace";ctx.fillStyle=s.l1.col;ctx.fillText(s.l1.txt,lx,2+sn*12);
+                        if(w2){ctx.font="8px 'Courier New',monospace";ctx.fillStyle=s.l2.col;ctx.fillText(s.l2.txt,lx,2+(sn+1)*12+1);}
+                      });
+                    }
+                    // Intraday: boxed badge top-left telling what YESTERDAY was (FRD / FRG / INSIDE)
+                    if(yestBadge){
+                      ctx.font="bold 11px 'Courier New',monospace";ctx.textBaseline="top";
+                      ctx.globalAlpha=1;
+                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(8,2,badgeW,17);
+                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(8.5,2.5,badgeW-1,16);
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,15,5);
+                    }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
                       dayLabels.forEach(function(d){
@@ -15844,6 +15888,71 @@ function expiryEvents(sym){
 
       // Warm the cache on every chart load (first time per symbol only; afterwards it's a no-op) so the next timeframe switch paints its levels with no wait.
       if(!eodOnly&&sym!=="US10Y"&&tf!=="1y") dailyLv(2000).catch(_dbg); // not on 1y: chartFetchJson rolls daily candles up to years there
+
+      // ── FRD / FRG / INSIDE ───────────────────────────────────────
+      // Session days (same 17:00/18:00 ET anchor as the day lines), built from the shared daily candles.
+      //  FRD = red candle (close < open) after a green day · FRG = green candle (close > open) after a red day (a doji or equal-color day before = none).
+      //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FRG closed above the prior day's high ·
+      //  "inside" = the day's whole range sat inside the prior day's range. INSIDE alone = inside day that did not flip color.
+      //  30m chart: label at the top of every finished day. Intraday mode: boxed "YEST:" badge for the day before the latest candle.
+      //  Skipped for BTC (UTC days), a day still trading gets no label until its session has closed.
+      if(!eodOnly&&sym!=="BTC"&&sym!=="US10Y"&&candles.length&&(tf==="30m"||intraday)) (function(){
+        var SIG_RED="#ff4444",SIG_GRN="#00b862",SIG_BLU="#8ab4ff";
+        function sigClass(cu,pv){
+          var inside=cu.h<=pv.h&&cu.l>=pv.l,k=null,brk=null;
+          if(cu.c<cu.o&&pv.c>pv.o){k="FRD";if(cu.c<pv.l) brk="broke low";}
+          else if(cu.c>cu.o&&pv.c<pv.o){k="FRG";if(cu.c>pv.h) brk="broke high";}
+          if(!k&&!inside) return null;
+          return {k:k,inside:inside,brk:brk};
+        }
+        function sigParts(r){ // {l1,l2} text + color, or null
+          var kc=r.k==="FRD"?SIG_RED:(r.k==="FRG"?SIG_GRN:SIG_BLU);
+          var l1={txt:r.k||"INSIDE",col:kc},l2=null;
+          if(r.k){
+            if(r.inside) l2={txt:"inside",col:SIG_BLU};
+            else if(r.brk) l2={txt:r.brk,col:kc};
+          }
+          return {l1:l1,l2:l2};
+        }
+        dailyLv(800).then(function(d){
+          if(myLoadToken!==_chartLoadToken) return;
+          var ds=[];
+          ((d&&d.candles)||[]).forEach(function(c){
+            var m=c&&c.mid;if(!m) return;
+            var pu=Math.floor(new Date(c.time).getTime()/1000),o=parseFloat(m.o),h=parseFloat(m.h),l=parseFloat(m.l),cl=parseFloat(m.c);
+            if(!isFinite(pu)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(cl)) return;
+            ds.push({t:pu-etOff(pu),o:o,h:h,l:l,c:cl,done:c.complete!==false});
+          });
+          if(ds.length<3||!candles.length) return;
+          if(tf==="30m"){
+            var byKey={};
+            for(var i=1;i<ds.length;i++){
+              if(!ds[i].done) continue; // still trading: no label until the session has closed
+              var r=sigClass(ds[i],ds[i-1]);
+              if(r) byKey[Math.floor((ds[i].t+anchorShift)/86400)]=r;
+            }
+            var cur=null,out=[];
+            candles.forEach(function(c){
+              var dk=Math.floor(dayT(c)/86400);
+              if(!cur||cur.dk!==dk){cur={dk:dk,t0:c.time,t1:c.time};if(byKey[dk]){var p=sigParts(byKey[dk]);cur.l1=p.l1;cur.l2=p.l2;out.push(cur);}}
+              cur.t1=c.time;
+            });
+            sigLabels=out;
+          }
+          if(intraday){
+            var curT=candles[candles.length-1].time,di=ds.length-1;
+            while(di>0&&ds[di].t>curT) di--;
+            if(di>=2){
+              var yr=sigClass(ds[di-1],ds[di-2]);
+              if(yr){
+                var yp=sigParts(yr);
+                yestBadge={text:"YEST: "+yp.l1.txt+(yp.l2?" \u00b7 "+yp.l2.txt:""),col:yp.l1.col};
+              }
+            }
+          }
+          drawWeekLines();
+        }).catch(function(e){window._dbg&&_dbg(e);});
+      })();
 
       // ── Previous-close levels, one per period ───────────────────
       // ≤30m → each day shows the prior day's close (PDC) · 1h/4h/8h → each week
