@@ -14611,7 +14611,7 @@ function chartTab(){
       // shaded + labelled WED, collapsing to W when zoomed out.
       // The Wednesday that is still being traded is NOT shaded until its session closes (it keeps its plain day label).
       var wedBands=[],liveWedT0=null;
-      // FRD / FRG / INSIDE day labels (30m chart) and the intraday "YEST:" badge. Filled in later, once the shared daily candles are in.
+      // FRD / FGD / INSIDE day labels (30m chart) and the intraday "YEST:" badge. Filled in later, once the shared daily candles are in.
       var sigLabels=[],yestBadge=null;
       if(tf==="30m"){
         var lastWk=null,curW=null,nowDk=Math.floor(dayT(candles[candles.length-1])/86400);
@@ -14702,7 +14702,7 @@ function chartTab(){
                       ctx.fillStyle=v.col;
                       for(var ci=0;ci<pick.txt.length;ci++) ctx.fillText(pick.txt.charAt(ci),pick.l0+ci*6.9,2+n*12);
                     });
-                    // FRD / FRG / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
+                    // FRD / FGD / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
                     // Placed with the same row packing as the session labels so nothing overlaps (WEEK / MONTH labels win the first row).
                     if(sigLabels.length){
                       var sts=chart.timeScale(),sbs=sts.options().barSpacing;
@@ -14730,7 +14730,7 @@ function chartTab(){
                         if(w2){ctx.font="11px 'Courier New',monospace";ctx.fillStyle=s.l2.col;ctx.fillText(s.l2.txt,lx,2+(sn+1)*12+2);}
                       });
                     }
-                    // Intraday: boxed badge top-left telling what YESTERDAY was (FRD / FRG / INSIDE)
+                    // Intraday: boxed badge top-left telling what YESTERDAY was (FRD / FGD / INSIDE)
                     if(yestBadge){
                       ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";
                       ctx.globalAlpha=1;
@@ -15890,10 +15890,10 @@ function expiryEvents(sym){
       // Warm the cache on every chart load (first time per symbol only; afterwards it's a no-op) so the next timeframe switch paints its levels with no wait.
       if(!eodOnly&&sym!=="US10Y"&&tf!=="1y") dailyLv(2000).catch(_dbg); // not on 1y: chartFetchJson rolls daily candles up to years there
 
-      // ── FRD / FRG / INSIDE ───────────────────────────────────────
+      // ── FRD / FGD / INSIDE ───────────────────────────────────────
       // Session days (same 17:00/18:00 ET anchor as the day lines), built from the shared daily candles.
-      //  FRD = red candle (close < open) after a green day · FRG = green candle (close > open) after a red day (a doji or equal-color day before = none).
-      //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FRG closed above the prior day's high ·
+      //  FRD = red candle (close < open) after a green day · FGD = green candle (close > open) after a red day (a doji or equal-color day before = none).
+      //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FGD closed above the prior day's high ·
       //  "inside" = the day's whole range sat inside the prior day's range. INSIDE alone = inside day that did not flip color.
       //  30m chart: label at the top of every finished day. Intraday mode: boxed "YEST:" badge for the day before the latest candle.
       //  BTC uses UTC days. A day still trading gets no label until its session has closed.
@@ -15903,12 +15903,12 @@ function expiryEvents(sym){
         function sigClass(cu,pv){
           var inside=cu.h<=pv.h&&cu.l>=pv.l,k=null,brk=null;
           if(cu.c<cu.o&&pv.c>pv.o){k="FRD";if(cu.c<pv.l) brk="broke low";}
-          else if(cu.c>cu.o&&pv.c<pv.o){k="FRG";if(cu.c>pv.h) brk="broke high";}
+          else if(cu.c>cu.o&&pv.c<pv.o){k="FGD";if(cu.c>pv.h) brk="broke high";}
           if(!k&&!inside) return null;
           return {k:k,inside:inside,brk:brk};
         }
         function sigParts(r){ // {l1,l2} text + color, or null
-          var kc=r.k==="FRD"?SIG_RED:(r.k==="FRG"?SIG_GRN:SIG_BLU);
+          var kc=r.k==="FRD"?SIG_RED:(r.k==="FGD"?SIG_GRN:SIG_BLU);
           var l1={txt:r.k||"INSIDE",col:kc},l2=null;
           if(r.k){
             if(r.inside) l2={txt:"inside",col:SIG_BLU};
