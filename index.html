@@ -1566,6 +1566,7 @@ function _preUploadMerge(id){
     .then(function(r){return r.json();})
     .then(function(b){
       if(!Array.isArray(b)||!b.length||!Array.isArray(b[0].trades)) return;
+      if(window.orTake&&b[0].settings) orTake(b[0].settings.or_cfg); // another device pressed OR more recently: don't upload our older choice over it
       var sigB=_stable((State.trades||[]).map(function(t){return [t.id,t.u||0];}));
       var merged=_mergeCloudTrades(b[0].trades,b[0].settings&&b[0].settings.trade_tombs);
       _mergePush=false;
@@ -1623,6 +1624,7 @@ function _uploadNow(id){
       rbatr:ls("rbatr",null),
       atrsltp:ls("atrsltp",null),
       rsi_cfg:ls("rsi_cfg",null),
+      or_cfg:ls("or_cfg",null),
       tfb:ls("tfb",null),
       sdesc_overrides:ls("sdesc_overrides",{}),
       oanda_token:ls("oanda_token",""),
@@ -1755,6 +1757,7 @@ function loadFromCloud(syncId,callback){
       if(s.atrsltp&&typeof s.atrsltp==="object"){try{localStorage.setItem("edge_atrsltp",JSON.stringify(s.atrsltp));}catch(e){_dbg(e);}}
       if(s.tfb&&typeof s.tfb==="object"){try{localStorage.setItem("edge_tfb",JSON.stringify(s.tfb));if(window.tfbPaint) tfbPaint();}catch(e){_dbg(e);}}
       if(s.rsi_cfg&&typeof s.rsi_cfg==="object"){try{localStorage.setItem("edge_rsi_cfg",JSON.stringify(s.rsi_cfg));if(window.rsiGpuSync) rsiGpuSync();}catch(e){_dbg(e);}}
+      if(s.or_cfg&&window.orTake&&orTake(s.or_cfg)) rsiGpuSync();
       if(s.oanda_token) ss("oanda_token",s.oanda_token);
       if(s.gh_token) ss("gh_token",s.gh_token);
       if(Array.isArray(s.logins)) ss("logins",s.logins);
@@ -2337,11 +2340,57 @@ function maOn(){return window._maSess===true;} // MA button (NQ, 2m to 1h): alwa
 function maFlip(){window._maSess=!maOn();}
 function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
 function vwFlip(){window._vwOff=vwOn();}
-function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one
-  if(!window._edgeDesktop||window._edgeDetached) return;
-  try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(rsiCfg()),cache:"no-store",signal:ac.signal}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
+// ── OR (opening range) lines: one button for every chart. Saved as "or_cfg" {on, ts}; the newest press (ts) wins between devices and the GPU chart. Starts OFF. ──
+// QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = first 5 sessions of the month · WOR = first session of the week.
+var OR_COL={Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",W:"#4a78b5"},OR_BTN="#e2e8f0";
+function orCfg(){var c=ls("or_cfg",null);return c&&typeof c==="object"?{on:c.on===true,ts:+c.ts||0}:{on:false,ts:0};}
+function orOn(){return orCfg().on;}
+function orBtnPaint(b){var on=orOn();b.style.borderColor=on?OR_BTN:"var(--border2)";b.style.color=on?OR_BTN:"var(--text3)";b.style.background=on?OR_BTN+"18":"#040d1acc";b.title=on?"Hide the opening ranges (quarter, month, week)":"Show the opening ranges (quarter, month, week)";b.setAttribute("aria-pressed",on?"true":"false");}
+function orRepaint(){document.querySelectorAll(".or-btn").forEach(orBtnPaint);if(window._orRepaint) try{window._orRepaint();}catch(e){window._dbg&&_dbg(e);}}
+function orTake(c){ // a choice from the cloud or the GPU chart: keep it only when it is newer than ours. true = changed
+  if(!c||typeof c!=="object"||!((+c.ts||0)>orCfg().ts)) return false;
+  try{localStorage.setItem("edge_or_cfg",JSON.stringify({on:c.on===true,ts:+c.ts}));}catch(e){window._dbg&&_dbg(e);return false;}
+  orRepaint();return true;
 }
-if(window._edgeDesktop&&!window._edgeDetached){setTimeout(rsiGpuSync,2500);setInterval(rsiGpuSync,30000);} // again every 30 s: the GPU chart may start after this page
+function orFlip(){
+  var c=orCfg();
+  try{localStorage.setItem("edge_or_cfg",JSON.stringify({on:!c.on,ts:Math.max(Date.now(),c.ts+1)}));}catch(e){window._dbg&&_dbg(e);}
+  orRepaint();
+  if(window._edgeDetached) return; // the main window hears the "storage" event and does the syncing
+  if(!_isLocal) syncToCloud();
+  rsiGpuSync();
+}
+window.addEventListener("storage",function(ev){if(ev.key!=="edge_or_cfg") return;orRepaint();if(window._edgeDesktop&&!window._edgeDetached){syncToCloud();rsiGpuSync();}});
+function orBtnMake(css){
+  var b=h("button",{className:"btn or-btn"});
+  b.textContent="OR";b.setAttribute("aria-label","Opening ranges");b.style.cssText=css;orBtnPaint(b);
+  b.addEventListener("click",function(e){e.stopPropagation();orFlip();});
+  ["pointerdown","touchstart","dblclick"].forEach(function(ev){b.addEventListener(ev,function(e){e.stopPropagation();});});
+  return b;
+}
+function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], the last one = the current day. -> {Q,F,M,W}: {h,l,a,b} (a / b = first / last day of the range) or missing
+  var out={},n=days.length;if(!n) return out;
+  var ym=function(dk){var d=new Date(dk*86400000);return d.getUTCFullYear()*12+d.getUTCMonth();},wk=function(dk){return Math.floor((dk+3)/7);};
+  var wq=function(dk){return Math.floor(ym(wk(dk)*7-1)/3);}; // the quarter a week belongs to = its Wednesday's, same rule as the QUARTER line on the weekly chart
+  var cur=days[n-1].dk,cm=ym(cur),fm=Math.floor(cm/3)*3;
+  function put(k,L){
+    if(!L.length||!(days[0].dk<L[0].dk)) return; // period not fully loaded
+    var o={h:-Infinity,l:Infinity,a:L[0].dk,b:L[L.length-1].dk};
+    L.forEach(function(x){if(x.h>o.h) o.h=x.h;if(x.l<o.l) o.l=x.l;});
+    if(isFinite(o.h)&&isFinite(o.l)) out[k]=o;
+  }
+  put("W",days.filter(function(x){return wk(x.dk)===wk(cur);}).slice(0,1));
+  put("M",days.filter(function(x){return ym(x.dk)===cm;}).slice(0,5));
+  put("F",days.filter(function(x){return ym(x.dk)===fm;}));
+  var q=days.filter(function(x){return wq(x.dk)===wq(cur);});
+  put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
+  return out;
+}
+function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one. The OR button rides along both ways ("or"): the GPU chart answers with its own choice
+  if(!window._edgeDesktop||window._edgeDetached) return;
+  try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(Object.assign(rsiCfg(),{or:orCfg()})),cache:"no-store",signal:ac.signal}).then(function(r){return r.ok?r.json():null;}).then(function(g){if(g&&g.or&&orTake(g.or)&&!_isLocal) syncToCloud();}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
+}
+if(window._edgeDesktop&&!window._edgeDetached){setTimeout(rsiGpuSync,2500);setInterval(rsiGpuSync,3000);} // again every 3 s: the GPU chart may start after this page, and its OR button is picked up here
 function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned to cs (null until there is enough history)
   var L=14,n=cs.length,r=[],m=[],g=0,l=0,i,j,d,u,w,s;
   for(i=0;i<n;i++){r.push(null);m.push(null);}
@@ -13448,6 +13497,7 @@ function chartTab(){
     if(applyTradeVisibility)applyTradeVisibility();
     if(layoutTrades)layoutTrades();
   });
+  if(useWheels&&!eodOnly&&tf!=="1m"&&tf!=="1y") ctrlRow.appendChild(orBtnMake("display:flex;align-items:center;justify-content:center;padding:6px 10px;font-weight:700;")); // phone: OR sits in the header, between the OHLC and the eye (desktop: above the zoom buttons)
   ctrlRow.appendChild(eyeBtn);
 
   // "#" toggle: hide/show the NQ 000/250/500/750 round-number lines (NQ intraday only)
@@ -16276,6 +16326,8 @@ function expiryEvents(sym){
       // Lines are full-width price lines; tags are DOM pills at the right edge of the plot. Levels that
       // sit within a tag-height of each other share one row, side by side, highest timeframe first.
       var lvlTagsPos=null;
+      // OR lines: one entry per line, shared with the INTRADAY tags below. v = price (null = none yet)
+      var orLn=[["Q","H",4.6],["Q","L",4.6],["F","H",4.5],["F","L",4.5],["M","H",3.5],["M","L",3.5],["W","H",2.5],["W","L",2.5]].map(function(x){return {s:x[0],hi:x[1]==="H",tag:(x[0]==="F"?"QM":x[0]+"OR")+x[1],rank:x[2],col:OR_COL[x[0]],v:null,pl:null};}),orLive=null;
       if(intraday&&!eodOnly) (function(){
         dailyLv(800).then(function(d){
           if(myLoadToken!==_chartLoadToken) return;
@@ -16347,13 +16399,14 @@ function expiryEvents(sym){
             });
           }
           candles.forEach(pivTest);
+          orLn.forEach(function(o){lv.push({rank:o.rank,k:o.tag,price:0,col:o.col,or:o});}); // OR tags sit in the same rows; their lines are drawn by the OR block
           if(!lv.length) return;
           lv.sort(function(a,b){return b.rank-a.rank;}); // highest timeframe first (stable: H, L, C within a rank)
           var layer=div();
           layer.style.cssText="position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:4;overflow:hidden;";
           chartDiv.appendChild(layer);
           var TAGH=14;
-          var pivOn=function(L){return !L.piv||(showPiv&&(!L.x3||L.set.hit));};
+          var pivOn=function(L){return L.or?(L.or.v!=null&&orOn()):(!L.piv||(showPiv&&(!L.x3||L.set.hit)));};
           pivRepaint=function(){
             lv.forEach(function(L){
               if(!L.piv) return;
@@ -16369,7 +16422,7 @@ function expiryEvents(sym){
             if(pivSets.some(function(x,i){return x.hit!==was[i];})) pivRepaint();
           };
           lv.forEach(function(L){
-            if(!L.piv) series.createPriceLine({price:L.price,color:L.col,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:false,title:""});
+            if(!L.piv&&!L.or) series.createPriceLine({price:L.price,color:L.col,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:false,title:""});
             var el2=div();
             var rgb=parseInt(L.col.slice(1),16),lum=0.299*(rgb>>16)+0.587*((rgb>>8)&255)+0.114*(rgb&255);
             el2.textContent=L.k;
@@ -16384,7 +16437,7 @@ function expiryEvents(sym){
               var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||26)-entryH;
               var items=[];
               lv.forEach(function(L){
-                var y=series.priceToCoordinate(L.price);
+                var y=series.priceToCoordinate(L.or?(L.or.v||0):L.price);
                 if(!pivOn(L)){L.el.style.display="none";return;}
                 if(y==null||y<TAGH/2||y>paneH-TAGH/2){L.el.style.display="none";return;} // off the visible price range
                 items.push({L:L,y:y});
@@ -16415,6 +16468,106 @@ function expiryEvents(sym){
           requestAnimationFrame(lvlTagsPos);
           [150,500,1200].forEach(function(ms){setTimeout(function(){if(myLoadToken===_chartLoadToken&&lvlTagsPos)lvlTagsPos();},ms);});
         }).catch(_dbg);
+      })();
+
+      // ── OR: opening-range lines on every chart (2m to 1W and INTRADAY), highlight only on 1W (quarter), 1D (month) and 30m (week). See orRanges for the rules. ──
+      // Ranges come from the shared daily candles, so every chart shows the same prices; the day still trading is kept fresh from this chart's own candles.
+      // Lines run from the first candle of the range to the right edge, behind the candles. They never change the price scale.
+      if(!eodOnly&&!monthlyFetch&&candles.length) (function(){
+        var BOX=intraday?null:({"1w":"Q","1d":"M","30m":"W"})[tf]||null,wkTf=tf==="1w";
+        var base=[],R={},upd=null,readAt=0,busy=false,sig="";
+        var dkC=function(c){return Math.floor(dayT(c)/86400);};
+        function merged(){ // finished days from the daily candles + the newest day(s) from the chart's own candles
+          var n=candles.length,capDk=dkC(candles[n-1])+(wkTf?6:0),m={},lastDk=-Infinity;
+          base.forEach(function(d){if(d.dk<=capDk){m[d.dk]={dk:d.dk,h:d.h,l:d.l};if(d.dk>lastDk) lastDk=d.dk;}});
+          if(lastDk===-Infinity) return [];
+          if(wkTf){ // a weekly candle only stands for a day while it is that week's first one; after that only its close is new
+            var c=candles[n-1],mo=dkC(c);
+            if(mo>lastDk) m[mo]={dk:mo,h:c.high,l:c.low};
+            else if(lastDk===Math.floor((Date.now()/1000-etOff(Math.floor(Date.now()/1000))+anchorShift)/86400)&&sym!=="BTC"){var f1=mo===lastDk;m[lastDk].h=Math.max(m[lastDk].h,f1?c.high:c.close);m[lastDk].l=Math.min(m[lastDk].l,f1?c.low:c.close);}
+          } else for(var i=n-1;i>=0;i--){
+            var b=candles[i],dk=dkC(b);if(dk<lastDk) break;
+            var x=m[dk];if(!x) m[dk]={dk:dk,h:b.high,l:b.low};
+            else{if(b.high>x.h) x.h=b.high;if(b.low<x.l) x.l=b.low;}
+          }
+          return Object.keys(m).map(function(k){return m[k];}).sort(function(a,b){return a.dk-b.dk;});
+        }
+        function place(){ // candle times of each range's start and end on this chart
+          Object.keys(R).forEach(function(k){
+            var o=R[k],lo=wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
+            o.t0=null;o.t1=null;o.left=dkC(candles[0])>lo; // left: it began before the first loaded candle
+            for(var i=candles.length-1;i>=0;i--){
+              var dk=dkC(candles[i]);if(dk<lo) break;
+              o.t0=candles[i].time;if(o.t1==null&&dk<=o.b) o.t1=candles[i].time;
+            }
+          });
+        }
+        function labels(){
+          var on=orOn();
+          orLn.forEach(function(L){
+            var o=R[L.s];L.v=o?(L.hi?o.h:o.l):null;
+            if(intraday) return; // INTRADAY: tags share the level rows (lvlTagsPos)
+            var want=on&&L.v!=null;
+            if(want&&!L.pl) L.pl=series.createPriceLine({price:L.v,color:L.col,lineVisible:false,axisLabelVisible:true,title:L.tag});
+            else if(want){if(L.pl.options().price!==L.v) L.pl.applyOptions({price:L.v});}
+            else if(L.pl){series.removePriceLine(L.pl);L.pl=null;}
+          });
+          if(intraday&&lvlTagsPos) lvlTagsPos();
+          if(upd) upd();
+        }
+        function build(){
+          var days=merged();if(!days.length) return;
+          var nr=orRanges(days),ns=candles.length+"|"+candles[0].time+"|"+JSON.stringify(nr);
+          if(ns===sig) return;
+          sig=ns;R=nr;place();labels();
+        }
+        function read(){
+          if(busy) return;busy=true;readAt=Date.now();
+          dailyLv(800).then(function(d){
+            busy=false;
+            if(myLoadToken!==_chartLoadToken||!candles.length) return;
+            var L=((d&&d.candles)||[]).map(function(c){
+              var u=Math.floor(new Date(c.time).getTime()/1000);
+              return {dk:Math.floor((sym==="BTC"?u:u-etOff(u)+anchorShift)/86400),h:parseFloat(c.mid.h),l:parseFloat(c.mid.l)};
+            }).filter(function(x){return isFinite(x.h)&&isFinite(x.l);});
+            if(L.length){base=L;build();}
+          }).catch(function(e){busy=false;window._dbg&&_dbg(e);});
+        }
+        series.attachPrimitive({
+          attached:function(p){upd=p.requestUpdate;},detached:function(){upd=null;},
+          paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(){},drawBackground:function(target){
+            if(!orOn()) return;
+            target.useBitmapCoordinateSpace(function(sc){
+              var ctx=sc.context,hr=sc.horizontalPixelRatio,vr=sc.verticalPixelRatio,W=sc.bitmapSize.width,ts=chart.timeScale(),bs=ts.options().barSpacing;
+              var X=function(t){return t==null?null:ts.timeToCoordinate(t);};
+              ctx.save();
+              var bx=BOX&&R[BOX];
+              if(bx){
+                var a=X(bx.t0),b=X(bx.t1),y0=series.priceToCoordinate(bx.h),y1=series.priceToCoordinate(bx.l);
+                if(a!=null&&b!=null&&y0!=null&&y1!=null){ctx.globalAlpha=0.22;ctx.fillStyle=OR_COL[BOX];ctx.fillRect(Math.round((a-bs/2)*hr),Math.round(y0*vr),Math.round((b-a+bs)*hr),Math.round((y1-y0)*vr));ctx.globalAlpha=1;}
+              }
+              ["F","Q","M","W"].forEach(function(k){
+                var o=R[k];if(!o) return;
+                var x=o.left?0:X(o.t0);if(x==null) return;
+                x=Math.max(0,Math.round(x*hr));if(x>=W) return;
+                var w=Math.max(1,Math.round(2*vr));
+                ctx.strokeStyle=OR_COL[k];ctx.lineWidth=w;ctx.setLineDash(k==="F"?[12*hr,12*hr]:[]);
+                [o.h,o.l].forEach(function(p){
+                  var y=series.priceToCoordinate(p);if(y==null) return;
+                  var yy=Math.round(y*vr)+(w%2?0.5:0);
+                  ctx.beginPath();ctx.moveTo(x,yy);ctx.lineTo(W,yy);ctx.stroke();
+                });
+              });
+              ctx.restore();
+            });
+          }};}}];}
+        });
+        orLive=function(){ // every live price update: follow the range that is still forming, and re-read the daily candles once a minute
+          if(base.length) build();
+          if(Date.now()-readAt>60000) read();
+        };
+        window._orRepaint=function(){if(myLoadToken===_chartLoadToken) labels();};
+        read();
       })();
 
       // ── Intraday mode: Asia / London high-low of the current sessions (not BTC) ──
@@ -17632,6 +17785,7 @@ function expiryEvents(sym){
             _chartKeepView=null;
           }catch(e){_dbg(e);}
         }
+        if(!mob&&!eodOnly&&!monthlyFetch) bar.appendChild(orBtnMake("width:"+sz+"px;height:"+sz+"px;padding:0;font-size:11px;font-weight:700;letter-spacing:0;line-height:1;touch-action:manipulation;")); // OR: above + on desktop (phone: in the header)
         zb("+","Zoom in",function(){zoomBy(0.7);});
         zb("\u2212","Zoom out",function(){zoomBy(1/0.7);});
         chartDiv.appendChild(bar);
@@ -17979,7 +18133,8 @@ function expiryEvents(sym){
         if(b.time>l.time){l.complete=true;candles.push({u:b.time+(l.u-l.time),time:b.time,open:b.open,high:b.high,low:b.low,close:b.close,vol:b.vol||0});}
         else if(b.time===l.time){l.open=b.open;l.high=b.high;l.low=b.low;l.close=b.close;if(b.vol!=null) l.vol=b.vol;}
         if(fvgLive&&showFvg) fvgLive();
-        if(pivLive) pivLive();}
+        if(pivLive) pivLive();
+        if(orLive) orLive();}
       // Poll cadence: with the tick stream running, the poll is only a backup/gap-repair, so tick it every 5s but
       // skip while the stream is healthy (any message in the last 12s, heartbeats included) unless 30s have passed.
       // Non-stream views (DXY, 10Y, monthly) keep their old 15s poll.
