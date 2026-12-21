@@ -3348,7 +3348,7 @@ struct OrRange {
 }
 const OR_Q: usize = 0; // QOR: the weekly candle at the QUARTER line (a week belongs to its Wednesday's quarter)
 const OR_F: usize = 1; // QM: the first month of the quarter (dashed)
-const OR_M: usize = 2; // MOR: the first 5 sessions of the month
+const OR_M: usize = 2; // MOR: the first weekly candle of the month (a split week goes to the month of its Wednesday)
 const OR_W: usize = 3; // WOR: the first session of the week
 const OR_COL: [u32; 4] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5];
 const OR_TAG: [[&str; 2]; 4] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"]];
@@ -3399,7 +3399,8 @@ fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 4] {
         y * 12 + m
     };
     let wk = |dk: i64| (dk + 3).div_euclid(7);
-    let wq = |dk: i64| ym(wk(dk) * 7 - 1).div_euclid(3);
+    let wm = |dk: i64| ym(wk(dk) * 7 - 1); // the month a week belongs to = its Wednesday's
+    let wq = |dk: i64| wm(dk).div_euclid(3);
     let cur = last.0;
     let make = |l: Vec<&(i64, f64, f64)>| -> Option<OrRange> {
         let (a, b) = (l.first()?.0, l.last()?.0);
@@ -3412,7 +3413,8 @@ fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 4] {
     let q0 = days.iter().find(|x| wq(x.0) == cq).map_or(0, |x| wk(x.0));
     out[OR_Q] = make(days.iter().filter(|x| wk(x.0) == q0).collect());
     out[OR_F] = make(days.iter().filter(|x| ym(x.0) == cm.div_euclid(3) * 3).collect());
-    out[OR_M] = make(days.iter().filter(|x| ym(x.0) == cm).take(5).collect());
+    let m0 = days.iter().find(|x| wm(x.0) == wm(cur)).map_or(0, |x| wk(x.0));
+    out[OR_M] = make(days.iter().filter(|x| wk(x.0) == m0).collect()); // the whole first week, also when it starts in the month before
     out[OR_W] = make(days.iter().filter(|x| wk(x.0) == wk(cur)).take(1).collect());
     out
 }

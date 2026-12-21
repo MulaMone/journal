@@ -2341,7 +2341,7 @@ function maFlip(){window._maSess=!maOn();}
 function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
 function vwFlip(){window._vwOff=vwOn();}
 // ── OR (opening range) lines: one button for every chart. Saved as "or_cfg" {on, ts}; the newest press (ts) wins between devices and the GPU chart. Starts OFF. ──
-// QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = first 5 sessions of the month · WOR = first session of the week.
+// QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · WOR = first session of the week.
 var OR_COL={Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",W:"#4a78b5"},OR_BTN="#e2e8f0";
 function orCfg(){var c=ls("or_cfg",null);return c&&typeof c==="object"?{on:c.on===true,ts:+c.ts||0}:{on:false,ts:0};}
 function orOn(){return orCfg().on;}
@@ -2371,8 +2371,8 @@ function orBtnMake(css){
 function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], the last one = the current day. -> {Q,F,M,W}: {h,l,a,b} (a / b = first / last day of the range) or missing
   var out={},n=days.length;if(!n) return out;
   var ym=function(dk){var d=new Date(dk*86400000);return d.getUTCFullYear()*12+d.getUTCMonth();},wk=function(dk){return Math.floor((dk+3)/7);};
-  var wq=function(dk){return Math.floor(ym(wk(dk)*7-1)/3);}; // the quarter a week belongs to = its Wednesday's, same rule as the QUARTER line on the weekly chart
-  var cur=days[n-1].dk,cm=ym(cur),fm=Math.floor(cm/3)*3;
+  var wm=function(dk){return ym(wk(dk)*7-1);},wq=function(dk){return Math.floor(wm(dk)/3);}; // the month / quarter a week belongs to = its Wednesday's, same rule as the MONTH / QUARTER lines on the weekly chart
+  var cur=days[n-1].dk,fm=Math.floor(ym(cur)/3)*3;
   function put(k,L){
     if(!L.length||!(days[0].dk<L[0].dk)) return; // period not fully loaded
     var o={h:-Infinity,l:Infinity,a:L[0].dk,b:L[L.length-1].dk};
@@ -2380,7 +2380,8 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
     if(isFinite(o.h)&&isFinite(o.l)) out[k]=o;
   }
   put("W",days.filter(function(x){return wk(x.dk)===wk(cur);}).slice(0,1));
-  put("M",days.filter(function(x){return ym(x.dk)===cm;}).slice(0,5));
+  var mo=days.filter(function(x){return wm(x.dk)===wm(cur);});
+  put("M",mo.filter(function(x){return wk(x.dk)===wk(mo[0].dk);})); // the whole first week, also when it starts in the month before
   put("F",days.filter(function(x){return ym(x.dk)===fm;}));
   var q=days.filter(function(x){return wq(x.dk)===wq(cur);});
   put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
