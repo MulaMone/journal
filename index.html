@@ -14672,10 +14672,11 @@ function chartTab(){
                     ctx.globalAlpha=1;
                     ctx.font="9px 'Courier New',monospace";ctx.textBaseline="top";
                     var rows=[];
-                    var badgeW=0;
+                    var badgeW=0,badgeX=0,badgeY=2;
                     if(yestBadge){ // reserve the top-left corner for the badge so session labels step around it
                       ctx.font="bold 13px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
-                      var bx=paneW-badgeW-8;rows[0]=[[bx,bx+badgeW]];rows[1]=[[bx,bx+badgeW]];
+                      var nrw=paneW<600;badgeX=nrw?8:Math.round((paneW-badgeW)/2);badgeY=nrw?34:2; // desktop: top-centre; phone: under the button row, toward the left
+                      [0,1,2,3,4].forEach(function(k){if(nrw?(k>=2):(k<2)) rows[k]=[[badgeX,badgeX+badgeW]];});
                       ctx.font="9px 'Courier New',monospace";
                     }
                     vis.forEach(function(v){
@@ -14733,9 +14734,9 @@ function chartTab(){
                     if(yestBadge){
                       ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";
                       ctx.globalAlpha=1;
-                      ctx.fillStyle=yestBadge.col+"18";var bx2=paneW-badgeW-8;ctx.fillRect(bx2,2,badgeW,21);
-                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(bx2+0.5,2.5,badgeW-1,20);
-                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,bx2+7,6);
+                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(badgeX,badgeY,badgeW,21);
+                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(badgeX+0.5,badgeY+0.5,badgeW-1,20);
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,badgeX+7,badgeY+4);
                     }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
@@ -15947,7 +15948,8 @@ function expiryEvents(sym){
               var yr=sigClass(ds[di-1],ds[di-2]);
               if(yr){
                 var yp=sigParts(yr);
-                yestBadge={text:"YEST: "+yp.l1.txt+(yp.l2?" \u00b7 "+yp.l2.txt:""),col:yp.l1.col};
+                var bt=yp.l2?yp.l2.txt.replace("broke low","+ low").replace("broke high","+ high"):"";
+                yestBadge={text:"YEST: "+yp.l1.txt+(bt?" "+(bt==="inside"?"\u00b7 ":"")+bt:""),col:yp.l1.col};
               }
             }
           }

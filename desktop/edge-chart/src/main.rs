@@ -6427,7 +6427,7 @@ impl eframe::App for App {
             }
             // top-of-plot label rows: the session labels (WEEK / MONTH ...), the FRD / FRG / INSIDE day labels and the YEST badge all share them, so nothing overlaps
             let mut rows: Vec<Vec<(f32, f32)>> = vec![];
-            // Intraday: a boxed badge top-left telling what YESTERDAY was (FRD / FRG / INSIDE), from the daily candle before the one holding the newest chart candle.
+            // Intraday: a boxed badge top-centre telling what YESTERDAY was (FRD / FRG / INSIDE), from the daily candle before the one holding the newest chart candle.
             // Uses UTC days for BTC. Skipped when the daily series is stale (no bar for the newest candle's day).
             let yest_badge: Option<(String, u32, f32)> = if (intraday || tf == "30m") && n > 0 && ds.len() >= 3 {
                 let cur_e = gt(&cs[n - 1], utc);
@@ -6439,7 +6439,11 @@ impl eframe::App for App {
                     sig_class(&ds[di - 1], &ds[di - 2]).map(|r| {
                         let (l1, l2) = sig_parts(&r);
                         let txt = match l2 {
-                            Some(t2) => format!("YEST: {} \u{b7} {}", l1.0, t2.0),
+                            Some(t2) => match t2.0 {
+                                "broke low" => format!("YEST: {} + low", l1.0),
+                                "broke high" => format!("YEST: {} + high", l1.0),
+                                o => format!("YEST: {} \u{b7} {}", l1.0, o),
+                            },
                             None => format!("YEST: {}", l1.0),
                         };
                         let bw = text_w(&painter, &txt, &FontId::monospace(13.0)) + 14.0;
@@ -6452,7 +6456,7 @@ impl eframe::App for App {
                 None
             };
             if let Some((_, _, bw)) = &yest_badge {
-                let x0 = plot.right() - *bw - 8.0; // reserve the top-right corner (two rows): the top-left holds the PIV / PW / FVG buttons
+                let x0 = plot.center().x - *bw / 2.0; // reserve the top-centre (two rows): the top-left holds the buttons, the top-right the level tags
                 rows.push(vec![(x0, x0 + *bw)]);
                 rows.push(vec![(x0, x0 + *bw)]);
             }
@@ -6565,7 +6569,7 @@ impl eframe::App for App {
                 }
             }
             if let Some((txt, col, bw)) = &yest_badge {
-                let r = Rect::from_min_size(Pos2::new(plot.right() - *bw - 8.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
+                let r = Rect::from_min_size(Pos2::new(plot.center().x - *bw / 2.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
                 clip.rect_filled(r, 0.0, hexc(*col, 0.09));
                 clip.rect_stroke(r, 0.0, Stroke::new(1.0, rgb(*col)), egui::StrokeKind::Inside);
                 clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, txt, FontId::monospace(13.0), rgb(*col));
