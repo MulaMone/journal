@@ -2881,21 +2881,51 @@ fn rsi_cfg() -> RsiCfg {
     *g = Some((mt, c));
     c
 }
+/// The OR (opening range) button: one choice for every chart, shared with the web chart and other GPU windows through or-cfg.txt ("<ms> <0|1>"). The newest press wins.
+static OR_FILE: Mutex<()> = Mutex::new(());
+fn or_read() -> (i64, bool) {
+    let t = std::fs::read_to_string(cache_dir().join("or-cfg.txt")).unwrap_or_default();
+    let mut it = t.split_whitespace();
+    let ts = it.next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    (ts, it.next() == Some("1"))
+}
+fn or_write(ts: i64, on: bool) {
+    let _ = std::fs::create_dir_all(cache_dir());
+    let path = cache_dir().join("or-cfg.txt");
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, format!("{ts} {}", on as u8)).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+/// The web page sends its choice along with the RSI settings; keep the newer one and answer with it.
+fn or_merge(v: Option<&serde_json::Value>) -> String {
+    let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut ts, mut on) = or_read();
+    if let Some(v) = v {
+        let wts = v["ts"].as_i64().unwrap_or(0);
+        if wts > ts {
+            ts = wts;
+            on = v["on"].as_bool().unwrap_or(false);
+            or_write(ts, on);
+        }
+    }
+    serde_json::json!({ "or": { "ts": ts, "on": on } }).to_string()
+}
+
 /// POST /rsi from the web page: keep the settings (only when they parse as a JSON object).
 fn rsi_cfg_save(body: &[u8]) -> String {
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else { return "{}".to_string() };
-    if !v.is_object() {
-        return "{}".to_string();
-    }
+    let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(body) else { return "{}".to_string() };
+    let Some(o) = v.as_object_mut() else { return "{}".to_string() };
+    let or = or_merge(o.remove("or").as_ref()); // not part of the RSI settings file
     let _ = std::fs::create_dir_all(cache_dir());
     let (p, tmp) = (rsi_cfg_path(), rsi_cfg_path().with_extension("tmp"));
     if std::fs::read_to_string(&p).map_or(false, |t| t == v.to_string()) {
-        return "{}".to_string(); // unchanged: leave the file (and its time) alone
+        return or; // unchanged: leave the file (and its time) alone
     }
     if std::fs::write(&tmp, v.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, &p);
     }
-    "{}".to_string()
+    or
 }
 
 /// RSI 14 of the closes and its 14-bar average, one entry per candle (None until there is enough history).
@@ -3306,6 +3336,85 @@ fn agg(ds: &[Candle], p: Per, anchor: i64, utc: bool) -> BTreeMap<i64, Hlc> {
         x.c = d.c;
     }
     m
+}
+
+/// One OR (opening range): high, low, and the first / last trading day it covers (day numbers).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OrRange {
+    h: f64,
+    l: f64,
+    a: i64,
+    b: i64,
+}
+const OR_Q: usize = 0; // QOR: the weekly candle at the QUARTER line (a week belongs to its Wednesday's quarter)
+const OR_F: usize = 1; // QM: the first month of the quarter (dashed)
+const OR_M: usize = 2; // MOR: the first 5 sessions of the month
+const OR_W: usize = 3; // WOR: the first session of the week
+const OR_COL: [u32; 4] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5];
+const OR_TAG: [[&str; 2]; 4] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"]];
+/// Trading days (day number, high, low) up to the newest candle on the chart: the daily candles, with the day(s) still trading kept fresh from the chart's own candles.
+fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -> Vec<(i64, f64, f64)> {
+    let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
+    let Some(last) = cs.last() else { return vec![] };
+    let cap = dk(last) + if weekly { 6 } else { 0 };
+    let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for d in &ds[ds.len().saturating_sub(200)..] { // 200 days: more than a full quarter plus the days before it
+        let k = dk(d);
+        if k <= cap {
+            let x = m.entry(k).or_insert((d.h, d.l));
+            *x = (x.0.max(d.h), x.1.min(d.l));
+        }
+    }
+    let Some(&newest) = m.keys().next_back() else { return vec![] };
+    if weekly {
+        // a weekly candle only stands for a day while it is that week's first one; after that only its close is new
+        let mo = dk(last);
+        let now = if utc { now_ms() / 1000 } else { et(now_ms() / 1000).naive_local().and_utc().timestamp() + anchor };
+        let today = now.div_euclid(86400);
+        if mo > newest {
+            m.insert(mo, (last.h, last.l));
+        } else if newest == today {
+            let (h, l) = if mo == newest { (last.h, last.l) } else { (last.c, last.c) };
+            let x = m.entry(newest).or_insert((h, l));
+            *x = (x.0.max(h), x.1.min(l));
+        }
+    } else {
+        for c in cs.iter().rev() {
+            let k = dk(c);
+            if k < newest {
+                break;
+            }
+            let x = m.entry(k).or_insert((c.h, c.l));
+            *x = (x.0.max(c.h), x.1.min(c.l));
+        }
+    }
+    m.into_iter().map(|(k, (h, l))| (k, h, l)).collect()
+}
+/// The four ranges of the CURRENT quarter / month / week (the last day in `days` is today). Same rules as the web chart's orRanges.
+fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 4] {
+    let mut out = [None; 4];
+    let (Some(first), Some(last)) = (days.first(), days.last()) else { return out };
+    let ym = |dk: i64| {
+        let (y, m, _) = ymd(dk * 86400);
+        y * 12 + m
+    };
+    let wk = |dk: i64| (dk + 3).div_euclid(7);
+    let wq = |dk: i64| ym(wk(dk) * 7 - 1).div_euclid(3);
+    let cur = last.0;
+    let make = |l: Vec<&(i64, f64, f64)>| -> Option<OrRange> {
+        let (a, b) = (l.first()?.0, l.last()?.0);
+        if first.0 >= a {
+            return None; // the period is not fully loaded
+        }
+        Some(OrRange { h: l.iter().fold(f64::MIN, |m, x| m.max(x.1)), l: l.iter().fold(f64::MAX, |m, x| m.min(x.2)), a, b })
+    };
+    let (cm, cq) = (ym(cur), wq(cur));
+    let q0 = days.iter().find(|x| wq(x.0) == cq).map_or(0, |x| wk(x.0));
+    out[OR_Q] = make(days.iter().filter(|x| wk(x.0) == q0).collect());
+    out[OR_F] = make(days.iter().filter(|x| ym(x.0) == cm.div_euclid(3) * 3).collect());
+    out[OR_M] = make(days.iter().filter(|x| ym(x.0) == cm).take(5).collect());
+    out[OR_W] = make(days.iter().filter(|x| wk(x.0) == wk(cur)).take(1).collect());
+    out
 }
 
 struct Lv {
@@ -4699,6 +4808,9 @@ struct App {
     show_ma: bool, // MA button (NQ, 2m - 1h): the timeframe MAs + 4h 21 + 1k lines + the VWAPs (INTRADAY shows the MAs by itself)
     show_vwap_d: bool, // VWAP button (D chart): the monthly VWAP; off by default, not saved
     show_vwap: bool, // VWAP button (NQ, INTRADAY only): the weekly / session VWAP; on by default, not saved
+    or_on: bool, // OR button: opening-range lines on every chart (see OR_FILE); shared with the web chart, starts off
+    or_ts: i64,
+    or_chk: Option<std::time::Instant>,
     show_piv_i: bool, // intraday PIV (on by default)
     show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
     show_py: bool, // W: previous-year lines
@@ -4824,6 +4936,9 @@ impl App {
             show_ma: false,
             show_vwap: true,
             show_vwap_d: false,
+            or_on: false,
+            or_ts: 0,
+            or_chk: None,
             show_piv_i: true,
             show_piv: false,
             show_py: true,
@@ -6706,6 +6821,55 @@ impl eframe::App for App {
                 }
             }
 
+            // ═════════ OR: opening-range lines (quarter, first month of the quarter, month, week), the OR button at the bottom left. Every chart except the 400R; same rules as the web chart ═════════
+            // Highlight only on W (quarter), D (month) and 30m (week, not in INTRADAY). Lines run from the first candle of the range to the right edge, behind the candles.
+            if self.or_chk.map_or(true, |t| t.elapsed() >= Duration::from_millis(500)) {
+                self.or_chk = Some(std::time::Instant::now());
+                let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                let (ts, on) = or_read(); // pressed on the web, the phone or in another GPU window
+                if ts > self.or_ts {
+                    (self.or_ts, self.or_on) = (ts, on);
+                }
+            }
+            let or_rng: [Option<OrRange>; 4] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 4] };
+            {
+                let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
+                let boxed = match tf {
+                    "W" => Some(OR_Q),
+                    "D" => Some(OR_M),
+                    "30m" if !intraday => Some(OR_W),
+                    _ => None,
+                };
+                for k in [OR_F, OR_Q, OR_M, OR_W] {
+                    let Some(o) = or_rng[k] else { continue };
+                    let a = if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
+                    let i0 = cs.partition_point(|c| dk(c) < a);
+                    let i1 = cs.partition_point(|c| dk(c) <= o.b); // one past the last bar of the range
+                    if i0 >= n {
+                        continue;
+                    }
+                    if boxed == Some(k) && i1 > i0 {
+                        let (bx0, bx1) = (x_of(i0 as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, y_of(o.h)), Pos2::new(bx1, y_of(o.l))), 0.0, hexc(OR_COL[k], 0.22));
+                    }
+                    let x0 = if dk(&cs[0]) > a { plot.left() } else { x_of(i0 as f32).max(plot.left()) }; // began before the first loaded bar: from the left edge
+                    if x0 >= plot.right() {
+                        continue;
+                    }
+                    let st = Stroke::new((2.0 * ppp).round().max(1.0) / ppp, rgb(OR_COL[k]));
+                    for v in [o.h, o.l] {
+                        let y = (y_of(v) * ppp).round() / ppp;
+                        if y > plot.top() && y < plot.bottom() {
+                            if k == OR_F {
+                                dash_h(&clip, x0, plot.right(), y, 12.0, 12.0, st);
+                            } else {
+                                clip.hline(x0..=plot.right(), y, st);
+                            }
+                        }
+                    }
+                }
+            }
+
             // ═════════ previous-period levels ═════════
             let last = cs[n - 1];
             let lv_font = FontId::monospace(10.0);
@@ -6715,7 +6879,18 @@ impl eframe::App for App {
                     lv.extend(intraday_pivots(&ds, &cs, gt(&last, utc), anchor, utc, secs <= 1800));
                     lv.sort_by(|a, b| b.rank.cmp(&a.rank)); // stable: highest timeframe first
                 }
+                // OR tags share these rows; w = 0: their lines are drawn by the OR block above
+                for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_W, 2)] {
+                    if let Some(o) = or_rng[k] {
+                        for (j, v) in [o.h, o.l].into_iter().enumerate() {
+                            lv.push(Lv { rank, k: OR_TAG[k][j].to_string(), price: v, col: OR_COL[k], piv: false, w: 0.0 });
+                        }
+                    }
+                }
                 for l in &lv {
+                    if l.w <= 0.0 {
+                        continue;
+                    }
                     let y = y_of(l.price);
                     if y > plot.top() && y < plot.bottom() {
                         if l.piv {
@@ -6896,6 +7071,25 @@ impl eframe::App for App {
                             }
                         }
                     }
+                }
+            }
+
+            // OR price tags (not in INTRADAY, where they sit in the level rows): pushed down when two would overlap
+            if !intraday {
+                let mut tags: Vec<(f64, usize, usize)> = vec![];
+                for k in 0..4 {
+                    if let Some(o) = or_rng[k] {
+                        tags.extend([(o.h, k, 0), (o.l, k, 1)]);
+                    }
+                }
+                tags.retain(|t| t.0 > lo && t.0 < hi);
+                tags.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                let mut prev = f32::MIN;
+                for (v, k, j) in tags {
+                    let y = y_of(v).max(prev + 18.0);
+                    prev = y;
+                    let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                    pill(&painter, r, rgb(OR_COL[k]), &format!("{} {}", OR_TAG[k][j], fmt_price(v, step)), lum_text(OR_COL[k]), FontId::monospace(if fmt_price(v, step).len() > 7 { 10.0 } else { 11.0 }));
                 }
             }
 
@@ -8838,6 +9032,25 @@ impl eframe::App for App {
                 for (k, t) in lines.iter().enumerate() {
                     painter.text(Pos2::new(lx + 11.0, ly + 5.0 + k as f32 * 19.0), Align2::LEFT_TOP, t, FontId::monospace(13.0), Color32::WHITE);
                 }
+            }
+            // ═════════ OR button: bottom left of the chart, one switch for every chart (shared with the web chart and the phone) ═════════
+            if !is_range {
+                let br = Rect::from_min_size(Pos2::new(plot.left() + 8.0, plot.bottom() - 18.0 - 28.0), Vec2::new(34.0, 28.0));
+                let bsp = ui.interact(br, egui::Id::new("or_btn"), Sense::click()).on_hover_text("Opening ranges: quarter, first month of the quarter, month, week");
+                if bsp.clicked() {
+                    let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                    self.or_on = !self.or_on;
+                    self.or_ts = now_ms().max(self.or_ts + 1).max(or_read().0 + 1);
+                    or_write(self.or_ts, self.or_on);
+                    ctx.request_repaint();
+                }
+                if bsp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let col = if self.or_on { rgb(0xe2e8f0) } else { rgb(0xc9a84c) };
+                painter.rect_filled(br, 3.0, if self.or_on { rgb(0x1a2432) } else { hexc(0x040d1a, 0.85) });
+                painter.rect_stroke(br, 3.0, Stroke::new(1.0, if self.or_on || bsp.hovered() { rgb(0xe2e8f0) } else { rgb(0x1e3d73) }), egui::StrokeKind::Inside);
+                painter.text(br.center(), Align2::CENTER_CENTER, "OR", FontId::monospace(12.0), col);
             }
             // ═════════ linked crosshair (other window's pointer) ═════════
             let xh_area = Rect::from_min_max(plot.min, Pos2::new(plot.right(), plot.bottom() + entry_h)); // price plot + ENTRY pane
