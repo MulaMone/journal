@@ -25622,8 +25622,8 @@ setTimeout(function(){
     return checking;
   }
   function shown(el){return !!(el&&el.isConnected&&el.getClientRects().length);}
-  function busy(){
-    if(document.hidden||Date.now()<fileHold||Date.now()<(window._edgeHoldUntil||0)) return true; // _edgeHoldUntil: a 400R import is running
+  function busy(hiddenOk){ // hiddenOk: a minimised / covered window may reload (group reload)
+    if((document.hidden&&!hiddenOk)||Date.now()<fileHold||Date.now()<(window._edgeHoldUntil||0)) return true; // _edgeHoldUntil: a 400R import is running
     if(typeof _syncInFlight!=="undefined"&&_syncInFlight) return true; // a save is still on its way to the cloud
     var a=document.activeElement;
     if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"||a.isContentEditable)&&shown(a)) return true;
@@ -25637,14 +25637,42 @@ setTimeout(function(){
   }
   function apply(){
     if(!pending||touched||navigator.onLine===false||Date.now()-backAt>20000||busy()) return;
+    reloadNow();
+  }
+  function reloadNow(){
     try{
       if(Date.now()-(+sessionStorage.getItem("edge_upd_at")||0)<120000) return; // never loop
       sessionStorage.setItem("edge_upd_at",String(Date.now()));
       sessionStorage.setItem("edge_reload_tab",State.tab); // come back on the same tab
       sessionStorage.setItem("edge_reload_view",JSON.stringify([State.chart_symbol,State.chart_interval,State.chart_intraday])); // and the same chart
+      if(!group) sessionStorage.setItem("edge_upd_tell","1"); // once the new version is up, tell the other windows
     }catch(e){_dbg(e);return;}
     location.reload();
   }
+  // ── All windows together: a window that just updated itself tells the other open ones (main + detached). Each checks that it really is behind, then reloads once it
+  // has had no mouse / key for 30 s and nothing is in progress (same rules as above), so a window in use waits. Told by the group = does not tell again.
+  var IDLE=30000,usedAt=0,group=0,bc=null;
+  ["pointerdown","pointermove","keydown","wheel"].forEach(function(ev){document.addEventListener(ev,function(e){if(e.isTrusted) usedAt=Date.now();},{capture:true,passive:true});});
+  function groupTry(){
+    if(!group) return;
+    if(!pending){ // the server can hand out the old page for a moment after an upload: keep asking for 3 minutes, then leave it to the normal check
+      if(Date.now()-group>180000){group=0;return;}
+      check().then(function(){if(pending) groupGo();else setTimeout(groupTry,10000);});
+      return;
+    }
+    groupGo();
+  }
+  function groupGo(){
+    if(Date.now()-usedAt>=IDLE&&navigator.onLine!==false&&!busy(true)) reloadNow();
+    setTimeout(groupTry,5000); // in use, or the 2 minute guard is on: look again
+  }
+  try{
+    if(typeof BroadcastChannel!=="undefined"){
+      bc=new BroadcastChannel("edge-update");
+      bc.onmessage=function(e){if(e.data==="updated"&&!group){group=Date.now();groupTry();}};
+      if(sessionStorage.getItem("edge_upd_tell")){sessionStorage.removeItem("edge_upd_tell");bc.postMessage("updated");}
+    }
+  }catch(e){_dbg(e);}
   function away(){if(!awayAt) awayAt=Date.now();}
   function back(){
     if(document.hidden||!awayAt) return;
