@@ -2388,6 +2388,7 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
   put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
   return out;
 }
+function orSame(R){return !!(R.Q&&R.M&&R.Q.a===R.M.a);} // first month of the quarter: QOR and MOR are the same week, so only the quarter line is drawn, tagged Q/MOR
 function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one. The OR button rides along both ways ("or"): the GPU chart answers with its own choice
   if(!window._edgeDesktop||window._edgeDetached) return;
   try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(Object.assign(rsiCfg(),{or:orCfg()})),cache:"no-store",signal:ac.signal}).then(function(r){return r.ok?r.json():null;}).then(function(g){if(g&&g.or&&orTake(g.or)&&!_isLocal) syncToCloud();}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
@@ -16439,6 +16440,7 @@ function expiryEvents(sym){
               var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||26)-entryH;
               var items=[];
               lv.forEach(function(L){
+                if(L.or&&L.el.textContent!==L.or.tag) L.el.textContent=L.or.tag; // QOR <-> Q/MOR
                 var y=series.priceToCoordinate(L.or?(L.or.v||0):L.price);
                 if(!pivOn(L)){L.el.style.display="none";return;}
                 if(y==null||y<TAGH/2||y>paneH-TAGH/2){L.el.style.display="none";return;} // off the visible price range
@@ -16505,13 +16507,14 @@ function expiryEvents(sym){
           });
         }
         function labels(){
-          var on=orOn();
+          var on=orOn(),same=orSame(R);
           orLn.forEach(function(L){
-            var o=R[L.s];L.v=o?(L.hi?o.h:o.l):null;
+            var o=R[L.s];L.v=o&&!(same&&L.s==="M")?(L.hi?o.h:o.l):null;
+            if(L.s==="Q") L.tag=(same?"Q/MOR":"QOR")+(L.hi?"H":"L");
             if(intraday) return; // INTRADAY: tags share the level rows (lvlTagsPos)
             var want=on&&L.v!=null;
             if(want&&!L.pl) L.pl=series.createPriceLine({price:L.v,color:L.col,lineVisible:false,axisLabelVisible:true,title:L.tag});
-            else if(want){if(L.pl.options().price!==L.v) L.pl.applyOptions({price:L.v});}
+            else if(want){if(L.pl.options().price!==L.v||L.pl.options().title!==L.tag) L.pl.applyOptions({price:L.v,title:L.tag});}
             else if(L.pl){series.removePriceLine(L.pl);L.pl=null;}
           });
           if(intraday&&lvlTagsPos) lvlTagsPos();
@@ -16551,7 +16554,7 @@ function expiryEvents(sym){
                 if(a!=null&&b!=null&&y0!=null&&y1!=null){ctx.globalAlpha=0.22;ctx.fillStyle=OR_COL[BOX];ctx.fillRect(Math.round((a-bs/2)*hr),Math.round(y0*vr),Math.round((b-a+bs)*hr),Math.round((y1-y0)*vr));ctx.globalAlpha=1;}
               }
               ["F","Q","D","M","W"].forEach(function(k){
-                var o=R[k];if(!o) return;
+                var o=R[k];if(!o||(k==="M"&&orSame(R))) return;
                 var x=o.left?0:X(o.t0);if(x==null) return;
                 x=Math.max(0,Math.round(x*hr));if(x>=W) return;
                 var w=Math.max(1,Math.round((k==="D"?1:2)*vr));

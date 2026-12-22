@@ -6839,6 +6839,9 @@ impl eframe::App for App {
             if tf == "W" {
                 or_rng[OR_D] = None; // the first day of the month is not shown on the weekly chart
             }
+            // first month of the quarter: QOR and MOR are the same week, so only the quarter line is drawn, tagged Q/MOR
+            let or_same = matches!((or_rng[OR_Q], or_rng[OR_M]), (Some(q), Some(m)) if q.a == m.a);
+            let or_tag = |k: usize, j: usize| if or_same && k == OR_Q { ["Q/MORH", "Q/MORL"][j] } else { OR_TAG[k][j] };
             {
                 let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
                 let boxed = match tf {
@@ -6866,6 +6869,9 @@ impl eframe::App for App {
                     if boxed == Some(k) && i1 > i0 {
                         let (bx0, bx1) = (x_of(ib as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, y_of(o.h)), Pos2::new(bx1, y_of(o.l))), 0.0, hexc(OR_COL[k], 0.22));
+                    }
+                    if or_same && k == OR_M {
+                        continue; // the highlight above stays
                     }
                     let x0 = if dk(&cs[0]) > a { plot.left() } else { x_of(i0 as f32).max(plot.left()) }; // began before the first loaded bar: from the left edge
                     if x0 >= plot.right() {
@@ -6898,9 +6904,12 @@ impl eframe::App for App {
                 }
                 // OR tags share these rows; w = 0: their lines are drawn by the OR block above
                 for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2)] {
+                    if or_same && k == OR_M {
+                        continue;
+                    }
                     if let Some(o) = or_rng[k] {
                         for (j, v) in [o.h, o.l].into_iter().enumerate() {
-                            lv.push(Lv { rank, k: OR_TAG[k][j].to_string(), price: v, col: OR_COL[k], piv: false, w: 0.0 });
+                            lv.push(Lv { rank, k: or_tag(k, j).to_string(), price: v, col: OR_COL[k], piv: false, w: 0.0 });
                         }
                     }
                 }
@@ -7095,6 +7104,9 @@ impl eframe::App for App {
             if !intraday {
                 let mut tags: Vec<(f64, usize, usize)> = vec![];
                 for k in 0..OR_TAG.len() {
+                    if or_same && k == OR_M {
+                        continue;
+                    }
                     if let Some(o) = or_rng[k] {
                         tags.extend([(o.h, k, 0), (o.l, k, 1)]);
                     }
@@ -7106,7 +7118,7 @@ impl eframe::App for App {
                     let y = y_of(v).max(prev + 18.0);
                     prev = y;
                     let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
-                    pill(&painter, r, rgb(OR_COL[k]), &format!("{} {}", OR_TAG[k][j], fmt_price(v, step)), lum_text(OR_COL[k]), FontId::monospace(if fmt_price(v, step).len() > 7 { 10.0 } else { 11.0 }));
+                    pill(&painter, r, rgb(OR_COL[k]), &format!("{} {}", or_tag(k, j), fmt_price(v, step)), lum_text(OR_COL[k]), FontId::monospace(if or_same && k == OR_Q && fmt_price(v, step).len() > 7 { 9.0 } else if fmt_price(v, step).len() > 7 { 10.0 } else { 11.0 }));
                 }
             }
 
