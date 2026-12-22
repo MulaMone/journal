@@ -2389,6 +2389,7 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
   return out;
 }
 function orSame(R){return !!(R.Q&&R.M&&R.Q.a===R.M.a);} // first month of the quarter: QOR and MOR are the same week, so only the quarter line is drawn, tagged Q/MOR
+function orSameD(R){return !!(R.D&&R.W&&R.D.a===R.W.a);} // the month starts on the first session of this week: MD and WOR are the same candle, so only the MD line is drawn, tagged MD/WOR (the 30m week highlight stays)
 function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one. The OR button rides along both ways ("or"): the GPU chart answers with its own choice
   if(!window._edgeDesktop||window._edgeDetached) return;
   try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(Object.assign(rsiCfg(),{or:orCfg()})),cache:"no-store",signal:ac.signal}).then(function(r){return r.ok?r.json():null;}).then(function(g){if(g&&g.or&&orTake(g.or)&&!_isLocal) syncToCloud();}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
@@ -14664,7 +14665,7 @@ function chartTab(){
       // shaded + labelled WED, collapsing to W when zoomed out.
       // The Wednesday that is still being traded is NOT shaded until its session closes (it keeps its plain day label).
       var wedBands=[],liveWedT0=null;
-      // FRD / FGD / INSIDE day labels (30m chart) and the intraday "YEST:" badge. Filled in later, once the shared daily candles are in.
+      // FRD / FGD / INSIDE day labels and the "YEST:" badge (30m and lower, INTRADAY included; 1h INTRADAY: badge only). Filled in later, once the shared daily candles are in.
       var sigLabels=[],yestBadge=null;
       if(tf==="30m"){
         var lastWk=null,curW=null,nowDk=Math.floor(dayT(candles[candles.length-1])/86400);
@@ -15948,9 +15949,9 @@ function expiryEvents(sym){
       //  FRD = red candle (close < open) after a green day · FGD = green candle (close > open) after a red day (a doji or equal-color day before = none).
       //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FGD closed above the prior day's high ·
       //  "inside" = the day's whole range sat inside the prior day's range. INSIDE alone = inside day that did not flip color.
-      //  30m chart: label at the top of every finished day. Intraday mode: boxed "YEST:" badge for the day before the latest candle.
+      //  30m and lower (INTRADAY included): label at the top of every finished day + boxed "YEST:" badge for the day before the latest candle. 1h INTRADAY: badge only.
       //  BTC uses UTC days. A day still trading gets no label until its session has closed.
-      if(!eodOnly&&sym!=="US10Y"&&candles.length&&(tf==="30m"||intraday)) (function(){
+      if(!eodOnly&&sym!=="US10Y"&&candles.length&&(periodSec<=1800||intraday)) (function(){
         function dkOf(d){return sym==="BTC"?Math.floor(d.u/86400):Math.floor((d.t+anchorShift)/86400);} // BTC groups on UTC days
         var SIG_RED="#ff4444",SIG_GRN="#00b862",SIG_BLU="#8ab4ff";
         function sigClass(cu,pv){
@@ -15979,7 +15980,7 @@ function expiryEvents(sym){
             ds.push({u:pu,t:pu-etOff(pu),o:o,h:h,l:l,c:cl,done:c.complete!==false});
           });
           if(ds.length<3||!candles.length) return;
-          if(tf==="30m"){
+          if(periodSec<=1800){
             var byKey={};
             for(var i=1;i<ds.length;i++){
               if(!ds[i].done) continue; // still trading: no label until the session has closed
@@ -15994,7 +15995,7 @@ function expiryEvents(sym){
             });
             sigLabels=out;
           }
-          if(intraday||tf==="30m"){
+          if(intraday||periodSec<=1800){
             var curT=candles[candles.length-1].time,di=ds.length-1;
             while(di>0&&ds[di].t>curT) di--;
             if(di>=2&&dkOf(ds[di])===Math.floor(dayT(candles[candles.length-1])/86400)){
@@ -16440,7 +16441,7 @@ function expiryEvents(sym){
               var paneH=chartDiv.clientHeight-((chart.timeScale().height&&chart.timeScale().height())||26)-entryH;
               var items=[];
               lv.forEach(function(L){
-                if(L.or&&L.el.textContent!==L.or.tag) L.el.textContent=L.or.tag; // QOR <-> Q/MOR
+                if(L.or&&L.el.textContent!==L.or.tag) L.el.textContent=L.or.tag; // QOR <-> Q/MOR, MD <-> MD/WOR
                 var y=series.priceToCoordinate(L.or?(L.or.v||0):L.price);
                 if(!pivOn(L)){L.el.style.display="none";return;}
                 if(y==null||y<TAGH/2||y>paneH-TAGH/2){L.el.style.display="none";return;} // off the visible price range
@@ -16507,9 +16508,10 @@ function expiryEvents(sym){
           });
         }
         function labels(){
-          var on=orOn(),same=orSame(R);
+          var on=orOn(),same=orSame(R),sameD=orSameD(R);
           orLn.forEach(function(L){
-            var o=R[L.s];L.v=o&&!(same&&L.s==="M")?(L.hi?o.h:o.l):null;
+            var o=R[L.s];L.v=o&&!(same&&L.s==="M")&&!(sameD&&L.s==="W")?(L.hi?o.h:o.l):null;
+            if(L.s==="D") L.tag=(sameD?"MD/WOR":"MD")+(L.hi?"H":"L");
             if(L.s==="Q") L.tag=(same?"Q/MOR":"QOR")+(L.hi?"H":"L");
             if(intraday) return; // INTRADAY: tags share the level rows (lvlTagsPos)
             var want=on&&L.v!=null;
@@ -16554,7 +16556,7 @@ function expiryEvents(sym){
                 if(a!=null&&b!=null&&y0!=null&&y1!=null){ctx.globalAlpha=0.22;ctx.fillStyle=OR_COL[BOX];ctx.fillRect(Math.round((a-bs/2)*hr),Math.round(y0*vr),Math.round((b-a+bs)*hr),Math.round((y1-y0)*vr));ctx.globalAlpha=1;}
               }
               ["F","Q","D","M","W"].forEach(function(k){
-                var o=R[k];if(!o||(k==="M"&&orSame(R))) return;
+                var o=R[k];if(!o||(k==="M"&&orSame(R))||(k==="W"&&orSameD(R))) return;
                 var x=o.left?0:X(o.t0);if(x==null) return;
                 x=Math.max(0,Math.round(x*hr));if(x>=W) return;
                 var w=Math.max(1,Math.round((k==="D"?1:2)*vr));

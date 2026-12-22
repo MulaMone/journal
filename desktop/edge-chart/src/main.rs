@@ -3516,7 +3516,7 @@ fn intraday_levels(ds: &[Candle], cur_e: i64, anchor: i64, utc: bool) -> Vec<Lv>
 ///  FRD = red candle (close < open) after a green day · FGD = green candle (close > open) after a red day (a doji, or the same colour as the day before, is neither).
 ///  `brk`: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FGD closed above the prior day's high.
 ///  `inside`: the day's whole range sat inside the prior day's range. INSIDE alone = an inside day that did not flip colour.
-/// Same rule as the web chart (30m day labels + the intraday "YEST:" badge).
+/// Same rule as the web chart (day labels on 30m and lower + the "YEST:" badge).
 #[derive(Clone, Copy)]
 struct SigDay {
     k: Option<&'static str>,
@@ -6548,7 +6548,7 @@ impl eframe::App for App {
             let mut rows: Vec<Vec<(f32, f32)>> = vec![];
             // Intraday: a boxed badge top-centre telling what YESTERDAY was (FRD / FGD / INSIDE), from the daily candle before the one holding the newest chart candle.
             // Uses UTC days for BTC. Skipped when the daily series is stale (no bar for the newest candle's day).
-            let yest_badge: Option<(String, u32, f32)> = if (intraday || tf == "30m") && n > 0 && ds.len() >= 3 {
+            let yest_badge: Option<(String, u32, f32)> = if (intraday || matches!(tf, "2m" | "5m" | "30m")) && n > 0 && ds.len() >= 3 {
                 let cur_e = gt(&cs[n - 1], utc);
                 let mut di = ds.len() - 1;
                 while di > 0 && gt(&ds[di], utc) > cur_e {
@@ -6633,9 +6633,9 @@ impl eframe::App for App {
                     clip.text(Pos2::new(x0.max(plot.left()) + 4.0, plot.bottom() - 3.0), Align2::LEFT_BOTTOM, name, tiny.clone(), hexc(0xffb020, 0.85));
                 }
             }
-            // 30m: FRD / FGD / INSIDE at the top of every finished day (plain text, no tint). Line 1 = the day type, line 2 = "inside" / "broke low" / "broke high".
+            // 30m and lower (INTRADAY included): FRD / FGD / INSIDE at the top of every finished day (plain text, no tint). Line 1 = the day type, line 2 = "inside" / "broke low" / "broke high".
             // Built from the daily candles; a day still trading has no finished daily candle, so it gets no label until its session has closed.
-            if tf == "30m" && !dg.is_empty() && ds.len() >= 3 {
+            if matches!(tf, "2m" | "5m" | "30m") && !dg.is_empty() && ds.len() >= 3 {
                 let mut by_key: HashMap<i64, SigDay> = HashMap::new();
                 for i in 1..ds.len() {
                     if !ds[i].done {
@@ -6841,7 +6841,15 @@ impl eframe::App for App {
             }
             // first month of the quarter: QOR and MOR are the same week, so only the quarter line is drawn, tagged Q/MOR
             let or_same = matches!((or_rng[OR_Q], or_rng[OR_M]), (Some(q), Some(m)) if q.a == m.a);
-            let or_tag = |k: usize, j: usize| if or_same && k == OR_Q { ["Q/MORH", "Q/MORL"][j] } else { OR_TAG[k][j] };
+            // the month starts on the first session of this week: MD and WOR are the same candle, so only the MD line is drawn, tagged MD/WOR (the 30m week highlight stays)
+            let or_same_d = matches!((or_rng[OR_D], or_rng[OR_W]), (Some(d), Some(w)) if d.a == w.a);
+            let or_hide = |k: usize| (or_same && k == OR_M) || (or_same_d && k == OR_W);
+            let or_joint = |k: usize| (or_same && k == OR_Q) || (or_same_d && k == OR_D);
+            let or_tag = |k: usize, j: usize| match k {
+                OR_Q if or_same => ["Q/MORH", "Q/MORL"][j],
+                OR_D if or_same_d => ["MD/WORH", "MD/WORL"][j],
+                _ => OR_TAG[k][j],
+            };
             {
                 let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
                 let boxed = match tf {
@@ -6870,7 +6878,7 @@ impl eframe::App for App {
                         let (bx0, bx1) = (x_of(ib as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, y_of(o.h)), Pos2::new(bx1, y_of(o.l))), 0.0, hexc(OR_COL[k], 0.22));
                     }
-                    if or_same && k == OR_M {
+                    if or_hide(k) {
                         continue; // the highlight above stays
                     }
                     let x0 = if dk(&cs[0]) > a { plot.left() } else { x_of(i0 as f32).max(plot.left()) }; // began before the first loaded bar: from the left edge
@@ -6904,7 +6912,7 @@ impl eframe::App for App {
                 }
                 // OR tags share these rows; w = 0: their lines are drawn by the OR block above
                 for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2)] {
-                    if or_same && k == OR_M {
+                    if or_hide(k) {
                         continue;
                     }
                     if let Some(o) = or_rng[k] {
@@ -7104,7 +7112,7 @@ impl eframe::App for App {
             if !intraday {
                 let mut tags: Vec<(f64, usize, usize)> = vec![];
                 for k in 0..OR_TAG.len() {
-                    if or_same && k == OR_M {
+                    if or_hide(k) {
                         continue;
                     }
                     if let Some(o) = or_rng[k] {
@@ -7118,7 +7126,7 @@ impl eframe::App for App {
                     let y = y_of(v).max(prev + 18.0);
                     prev = y;
                     let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
-                    pill(&painter, r, rgb(OR_COL[k]), &format!("{} {}", or_tag(k, j), fmt_price(v, step)), lum_text(OR_COL[k]), FontId::monospace(if or_same && k == OR_Q && fmt_price(v, step).len() > 7 { 9.0 } else if fmt_price(v, step).len() > 7 { 10.0 } else { 11.0 }));
+                    pill(&painter, r, rgb(OR_COL[k]), &format!("{} {}", or_tag(k, j), fmt_price(v, step)), lum_text(OR_COL[k]), FontId::monospace(if or_joint(k) && fmt_price(v, step).len() > 7 { 9.0 } else if fmt_price(v, step).len() > 7 { 10.0 } else { 11.0 }));
                 }
             }
 
