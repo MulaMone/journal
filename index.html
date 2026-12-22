@@ -11842,6 +11842,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
 }
 // Saved copy of the 400R bars (memory + the same IndexedDB store as the other charts), so opening the view paints at once.
 var _rangeCache=null,RANGE_CACHE_KEY="range|NQ|400";
+var _ntSaved=null; // NinjaTrader's 400R bars from the last time a range chart was open {rows,gen}: the next open only asks for the newer ones
 function rangeCacheMerge(rows){
   if(!_rangeCache) return;
   var first=rows[0].id,had=_rangeCache.rows[_rangeCache.rows.length-1];
@@ -12213,8 +12214,31 @@ function rangeChartTab(){
   var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,ntGoneAt=0,cloudRows=[];
   function ntRow(a,done){return {id:"n"+a[0],t:a[0],o:a[1],h:a[2],l:a[3],c:a[4],done:done};}
   function ntMerge(rows){if(!ntOn)return rows;var f=ntRows[0].t;return rows.filter(function(r){return +r.t<f;}).concat(ntRows);}
+  // Before the first paint: ask NinjaTrader for its bars, so the chart opens on them, once. (It used to open on the cloud bars and swap to NinjaTrader's a second or two later: the jump.)
+  // Refused at once when NinjaTrader is closed or this is not the PC; a slow answer is dropped after 0.7s and ntTick picks the bars up as before. Never rejects.
+  function ntOpen(cloud){
+    if(isMobile())return Promise.resolve();
+    var ac=new AbortController(),to=setTimeout(function(){ac.abort();},700);
+    function get(sv){
+      var last=sv&&sv.rows[sv.rows.length-1];
+      return fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(last?last.t:0),{signal:ac.signal,cache:"no-store"})
+        .then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();})
+        .then(function(j){
+          var b=j.bars||[],n=b.length,rows;if(!n)return;
+          if(j.all)rows=b.map(function(a,k){return ntRow(a,k<n-1);});
+          else if(last&&(j.gen||0)===sv.gen&&b[0][0]===last.t&&b[0][1]===last.o)rows=sv.rows.slice(0,-1).concat(b.map(function(a,k){return ntRow(a,k<n-1);}));
+          else return last?get(null):undefined; // NinjaTrader rebuilt its bars since: all of them again
+          return cloud.then(function(c){
+            var cr=c&&c.rows,cl=cr&&cr[cr.length-1];
+            if(j.age>180&&!(cl&&+cl.t<=b[n-1][0]+1))return; // no trade for 3 minutes and the cloud may be ahead: ntTick decides
+            ntRows=rows;ntGen=j.gen||0;ntOn=true;_ntSaved={rows:rows,gen:ntGen};
+          });
+        });
+    }
+    return get(_ntSaved).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(to);});
+  }
   function ntOff(){
-    if(!ntOn)return;ntOn=false;ntGoneAt=Date.now();ntRows=[];if(liveCheckFn)liveCheckFn();
+    if(!ntOn)return;ntOn=false;_ntSaved=null;ntGoneAt=Date.now();ntRows=[];if(liveCheckFn)liveCheckFn();
     clearInterval(timer);loadFresh(); // back to the cloud bars
   }
   function ntTake(j){
@@ -12224,8 +12248,8 @@ function rangeChartTab(){
     if(!ntOn||j.all){
       if(!j.all)return;
       ntRows=b.map(function(a,k){return ntRow(a,k<n-1);});
-      var was=ntOn;ntOn=true;apply(cloudRows);
-      if(!was&&Date.now()-ntGoneAt>60000){try{chart.priceScale("right").applyOptions({autoScale:true});chart.timeScale().setVisibleLogicalRange({from:Math.max(0,RB.length-60),to:RB.length+8});}catch(e){_dbg(e);}}
+      var was=ntOn;ntOn=true;_ntSaved={rows:ntRows,gen:ntGen};apply(cloudRows);
+      if(!was&&Date.now()-ntGoneAt>60000){try{chart.priceScale("right").applyOptions({autoScale:true});chart.timeScale().setVisibleLogicalRange({from:Math.max(0,RB.length-45),to:RB.length+8});}catch(e){_dbg(e);}} // same width as the opening view (build): another width here is a zoom jump
       if(!was&&livePaintFn)livePaintFn("nt");
       return;
     }
@@ -13322,6 +13346,7 @@ function rangeChartTab(){
   }
   function build(rows){
     cloudRows=rows;var rawLast=rows.length?rows[rows.length-1].id:0;
+    rows=ntMerge(rows); // NinjaTrader's bars on top when ntOpen got them
     if(is1k)rows=rangeAgg(rows,1000);
     rows.forEach(barOf);dropGhosts();var bars=RB;
     chgAt=Date.now(); // the tick count / timer strip shows from the first paint (it was hidden until the forming bar next changed); it still hides after 10 min without a change
@@ -13377,6 +13402,7 @@ function rangeChartTab(){
     })();
     lastId=rawLast;
     status(rows[rows.length-1],n);
+    if(ntOn&&livePaintFn)livePaintFn("nt");
     if(!isMobile())ntT=setInterval(ntTick,250);
   }
   function poll(){
@@ -13444,7 +13470,10 @@ function rangeChartTab(){
       else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
   }
-  (is1k?(_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)):(_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY))).then(function(c){
+  var big0=_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY),saved0=is1k?big0:_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY);
+  Promise.all([saved0,big0,ntOpen(saved0)]).then(function(a){
+    var c=a[0];
+    if(!is1k&&!k1Base&&a[1]&&a[1].rows&&a[1].rows.length)k1Base=a[1].rows; // the saved 1k history: 1k boxes and star colours are right from the first paint (k1Load refreshes it)
     setTimeout(function(){ // after the tab is on the page, so the chart has a size
       if(!series&&!gone()&&c&&c.rows&&c.rows.length&&Date.now()-c.t<=CHART_CACHE_TTL){if(is1k)_bigCache=c;else _rangeCache=c;try{build(c.rows);}catch(e){_dbg(e);}}
       if(!gone())loadFresh();

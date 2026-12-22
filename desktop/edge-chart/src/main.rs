@@ -153,6 +153,7 @@ struct Shared {
     daily: Vec<Candle>,
     m5: Vec<Candle>,
     h4: Vec<Candle>, // NQ 4h bars (18:00 ET anchor) behind the 4h 21 EMA on the 2m - 1h charts
+    k1f: Option<K1Form>,     // the forming 1k bar and both EMAs up to the bar before it: the 400R chart moves its 1k lines with the live price from these
     k1e: Option<(f64, f64)>, // 1k EMA 13 / 50 of the NQ futures 1k bars (futures prices), kept by k1_poll
     vol_seen: bool,          // the chart on screen has candles with volume (the daily VWAP button is hidden when it has none)
     k1_want: bool,           // a chart is showing the 1k EMAs (MA button or INTRADAY): k1_poll only works while this is set
@@ -2021,18 +2022,42 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             continue;
         }
         let bars = k1_bars(&cs);
-        let ema = |len: f64| -> f64 {
+        let ema_n = |len: f64, n: usize| -> Option<f64> {
             let mut v: Option<f64> = None;
-            for (b, _) in &bars {
+            for (b, _) in &bars[..n] {
                 v = Some(match v {
                     None => b.c,
                     Some(x) => x + (b.c - x) * 2.0 / (len + 1.0),
                 });
             }
-            ((v.unwrap_or(0.0)) * 4.0).round() / 4.0
+            v
         };
-        shared.lock().unwrap().k1e = Some((ema(13.0), ema(50.0)));
+        let ema = |len: f64| -> f64 { (ema_n(len, bars.len()).unwrap_or(0.0) * 4.0).round() / 4.0 };
+        let form = match (bars.last(), ema_n(13.0, bars.len() - 1), ema_n(50.0, bars.len() - 1)) {
+            (Some((b, _)), Some(e13), Some(e50)) => Some(K1Form { e13, e50, h: b.h, l: b.l }),
+            _ => None,
+        };
+        {
+            let mut s = shared.lock().unwrap();
+            s.k1e = Some((ema(13.0), ema(50.0)));
+            s.k1f = form;
+        }
         ctx.request_repaint();
+    }
+}
+#[derive(Clone, Copy)]
+struct K1Form {
+    e13: f64,
+    e50: f64,
+    h: f64,
+    l: f64,
+}
+impl K1Form {
+    /// EMA 13 / 50 with the forming bar at price `px`. Past the bar's 1000 points it has closed at its far end: held there until k1_poll reads the next bar.
+    fn at(&self, px: f64) -> (f64, f64) {
+        let c = px.clamp(self.h - 1000.0, self.l + 1000.0);
+        let f = |e: f64, len: f64| ((e + (c - e) * 2.0 / (len + 1.0)) * 4.0).round() / 4.0;
+        (f(self.e13, 13.0), f(self.e50, 50.0))
     }
 }
 fn gap_poll(shared: Arc<Mutex<Shared>>, base: String, tok: String) {
@@ -7978,7 +8003,7 @@ impl eframe::App for App {
             let mut ema_tag_ys: Vec<f32> = vec![]; // tag rows already used by the intraday EMA tags (the daily EMA tags step clear of them)
             // The MAs of NQ's 2m - 1h charts: INTRADAY shows the full set on all of them; the MA button shows D 14 / D 31, 4h 21 and the 1k lines, the 5m 20 / 5m 50 only on the 5m chart and the 2m 14 only on 2m.
             let ma_set = self.sym == "NQ" && !is_range && (intraday || (self.show_ma && INTRA_TFS.contains(&tf)));
-            self.shared.lock().unwrap().k1_want = ma_set;
+            self.shared.lock().unwrap().k1_want = ma_set || (is_range && self.sym == "NQ");
             // ═════════ 5m EMA 20 / 50 (NQ, intraday mode; the MA button on the 5m chart) ═════════
             if ma_set && (intraday || tf == "5m") && m5.len() > 50 {
                 for (len, tag, col, tcol, dashed) in [(20usize, "5m 20", 0x1d4ed8u32, 0x3b6fe0u32, false), (50, "5m 50", 0xce4b05, 0xee6a1f, true)] {
@@ -8096,19 +8121,24 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ 1k 13 / 1k 50 (NQ, INTRADAY or the MA button): like the 400R chart, a dashed price line from the newest bar forward and a coloured price box on the axis ═════════
+            // ═════════ 1k 13 / 1k 50 (NQ: always on the 400R chart; INTRADAY or the MA button on 2m - 1h): like the web 400R chart, a dashed price line from the newest bar forward and a coloured price box on the axis ═════════
             // Futures prices. On CFD candles the stored futures -> CFD gap (the one the rays use, CFD minus futures) is added; none stored yet = not drawn. On NinjaTrader's futures candles no gap.
-            if ma_set && !cs.is_empty() {
-                let k1 = self.shared.lock().unwrap().k1e;
-                let shift: Option<f64> = if src_nt { Some(0.0) } else { self.rays.bas.get(&self.sym).map(|o| o.0) };
+            // The 400R chart is always on futures bars, so no gap there, and its lines move with the live price.
+            if (ma_set || (is_range && self.sym == "NQ")) && !cs.is_empty() {
+                let k1 = {
+                    let s = self.shared.lock().unwrap();
+                    if is_range { s.k1f.map(|f| f.at(cs[cs.len() - 1].c)).or(s.k1e) } else { s.k1e }
+                };
+                let shift: Option<f64> = if src_nt || is_range { Some(0.0) } else { self.rays.bas.get(&self.sym).map(|o| o.0) };
                 if let (Some((a, b)), Some(g)) = (k1, shift) {
                     let lx = x_of((cs.len() - 1) as f32).max(plot.left());
                     let lav = rgb(0xc4b5fd);
                     let mut sp: Vec<(f64, u32, u32, Color32)> = vec![(a + g, 0xffffff, 0xc4b5fd, Color32::BLACK), (b + g, 0x7e22ce, 0x7e22ce, Color32::WHITE)];
                     sp.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
-                    let mut ys: Vec<f32> = sp.iter().map(|x| y_of(x.0).clamp(plot.top() + 9.0, plot.bottom() - 9.0)).collect();
+                    let y_max = plot.bottom() - if is_range { 35.0 } else { 9.0 }; // 400R: above the bar timer strip, like the web
+                    let mut ys: Vec<f32> = sp.iter().map(|x| y_of(x.0).clamp(plot.top() + 9.0, y_max)).collect();
                     if ys.len() == 2 && ys[0] - ys[1] < 19.0 {
-                        if ys[1] + 19.0 <= plot.bottom() - 9.0 {
+                        if ys[1] + 19.0 <= y_max {
                             ys[0] = ys[1] + 19.0;
                         } else {
                             ys[1] = ys[0] - 19.0;
