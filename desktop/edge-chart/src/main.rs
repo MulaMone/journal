@@ -5759,6 +5759,8 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
                 self.ca_title = t;
             }
+            // repaint just as the next second starts, so the countdown changes on the second (the usual 500 ms repaint could leave it up to half a second late)
+            ctx.request_repaint_after(Duration::from_millis(1002 - now_ms().rem_euclid(1000) as u64));
             if ca.0 == 4 && self.ca_fired != ca.2 {
                 self.ca_fired = ca.2;
                 self.ca_flash = Some(std::time::Instant::now());

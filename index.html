@@ -3903,7 +3903,8 @@ function caPhoneMode(p){
 // pill for a chart header (detached windows, phone); the ticker fills it in
 function caPillAttach(sh){
   if(!(isMobile()||window._edgeDetached)) return;
-  caCss();var p=document.createElement("span");p.className="ca-pill";p.setAttribute("data-ca",isMobile()?"k":"a");sh.appendChild(p);caTick(true);
+  caCss();var p=document.createElement("span");p.className="ca-pill";p.setAttribute("data-ca",isMobile()?"k":"a");sh.appendChild(p);
+  var n=0,go=function(){if(p.isConnected) caTick(true);else if(n++<30) requestAnimationFrame(go);};go(); // fill it in as soon as the new header is on screen (a timeframe switch rebuilds it), not on the next 1 s tick
 }
 function caTop(s){
   var tb=document.getElementById("topbar"),el=document.getElementById("ca-top");
@@ -3926,10 +3927,26 @@ function caColors(s){
     return c&&c.mid?(+c.mid.c>=+c.mid.o?"green":"red"):null;});};
   return Promise.all([g("H4"),s.h8?g("H8"):null]).catch(function(e){window._dbg&&_dbg(e);return null;});
 }
+// the close pop-up (as in the mockup): clock icon, "4H + 8H closed", each candle's colour, 8 s. Sits at the top of the chart, so the countdown pill stays in view.
+var CA_CLOCK='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+function caCard(s,cl){
+  try{
+    alCss();var old=document.getElementById("ca-card");if(old) old.remove();
+    var hr=((s.T%86400)/3600)|0,tm=(hr%12||12)+":00 "+(hr<12?"AM":"PM")+" ET",C={green:"#00e676",red:"#ff5c6c"},sub="";
+    if(cl&&cl[0]) sub+='4H <b style="color:'+C[cl[0]]+'">'+cl[0]+'</b> · ';
+    if(s.h8&&cl&&cl[1]) sub+='8H <b style="color:'+C[cl[1]]+'">'+cl[1]+'</b> · ';
+    var d=document.createElement("div");d.id="ca-card";d.className="al-toast";d.style.setProperty("--c","#22d3ee");d.style.setProperty("--cb","rgba(34,211,238,.15)");
+    d.innerHTML='<div class="ic">'+CA_CLOCK+'</div><div class="tx"><div class="t1">'+(s.h8?"4H + 8H":"4H")+' closed</div><div class="t2">'+sub+tm+'</div></div><div class="x">\u2715</div><div class="bar"></div>';
+    var an=[].filter.call(document.querySelectorAll("#chart-canvas-anchor"),function(e){return e.offsetWidth>0;})[0],tb=document.getElementById("topbar"),r=an?an.getBoundingClientRect():null;
+    var w=Math.min(380,window.innerWidth-24),cx=r&&!isMobile()?r.left+r.width/2:window.innerWidth/2,top=isMobile()?12:r?r.top+12:(tb?tb.getBoundingClientRect().bottom:0)+10; // desktop: top of the chart (other tabs: under the header); phone: top of the screen, like the price-alert pop-up
+    d.style.cssText+=";position:fixed;z-index:100000;width:"+w+"px;left:"+Math.round(Math.max(12,Math.min(window.innerWidth-w-12,cx-w/2)))+"px;top:"+Math.round(Math.max(8,top))+"px";
+    var close=function(){if(!d.parentNode) return;d.classList.add("out");setTimeout(function(){if(d.parentNode) d.parentNode.removeChild(d);},220);};
+    d.querySelector(".x").addEventListener("click",close);document.body.appendChild(d);setTimeout(close,8000);
+  }catch(e){window._dbg&&_dbg(e);}
+}
 function caFire(s){
-  var hr=((s.T%86400)/3600)|0,tm=(hr%12||12)+":00 "+(hr<12?"AM":"PM")+" ET",title="NQ "+(s.h8?"4H + 8H":"4H")+" closed";
   document.body.classList.remove("ca-glow");document.body.classList.add("ca-flash");setTimeout(function(){document.body.classList.remove("ca-flash");},2300);
-  var done=false,show=function(cl){if(done) return;done=true;alToast((cl&&cl[0]?"4H "+cl[0]+(s.h8&&cl[1]?" · 8H "+cl[1]:"")+" · ":"")+tm,"info",title);};
+  var done=false,show=function(cl){if(done) return;done=true;caCard(s,cl);};
   caColors(s).then(show,function(){show(null);});setTimeout(function(){show(null);},2500); // never wait long for the colours
 }
 function caTick(quiet){
