@@ -3465,15 +3465,16 @@ const OR_M: usize = 2; // MOR: the first weekly candle of the month (a split wee
 const OR_W: usize = 3; // WOR: the first session of the week
 const OR_D: usize = 4; // MD: the first trading day of the month (thin dashed, daily chart and lower)
 const OR_T: usize = 5; // TUE: Tuesday, only the side(s) where it traded beyond WOR (dashed; see or_side)
-const OR_COL: [u32; 6] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5, 0xb07fba, 0x4a78b5];
-const OR_TAG: [[&str; 2]; 6] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"], ["MDH", "MDL"], ["TUEH", "TUEL"]];
+const OR_Y: usize = 6; // YOR: the whole first quarter (Jan to Mar), only once it is complete; its lines run from the start of the 2nd quarter (see or_y_start) to Dec 31
+const OR_COL: [u32; 7] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5, 0xb07fba, 0x4a78b5, 0xb5b04a];
+const OR_TAG: [[&str; 2]; 7] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"], ["MDH", "MDL"], ["TUEH", "TUEL"], ["YORH", "YORL"]];
 /// Trading days (day number, high, low) up to the newest candle on the chart: the daily candles, with the day(s) still trading kept fresh from the chart's own candles.
 fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -> Vec<(i64, f64, f64)> {
     let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
     let Some(last) = cs.last() else { return vec![] };
     let cap = dk(last) + if weekly { 6 } else { 0 };
     let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
-    for d in &ds[ds.len().saturating_sub(200)..] { // 200 days: more than a full quarter plus the days before it
+    for d in &ds[ds.len().saturating_sub(400)..] { // 400 days: more than a full year (YOR) plus the days before it
         let k = dk(d);
         if k <= cap {
             let x = m.entry(k).or_insert((d.h, d.l));
@@ -3506,8 +3507,8 @@ fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -
     m.into_iter().map(|(k, (h, l))| (k, h, l)).collect()
 }
 /// The ranges of the CURRENT quarter / month / week (the last day in `days` is today). Same rules as the web chart's orRanges.
-fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 6] {
-    let mut out = [None; 6];
+fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 7] {
+    let mut out = [None; 7];
     let (Some(first), Some(last)) = (days.first(), days.last()) else { return out };
     let ym = |dk: i64| {
         let (y, m, _) = ymd(dk * 86400);
@@ -3536,10 +3537,77 @@ fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 6] {
     if !or_side(&out, OR_T, 0) && !or_side(&out, OR_T, 1) {
         out[OR_T] = None; // Tuesday stayed inside the first session's range
     }
+    let y0 = cm.div_euclid(12) * 12;
+    if cm - y0 >= 3 {
+        out[OR_Y] = make(days.iter().filter(|x| (y0..y0 + 3).contains(&ym(x.0))).collect()); // the first quarter, only when it is complete
+    }
     out
 }
+/// First trading day (day number) of YOR's lines: Apr 1; on the weekly chart the Monday of the 2nd quarter's first week (Wednesday rule, the QUARTER line there).
+/// `a` = any day of the year's first quarter.
+fn or_y_start(a: i64, weekly: bool) -> i64 {
+    let (y, _, _) = ymd(a * 86400);
+    let apr1 = chrono::NaiveDate::from_ymd_opt(y as i32, 4, 1).and_then(|d| d.and_hms_opt(0, 0, 0)).map_or(a, |d| d.and_utc().timestamp().div_euclid(86400));
+    if !weekly {
+        return apr1;
+    }
+    let mut w = (apr1 + 3).div_euclid(7);
+    if ymd((w * 7 - 1) * 86400).1 < 3 {
+        w += 1; // that week's Wednesday is still in March
+    }
+    w * 7 - 3
+}
+/// The day number of the newest trading day whose session has closed: 17:00 ET, by the clock (BTC: 00:00 UTC).
+fn closed_day(now: i64, utc: bool) -> i64 {
+    if utc { now.div_euclid(86400) - 1 } else { (now + off(now) + 7 * 3600).div_euclid(86400) - 1 } // 17:00 ET + 7h = the next day
+}
+/// The daily candles for the FRD / FGD / INSIDE labels: the newest day(s) brought up to date from the chart's own candles (`own`; not on the 400R chart, which is on futures
+/// prices), and a day marked done as soon as its session has closed, without waiting for the feed (that only happens at the 18:00 reopen, after the weekend on a Friday).
+fn sig_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, own: bool, now: i64) -> Vec<Candle> {
+    let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
+    let mut out = ds.to_vec();
+    if let (true, Some(newest), Some(dk0)) = (own, ds.last().map(|d| dk(d)), cs.first().map(|c| dk(c))) {
+        for c in &cs[cs.partition_point(|c| dk(c) < newest)..] {
+            let k = dk(c);
+            let l = out.len() - 1;
+            if dk(&out[l]) == k {
+                let d = &mut out[l];
+                d.h = d.h.max(c.h);
+                d.l = d.l.min(c.l);
+                d.c = c.c;
+            } else if k != dk0 {
+                out.push(Candle { done: false, ..*c }); // the chart's first day may be cut off: not used
+            }
+        }
+    }
+    let closed = closed_day(now, utc);
+    for d in out.iter_mut().rev().take(10) {
+        d.done |= dk(d) <= closed;
+    }
+    out
+}
+/// Quarter number of a day (year * 4 + 0..3).
+fn quarter_of(dk: i64) -> i64 {
+    let (y, m, _) = ymd(dk * 86400);
+    y * 4 + m / 3
+}
+/// Open and close of every calendar quarter in the daily candles; the first one is only partly loaded and left out.
+fn quarter_oc(ds: &[Candle], anchor: i64, utc: bool) -> BTreeMap<i64, (f64, f64)> {
+    let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for d in ds {
+        m.entry(quarter_of((gt(d, utc) + anchor).div_euclid(86400))).or_insert((d.o, d.c)).1 = d.c;
+    }
+    m.pop_first();
+    m
+}
+/// The quarter of the session trading now, or of the next one once today's has closed / over the weekend: an older quarter is finished.
+fn quarter_now(now: i64, utc: bool) -> i64 {
+    let dk = closed_day(now, utc) + 1;
+    quarter_of(dk + if utc { 0 } else { match weekday(dk) { 6 => 2, 0 => 1, _ => 0 } })
+}
+
 /// Is this line (j: 0 = high, 1 = low) of range k drawn? Always, except Tuesday's: only a side where it traded beyond the week's first session.
-fn or_side(r: &[Option<OrRange>; 6], k: usize, j: usize) -> bool {
+fn or_side(r: &[Option<OrRange>; 7], k: usize, j: usize) -> bool {
     if k != OR_T {
         return true;
     }
@@ -6767,7 +6835,9 @@ impl eframe::App for App {
             let mut rows: Vec<Vec<(f32, f32)>> = vec![];
             // Intraday: a boxed badge top-centre telling what YESTERDAY was (FRD / FGD / INSIDE), from the daily candle before the one holding the newest chart candle.
             // Uses UTC days for BTC. Skipped when the daily series is stale (no bar for the newest candle's day).
-            let yest_badge: Option<(String, u32, f32)> = if intraday && n > 0 && ds.len() >= 3 {
+            let sig_ds = if intraday || secs <= 1800 { sig_days(&cs, &ds, anchor, utc, !is_range, now_ms() / 1000) } else { vec![] };
+            let yest_badge: Option<(String, u32, f32)> = if intraday && n > 0 && sig_ds.len() >= 3 {
+                let ds = &sig_ds;
                 let cur_e = gt(&cs[n - 1], utc);
                 let mut di = ds.len() - 1;
                 while di > 0 && gt(&ds[di], utc) > cur_e {
@@ -6837,6 +6907,59 @@ impl eframe::App for App {
                     clip.text(Pos2::new(l0, plot.top() + 2.0 + r as f32 * 12.0), Align2::LEFT_TOP, txt, tiny.clone(), rgb(*c));
                 }
             }
+            // Quarter numbers (W / D / 8h): 1 - 4 at the top centre of each quarter. Solid green = the quarter closed above its open, solid red = below, grey = equal.
+            // The quarter still trading is hollow and follows the live price; it fills in at its last 17:00 ET close. Same rules as the web chart.
+            if matches!(tf, "W" | "D" | "8h") && !intraday && n > 0 && !ds.is_empty() {
+                let qk = |c: &Candle| quarter_of((gt(c, utc) + anchor + if tf == "W" { 2 * 86400 } else { 0 }).div_euclid(86400));
+                let oc = quarter_oc(&ds, anchor, utc);
+                let (now_q, last_q) = (quarter_now(now_ms() / 1000, utc), qk(&cs[n - 1]));
+                let qf = FontId::monospace(22.0);
+                // the O / H / L / C readout and the symbol line sit at the top left: a number that would land on them drops below
+                let ow = text_w(&painter, "O 00000.00  H 00000.00  L 00000.00  C 00000.00  +000.00", &FontId::monospace(13.0));
+                let tw = text_w(&painter, &format!("{} · {}", self.sym, self.tf), &FontId::proportional(13.0));
+                while rows.len() < 4 {
+                    rows.push(vec![]);
+                }
+                for (r, w) in [(0, ow), (1, ow), (2, tw), (3, tw)] {
+                    rows[r].push((plot.left(), plot.left() + 10.0 + w));
+                }
+                let mut i1 = n;
+                while i1 > 0 {
+                    let q = qk(&cs[i1 - 1]);
+                    let i0 = cs[..i1].partition_point(|c| qk(c) < q);
+                    let (x0, x1) = (x_of(i0 as f32).max(plot.left()), (x_of((i1 - 1) as f32) + sp / 2.0).min(plot.right()));
+                    i1 = i0;
+                    if x1 < plot.left() {
+                        break; // everything older is off screen too
+                    }
+                    let Some(&(qo, qc)) = oc.get(&q) else { continue };
+                    let txt = (q.rem_euclid(4) + 1).to_string();
+                    let w = text_w(&painter, &txt, &qf);
+                    if x0 > plot.right() || (x1 - x0 < w + 8.0 && q != last_q) {
+                        continue; // off screen or too squeezed to read
+                    }
+                    let lx = ((x0 + x1 - w) / 2.0).min(plot.right() - w - 2.0);
+                    let mut sn = 0usize;
+                    while (0..2).any(|k| rows.get(sn + k).map_or(false, |row| row.iter().any(|s| lx < s.1 + 3.0 && lx + w > s.0 - 3.0))) {
+                        sn += 1;
+                    }
+                    for k in 0..2 {
+                        while rows.len() <= sn + k {
+                            rows.push(vec![]);
+                        }
+                        rows[sn + k].push((lx, lx + w));
+                    }
+                    let live = q >= now_q;
+                    let c = if q == last_q && (live || tf != "W") { cs[n - 1].c } else { qc }; // weekly: the last bar of a finished quarter can reach into the next one
+                    let col = rgb(if c > qo { 0x00e676 } else if c < qo { 0xff4444 } else { 0x8fa3c7 });
+                    let p = Pos2::new(lx, plot.top() + 1.0 + sn as f32 * 12.0);
+                    // egui has no outlined text: the digit is drawn one point out in every direction, then (hollow) its inside is painted in the background colour
+                    for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
+                        clip.text(p + Vec2::new(dx, dy), Align2::LEFT_TOP, &txt, qf.clone(), col);
+                    }
+                    clip.text(p, Align2::LEFT_TOP, &txt, qf.clone(), if live { BG } else { col });
+                }
+            }
             // weekday names for the current week (<=30m)
             if secs <= 1800 && !dg.is_empty() {
                 let wk0 = marks.iter().filter(|m| m.1 == "WEEK").map(|m| m.0).max().unwrap_or(0);
@@ -6853,8 +6976,9 @@ impl eframe::App for App {
                 }
             }
             // 30m and lower (INTRADAY included): FRD / FGD / INSIDE at the top of every finished day (plain text, no tint). Line 1 = the day type, line 2 = "inside" / "broke low" / "broke high".
-            // Built from the daily candles; a day still trading has no finished daily candle, so it gets no label until its session has closed.
-            if matches!(tf, "2m" | "5m" | "30m") && !dg.is_empty() && ds.len() >= 3 {
+            // Built from the daily candles; a day still trading gets no label until its session has closed (17:00 ET by the clock, see sig_days).
+            if matches!(tf, "2m" | "5m" | "30m") && !dg.is_empty() && sig_ds.len() >= 3 {
+                let ds = &sig_ds;
                 let mut by_key: HashMap<i64, SigDay> = HashMap::new();
                 for i in 1..ds.len() {
                     if !ds[i].done {
@@ -7057,7 +7181,7 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ OR: opening-range lines (quarter, first month of the quarter, month, week), the OR button at the bottom left. Every chart except the 400R; same rules as the web chart ═════════
+            // ═════════ OR: opening-range lines (first quarter of the year once complete, quarter, first month of the quarter, month, week), the OR button at the bottom left. Every chart except the 400R; same rules as the web chart ═════════
             // Highlight only on W (first month of the quarter), D (month) and 30m (week, not in INTRADAY). Lines run from the first candle of the range to the right edge, behind the candles.
             if self.or_chk.map_or(true, |t| t.elapsed() >= Duration::from_millis(500)) {
                 self.or_chk = Some(std::time::Instant::now());
@@ -7067,7 +7191,7 @@ impl eframe::App for App {
                     (self.or_ts, self.or_on) = (ts, on);
                 }
             }
-            let mut or_rng: [Option<OrRange>; 6] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 6] };
+            let mut or_rng: [Option<OrRange>; 7] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 7] };
             if tf == "W" {
                 or_rng[OR_D] = None; // the first day of the month is not shown on the weekly chart
             }
@@ -7090,9 +7214,11 @@ impl eframe::App for App {
                     "30m" if !intraday => Some(OR_W),
                     _ => None,
                 };
-                for k in [OR_F, OR_Q, OR_D, OR_M, OR_T, OR_W] {
+                for k in [OR_Y, OR_F, OR_Q, OR_D, OR_M, OR_T, OR_W] {
                     let Some(o) = or_rng[k] else { continue };
-                    let a = if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
+                    let a = if k == OR_Y {
+                        or_y_start(o.a, tf == "W").min(dk(&cs[n - 1])) // weekly: the 2nd quarter's first weekly candle may not be up yet
+                    } else if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
                     let i0 = cs.partition_point(|c| dk(c) < a);
                     let i1 = cs.partition_point(|c| dk(c) <= o.b); // one past the last bar of the range
                     if i0 >= n {
@@ -7159,7 +7285,7 @@ impl eframe::App for App {
                     lv.sort_by(|a, b| b.rank.cmp(&a.rank)); // stable: highest timeframe first
                 }
                 // OR tags share these rows; w = 0: their lines are drawn by the OR block above
-                for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2), (OR_T, 2)] {
+                for (k, rank) in [(OR_Y, 5), (OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2), (OR_T, 2)] {
                     if or_hide(k) {
                         continue;
                     }
@@ -9324,7 +9450,7 @@ impl eframe::App for App {
             // ═════════ OR button: bottom left of the chart, one switch for every chart (shared with the web chart and the phone) ═════════
             if !is_range {
                 let br = Rect::from_min_size(Pos2::new(plot.left() + 8.0, plot.bottom() - 18.0 - 28.0), Vec2::new(34.0, 28.0));
-                let bsp = ui.interact(br, egui::Id::new("or_btn"), Sense::click()).on_hover_text("Opening ranges: quarter, first month of the quarter, month, week");
+                let bsp = ui.interact(br, egui::Id::new("or_btn"), Sense::click()).on_hover_text("Opening ranges: year (first quarter), quarter, first month of the quarter, month, week");
                 if bsp.clicked() {
                     let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
                     self.or_on = !self.or_on;

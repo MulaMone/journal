@@ -2341,10 +2341,10 @@ function maFlip(){window._maSess=!maOn();}
 function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
 function vwFlip(){window._vwOff=vwOn();}
 // ── OR (opening range) lines: one button for every chart. Saved as "or_cfg" {on, ts}; the newest press (ts) wins between devices and the GPU chart. Starts OFF. ──
-// QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · MD = first trading day of the month (thin dashed, daily chart and lower) · WOR = first session of the week · TUE = Tuesday, only the side(s) where it traded beyond WOR (dashed).
-var OR_COL={Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",D:"#b07fba",W:"#4a78b5",T:"#4a78b5"},OR_BTN="#e2e8f0";
+// YOR = the whole first quarter (Jan to Mar): only once that quarter is complete, from the start of the 2nd quarter to Dec 31 · QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · MD = first trading day of the month (thin dashed, daily chart and lower) · WOR = first session of the week · TUE = Tuesday, only the side(s) where it traded beyond WOR (dashed).
+var OR_COL={Y:"#b5b04a",Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",D:"#b07fba",W:"#4a78b5",T:"#4a78b5"},OR_BTN="#e2e8f0";
 // H / L letter colours on the OR tags (web only). OR_HL: 2 = coloured letter on a dark end, 3 = white letter on a green / red end. Tag width stays the same in both.
-var OR_HL=3,OR_TAG_RE=/^(?:Q\/MOR|QOR|QM|MOR|MD\/WOR|MD|WOR|TUE)[HL]$/;
+var OR_HL=3,OR_TAG_RE=/^(?:YOR|Q\/MOR|QOR|QM|MOR|MD\/WOR|MD|WOR|TUE)[HL]$/;
 function orHL(c){return OR_HL===3?{bg:c==="H"?"#00b862":"#ff4444",fg:"#fff"}:{bg:"#040d1a",fg:c==="H"?"#00e676":"#ff4444"};}
 function orTagEl(el,tag){ // INTRADAY tags (page elements)
   var n=tag.length-1,q=orHL(tag.charAt(n)),s=document.createElement("span");
@@ -2369,7 +2369,7 @@ function orTagHook(ctx){ // the chart library writes a tag in one colour: on thi
 }
 function orCfg(){var c=ls("or_cfg",null);return c&&typeof c==="object"?{on:c.on===true,ts:+c.ts||0}:{on:false,ts:0};}
 function orOn(){return orCfg().on;}
-function orBtnPaint(b){var on=orOn();b.style.borderColor=on?OR_BTN:"var(--border2)";b.style.color=on?OR_BTN:"var(--text3)";b.style.background=on?OR_BTN+"18":"#040d1acc";b.title=on?"Hide the opening ranges (quarter, month, week)":"Show the opening ranges (quarter, month, week)";b.setAttribute("aria-pressed",on?"true":"false");}
+function orBtnPaint(b){var on=orOn();b.style.borderColor=on?OR_BTN:"var(--border2)";b.style.color=on?OR_BTN:"var(--text3)";b.style.background=on?OR_BTN+"18":"#040d1acc";b.title=on?"Hide the opening ranges (year, quarter, month, week)":"Show the opening ranges (year, quarter, month, week)";b.setAttribute("aria-pressed",on?"true":"false");}
 function orRepaint(){document.querySelectorAll(".or-btn").forEach(orBtnPaint);if(window._orRepaint) try{window._orRepaint();}catch(e){window._dbg&&_dbg(e);}}
 function orTake(c){ // a choice from the cloud or the GPU chart: keep it only when it is newer than ours. true = changed
   if(!c||typeof c!=="object"||!((+c.ts||0)>orCfg().ts)) return false;
@@ -2392,7 +2392,7 @@ function orBtnMake(css){
   ["pointerdown","touchstart","dblclick"].forEach(function(ev){b.addEventListener(ev,function(e){e.stopPropagation();});});
   return b;
 }
-function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], the last one = the current day. -> {Q,F,M,D,W,T}: {h,l,a,b} (a / b = first / last day of the range) or missing
+function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], the last one = the current day. -> {Y,Q,F,M,D,W,T}: {h,l,a,b} (a / b = first / last day of the range) or missing
   var out={},n=days.length;if(!n) return out;
   var ym=function(dk){var d=new Date(dk*86400000);return d.getUTCFullYear()*12+d.getUTCMonth();},wk=function(dk){return Math.floor((dk+3)/7);};
   var wm=function(dk){return ym(wk(dk)*7-1);},wq=function(dk){return Math.floor(wm(dk)/3);}; // the month / quarter a week belongs to = its Wednesday's, same rule as the MONTH / QUARTER lines on the weekly chart
@@ -2412,6 +2412,12 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
   put("F",days.filter(function(x){return ym(x.dk)===fm;}));
   var q=days.filter(function(x){return wq(x.dk)===wq(cur);});
   put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
+  var y0=Math.floor(ym(cur)/12)*12;
+  if(ym(cur)-y0>=3) put("Y",days.filter(function(x){var m=ym(x.dk)-y0;return m>=0&&m<3;})); // the first quarter, only when it is complete
+  if(out.Y){ // its lines start with the 2nd quarter: s = Apr 1, sw = Monday of the 2nd quarter's first week (Wednesday rule, the QUARTER line on the weekly chart)
+    var a1=Date.UTC(Math.floor(y0/12),3,1)/86400000,w1=wk(a1);if(wm(a1)<y0+3) w1++;
+    out.Y.s=a1;out.Y.sw=w1*7-3;
+  }
   return out;
 }
 function orSame(R){return !!(R.Q&&R.M&&R.Q.a===R.M.a);} // first month of the quarter: QOR and MOR are the same week, so only the quarter line is drawn, tagged Q/MOR
@@ -14839,6 +14845,68 @@ function chartTab(){
         });
         wedBands=wedBands.filter(function(w){if(w.dk===nowDk){liveWedT0=w.t0;return false;}return true;});
       }
+      // Quarter numbers (weekly, daily, 8h): 1 - 4 at the top centre of each quarter. Solid green = the quarter closed above its open, solid red = below, grey = equal.
+      // The quarter still trading is hollow and follows the live price; it fills in at its last 17:00 ET close (BTC: 00:00 UTC).
+      // Open / close come from the daily candles (exact; weekly bars straddle quarter boundaries), the spans follow the QUARTER / YEAR lines.
+      var qNum=tf==="1w"||tf==="1d"||tf==="8h",qStat={},qSpans=[],qSpanSig="",qAskAt=0;
+      function qOfDay(dk){var q=new Date(dk*86400000);return q.getUTCFullYear()*4+Math.floor(q.getUTCMonth()/3);}
+      function qOfBar(c){return qOfDay(Math.floor((tf==="1w"?c.time+anchorShift+2*86400:dayT(c))/86400));}
+      function qNowKey(){ // the quarter of the session trading now, or of the next one once today's has closed / over the weekend
+        var ns=Math.floor(Date.now()/1000);
+        if(sym==="BTC") return qOfDay(Math.floor(ns/86400));
+        var dk=Math.floor((ns-etOff(ns)+7*3600)/86400),wd=(dk+4)%7; // 17:00 ET + 7h = the next day
+        return qOfDay(dk+(wd===6?2:wd===0?1:0));
+      }
+      function qRead(rows){ // rows: ascending [{dk,o,c}]; the first quarter is only partly loaded, so it gets no number
+        var m={},k0=null;
+        rows.forEach(function(x){
+          if(!isFinite(x.o)||!isFinite(x.c)) return;
+          var k=qOfDay(x.dk);if(k0===null) k0=k;if(k===k0) return;
+          if(!m[k]) m[k]={o:x.o,c:x.c};else m[k].c=x.c;
+        });
+        qStat=m;
+      }
+      function qAsk(){
+        qAskAt=Date.now();
+        if(eodOnly){qRead(candles.map(function(c){return {dk:Math.floor((tf==="1w"?c.time+anchorShift+2*86400:dayT(c))/86400),o:c.open,c:c.close};}));return;}
+        dailyLv(Math.min(5000,Math.ceil((candles[candles.length-1].time-candles[0].time)/86400)+100)).then(function(d){
+          if(myLoadToken!==_chartLoadToken) return;
+          qRead(((d&&d.candles)||[]).filter(function(c){return c&&c.mid;}).map(function(c){
+            var u=Math.floor(new Date(c.time).getTime()/1000);
+            return {dk:Math.floor((sym==="BTC"?u:u-etOff(u)+anchorShift)/86400),o:parseFloat(c.mid.o),c:parseFloat(c.mid.c)};
+          }));
+          if(_repaint) _repaint();
+        }).catch(function(e){window._dbg&&_dbg(e);});
+      }
+      function qDraw(ctx,paneW,rows,btnR,btnT,btnB){
+        var n=candles.length;if(!n) return;
+        var sg=n+"|"+candles[0].time+"|"+candles[n-1].time;
+        if(sg!==qSpanSig){
+          qSpanSig=sg;qSpans=[];
+          candles.forEach(function(c){var k=qOfBar(c),l=qSpans[qSpans.length-1];if(!l||l.k!==k) qSpans.push(l={k:k,t0:c.time,t1:c.time});l.t1=c.time;});
+        }
+        var ts=chart.timeScale(),bs=ts.options().barSpacing,nowQ=qNowKey(),lastQ=qSpans[qSpans.length-1].k;
+        if(btnR) for(var uk=0;uk<16;uk++) if(2+uk*12<btnB+2&&14+uk*12>btnT-8) (rows[uk]=rows[uk]||[]).push([0,btnR]); // never behind the buttons: drops below them
+        (chartDiv._rollTags||[]).forEach(function(b){for(var rk=0;rk<3;rk++) (rows[rk]=rows[rk]||[]).push(b);}); // nor behind the ROLL / EXPIRES tags
+        ctx.save();
+        ctx.font="bold 22px Arial,Helvetica,sans-serif";ctx.textBaseline="top";ctx.textAlign="left";ctx.lineJoin="round";ctx.globalAlpha=1;
+        qSpans.forEach(function(q){
+          var st=qStat[q.k];if(!st) return;
+          var x0=ts.timeToCoordinate(q.t0),x1=ts.timeToCoordinate(q.t1);if(x0==null||x1==null) return;
+          x1+=bs/2;if(x1<0||x0>paneW) return;
+          x0=Math.max(x0,0);x1=Math.min(x1,paneW);
+          var txt=String(((q.k%4)+4)%4+1),w=ctx.measureText(txt).width;
+          if(x1-x0<w+8&&q.k!==lastQ) return; // too squeezed to read
+          var lx=Math.min((x0+x1-w)/2,paneW-w-2),sn=0;
+          while([0,1].some(function(r){return (rows[sn+r]||[]).some(function(sp){return lx<sp[1]+3&&lx+w>sp[0]-3;});})) sn++;
+          [0,1].forEach(function(r){(rows[sn+r]=rows[sn+r]||[]).push([lx,lx+w]);});
+          var live=q.k>=nowQ,cl=q.k===lastQ&&(live||tf!=="1w")?candles[n-1].close:st.c; // weekly: the last bar of a finished quarter can reach into the next one
+          var col=cl>st.o?"#00e676":cl<st.o?"#ff4444":"#8fa3c7";
+          if(live){ctx.strokeStyle=col;ctx.lineWidth=1.2;ctx.strokeText(txt,lx,3+sn*12);}
+          else{ctx.fillStyle=col;ctx.fillText(txt,lx,3+sn*12);}
+        });
+        ctx.restore();
+      }
       var _acc=(getComputedStyle(document.documentElement).getPropertyValue("--accent")||"").trim()||"#2ec4b6";
       var _repaint=null;
       function drawWeekLines(){ if(_repaint) _repaint(); } // resize hook — the chart repaints itself on its own otherwise
@@ -14891,7 +14959,7 @@ function chartTab(){
                     var badgeW=0,badgeX=0,badgeY=2;
                     // the button row at the top left (PIV / FVG / ...): the phone badge and the day labels go below it
                     var btnR=0,btnT=0,btnB=0;
-                    if(sigLabels.length||yestBadge) (function(){
+                    if(sigLabels.length||yestBadge||qNum) (function(){
                       var cr=chartDiv.getBoundingClientRect();
                       chartDiv.querySelectorAll("button").forEach(function(b){
                         var r=b.getBoundingClientRect(),t=r.top-cr.top;
@@ -14929,6 +14997,7 @@ function chartTab(){
                       ctx.fillStyle=v.col;
                       for(var ci=0;ci<pick.txt.length;ci++) ctx.fillText(pick.txt.charAt(ci),pick.l0+ci*6.9,2+n*12);
                     });
+                    if(qNum) qDraw(ctx,paneW,rows,btnR,btnT,btnB);
                     // FRD / FGD / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
                     // Placed with the same row packing as the session labels so nothing overlaps (WEEK / MONTH labels win the first row).
                     if(sigLabels.length){
@@ -15941,13 +16010,14 @@ function expiryEvents(sym){
                   var ph=28;try{ph=chart.timeScale().height()||28;}catch(e2){window._dbg&&_dbg(e2);}
                   cx.save();cx.beginPath();cx.rect(0,0,W,Math.max(0,H-ph));cx.clip();
                   cx.font="500 12px monospace";cx.textBaseline="middle";
-                  var lastR=-1e9;
+                  var lastR=-1e9;chartDiv._rollTags=[]; // where the tags are: the quarter numbers drop below them
                   xs.sort(function(a,b){return a.x-b.x;}).forEach(function(p){
                     var tw=Math.ceil(cx.measureText(p.l).width)+16,bx=p.x+6;
                     if(bx+tw>W-4) bx=p.x-6-tw;
                     if(bx>lastR+4||bx+tw<p.x){
                       cx.globalAlpha=1;cx.fillStyle="#0a1424";cx.fillRect(bx,8,tw,22);cx.globalAlpha=0.5;cx.lineWidth=1;cx.strokeStyle=p.c;cx.strokeRect(bx+0.5,8.5,tw-1,21);
                       cx.fillStyle=p.c==="#ff4d4d"?"#ff8a8a":"#ebcb9c";cx.textAlign="left";cx.fillText(p.l,bx+8,19);cx.globalAlpha=1;
+                      chartDiv._rollTags.push([bx,bx+tw]);
                       if(bx>p.x) lastR=bx+tw;
                     }
                   });
@@ -16118,6 +16188,15 @@ function expiryEvents(sym){
 
       // Warm the cache on every chart load (first time per symbol only; afterwards it's a no-op) so the next timeframe switch paints its levels with no wait.
       if(!eodOnly&&sym!=="US10Y"&&tf!=="1y") dailyLv(2000).catch(_dbg); // not on 1y: chartFetchJson rolls daily candles up to years there
+      if(qNum&&candles.length){ // quarter numbers
+        qAsk();
+        var qNowK=qNowKey(),qTimer=setInterval(function(){
+          if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(qTimer);return;}
+          var k=qNowKey(),n=candles.length;
+          if(k!==qNowK){qNowK=k;if(_repaint) _repaint();} // the quarter just closed: fill its number in, also when no price is moving
+          if(Date.now()-qAskAt>(n&&!qStat[qOfBar(candles[n-1])]?60000:300000)) qAsk(); // keeps the finished closes right, and picks up a new quarter that began while the chart was open
+        },5000);
+      }
 
       // ── FRD / FGD / INSIDE ───────────────────────────────────────
       // Session days (same 17:00/18:00 ET anchor as the day lines), built from the shared daily candles.
@@ -16125,7 +16204,8 @@ function expiryEvents(sym){
       //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FGD closed above the prior day's high ·
       //  "inside" = the day's whole range sat inside the prior day's range. INSIDE alone = inside day that did not flip color.
       //  30m and lower (INTRADAY on or off): label at the top of every finished day. INTRADAY only (2m to 1h): boxed "YEST:" badge for the day before the latest candle.
-      //  BTC uses UTC days. A day still trading gets no label until its session has closed.
+      //  BTC uses UTC days. A day still trading gets no label until its session has closed: 17:00 ET (BTC 00:00 UTC), by the clock, without waiting for the feed to
+      //  finish the daily candle (that only happens at the 18:00 reopen, after the weekend on a Friday). Checked every 2 s, so labels and badge follow with no reload.
       if(!eodOnly&&sym!=="US10Y"&&candles.length&&(periodSec<=1800||intraday)) (function(){
         function dkOf(d){return sym==="BTC"?Math.floor(d.u/86400):Math.floor((d.t+anchorShift)/86400);} // BTC groups on UTC days
         var SIG_RED="#ff4444",SIG_GRN="#00b862",SIG_BLU="#8ab4ff";
@@ -16145,22 +16225,39 @@ function expiryEvents(sym){
           }
           return {l1:l1,l2:l2};
         }
-        dailyLv(800).then(function(d){
-          if(myLoadToken!==_chartLoadToken) return;
-          var ds=[];
-          ((d&&d.candles)||[]).forEach(function(c){
-            var m=c&&c.mid;if(!m) return;
-            var pu=Math.floor(new Date(c.time).getTime()/1000),o=parseFloat(m.o),h=parseFloat(m.h),l=parseFloat(m.l),cl=parseFloat(m.c);
-            if(!isFinite(pu)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(cl)) return;
-            ds.push({u:pu,t:pu-etOff(pu),o:o,h:h,l:l,c:cl,done:c.complete!==false});
-          });
-          if(ds.length<3||!candles.length) return;
+        var base=[],baseV=0,readAt=0,busy=false,shown="";
+        function closedDk(){ // the newest trading day whose session has closed
+          var ns=Math.floor(Date.now()/1000);
+          return sym==="BTC"?Math.floor(ns/86400)-1:Math.floor((ns-etOff(ns)+7*3600)/86400)-1; // 17:00 ET + 7h = the next day
+        }
+        function dayRows(){ // the daily candles, with the newest day(s) brought up to date from this chart's own candles
+          var ds=base.map(function(x){return {dk:x.dk,o:x.o,h:x.h,l:x.l,c:x.c,done:x.done};}),n=candles.length;
+          if(!ds.length||!n) return ds;
+          var last=ds[ds.length-1],i=n,dk0=Math.floor(dayT(candles[0])/86400),cur=null;
+          while(i>0&&Math.floor(dayT(candles[i-1])/86400)>=last.dk) i--;
+          for(;i<n;i++){
+            var b=candles[i],dk=Math.floor(dayT(b)/86400);
+            if(dk===last.dk) cur=last;
+            else if(!cur||cur.dk!==dk){if(dk===dk0) continue;cur={dk:dk,o:b.open,h:b.high,l:b.low,c:b.close,done:false};ds.push(cur);} // the chart's first day may be cut off: not used
+            if(b.high>cur.h) cur.h=b.high;if(b.low<cur.l) cur.l=b.low;cur.c=b.close;
+          }
+          var cd=closedDk();
+          ds.forEach(function(x){if(x.dk<=cd) x.done=true;});
+          return ds;
+        }
+        function build(){
+          var n=candles.length;if(!base.length||!n) return;
+          var cd=closedDk(),ds=dayRows();if(ds.length<3) return;
+          var lastDk=Math.floor(dayT(candles[n-1])/86400);
+          var sg=baseV+"|"+cd+"|"+lastDk+"|"+n+"|"+candles[0].time+"|"+ds.slice(-4).map(function(x){return x.done?[x.dk,x.o,x.h,x.l,x.c].join():x.dk;}).join(";");
+          if(sg===shown) return;
+          shown=sg;
           if(periodSec<=1800){
             var byKey={};
             for(var i=1;i<ds.length;i++){
               if(!ds[i].done) continue; // still trading: no label until the session has closed
               var r=sigClass(ds[i],ds[i-1]);
-              if(r) byKey[dkOf(ds[i])]=r;
+              if(r) byKey[ds[i].dk]=r;
             }
             var cur=null,out=[];
             candles.forEach(function(c){
@@ -16171,19 +16268,42 @@ function expiryEvents(sym){
             sigLabels=out;
           }
           if(intraday){ // the YEST badge is INTRADAY only
-            var curT=candles[candles.length-1].time,di=ds.length-1;
-            while(di>0&&ds[di].t>curT) di--;
-            if(di>=2&&dkOf(ds[di])===Math.floor(dayT(candles[candles.length-1])/86400)){
+            var di=ds.length-1,yb=null;
+            while(di>0&&ds[di].dk>lastDk) di--;
+            if(di>=2&&ds[di].dk===lastDk){
               var yr=sigClass(ds[di-1],ds[di-2]);
               if(yr){
                 var yp=sigParts(yr);
                 var bt=yp.l2?yp.l2.txt.replace("broke low","+ low").replace("broke high","+ high"):"";
-                yestBadge={text:"YEST:"+yp.l1.txt+(bt?" "+(bt==="inside"?"\u00b7 ":"")+bt:""),col:yp.l1.col};
+                yb={text:"YEST:"+yp.l1.txt+(bt?" "+(bt==="inside"?"\u00b7 ":"")+bt:""),col:yp.l1.col};
               }
             }
+            yestBadge=yb;
           }
           drawWeekLines();
-        }).catch(function(e){window._dbg&&_dbg(e);});
+        }
+        function read(){
+          if(busy) return;busy=true;readAt=Date.now();
+          dailyLv(800).then(function(d){
+            busy=false;
+            if(myLoadToken!==_chartLoadToken) return;
+            var L=[];
+            ((d&&d.candles)||[]).forEach(function(c){
+              var m=c&&c.mid;if(!m) return;
+              var pu=Math.floor(new Date(c.time).getTime()/1000),o=parseFloat(m.o),h=parseFloat(m.h),l=parseFloat(m.l),cl=parseFloat(m.c);
+              if(!isFinite(pu)||!isFinite(o)||!isFinite(h)||!isFinite(l)||!isFinite(cl)) return;
+              L.push({dk:dkOf({u:pu,t:pu-etOff(pu)}),o:o,h:h,l:l,c:cl,done:c.complete!==false});
+            });
+            if(L.length<3) return;
+            base=L;baseV++;build();
+          }).catch(function(e){busy=false;window._dbg&&_dbg(e);});
+        }
+        read();
+        var sigTimer=setInterval(function(){
+          if(myLoadToken!==_chartLoadToken||State.tab!=="chart"){clearInterval(sigTimer);return;}
+          if(Date.now()-readAt>60000) read();
+          build();
+        },2000);
       })();
 
       // ── Previous-close levels, one per period ───────────────────
@@ -16506,7 +16626,7 @@ function expiryEvents(sym){
       // sit within a tag-height of each other share one row, side by side, highest timeframe first.
       var lvlTagsPos=null;
       // OR lines: one entry per line, shared with the INTRADAY tags below. v = price (null = none yet)
-      var orLn=[["Q","H",4.6],["Q","L",4.6],["F","H",4.5],["F","L",4.5],["M","H",3.5],["M","L",3.5],["D","H",3.4],["D","L",3.4],["W","H",2.5],["W","L",2.5],["T","H",2.4],["T","L",2.4]].map(function(x){return {s:x[0],hi:x[1]==="H",tag:(x[0]==="F"?"QM":x[0]==="D"?"MD":x[0]==="T"?"TUE":x[0]+"OR")+x[1],rank:x[2],col:OR_COL[x[0]],v:null,pl:null};}),orLive=null;
+      var orLn=[["Y","H",4.8],["Y","L",4.8],["Q","H",4.6],["Q","L",4.6],["F","H",4.5],["F","L",4.5],["M","H",3.5],["M","L",3.5],["D","H",3.4],["D","L",3.4],["W","H",2.5],["W","L",2.5],["T","H",2.4],["T","L",2.4]].map(function(x){return {s:x[0],hi:x[1]==="H",tag:(x[0]==="F"?"QM":x[0]==="D"?"MD":x[0]==="T"?"TUE":x[0]+"OR")+x[1],rank:x[2],col:OR_COL[x[0]],v:null,pl:null};}),orLive=null;
       if(intraday&&!eodOnly) (function(){
         dailyLv(800).then(function(d){
           if(myLoadToken!==_chartLoadToken) return;
@@ -16674,12 +16794,13 @@ function expiryEvents(sym){
         }
         function place(){ // candle times of each range's start and end on this chart
           Object.keys(R).forEach(function(k){
-            var o=R[k],lo=wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
+            var o=R[k],lo=k==="Y"?(wkTf?o.sw:o.s):wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
             o.t0=null;o.t1=null;o.left=dkC(candles[0])>lo; // left: it began before the first loaded candle
             for(var i=candles.length-1;i>=0;i--){
               var dk=dkC(candles[i]);if(dk<lo) break;
               o.t0=candles[i].time;if(o.t1==null&&dk<=o.b) o.t1=candles[i].time;
             }
+            if(k==="Y"&&o.t0==null) o.t0=candles[candles.length-1].time; // weekly, the 2nd quarter's first weekly candle is not up yet
           });
         }
         function labels(){
@@ -16739,7 +16860,7 @@ function expiryEvents(sym){
                   ctx.globalAlpha=0.12;ctx.fillStyle=OR_COL.T;ctx.fillRect(Math.round((ta-bs/2)*hr),Math.round(g0*vr),Math.round((tb-ta+bs)*hr),Math.round((g1-g0)*vr));ctx.globalAlpha=1;
                 });
               }
-              ["F","Q","D","M","T","W"].forEach(function(k){
+              ["Y","F","Q","D","M","T","W"].forEach(function(k){
                 var o=R[k];if(!o||(k==="M"&&orSame(R))||(k==="W"&&orSameD(R))) return;
                 var x=o.left?0:X(o.t0);if(x==null) return;
                 x=Math.max(0,Math.round(x*hr));if(x>=W) return;
