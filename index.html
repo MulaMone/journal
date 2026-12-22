@@ -3830,6 +3830,125 @@ function alToast(msg,kind,title){
     setTimeout(close,kind==="warn"?12000:8000);
   }catch(e){_dbg(e);}
 }
+// ── 4H / 8H candle close alert (NQ session: 4H closes 22:00, 02:00, 06:00, 10:00, 14:00 and the 17:00 halt; 8H closes 02:00, 10:00, 17:00 ET) ──
+// Last hour: countdown pill (blue, amber from 15 min, blinking red for the last 5 with an amber glow round the chart). At the close: the chart flashes and a
+// pop-up gives each closed candle's colour. For the first hour of the new candle the pill says NEW. Desktop main window: pill left of BILLION$.
+// Detached chart windows and phone: pill in the chart header next to the title. Skips weekends, the 17-18 break and exchange holidays (msHolYear).
+var CA_H4=[2,6,10,14,17,22],CA_H8=[2,10,17],_ca={fired:0},CA_COL=["","#8fb4ff","#ffab00","#ff4444","#00e676","#00d4d4"];
+function caCss(){
+  if(document.getElementById("ca-css")) return;
+  var st=document.createElement("style");st.id="ca-css";
+  st.textContent=".ca-pill{display:none;flex:none;align-self:center;border:1px solid var(--cc);background:var(--cb);color:var(--cc);font:700 12px/18px 'Courier New',monospace;letter-spacing:1px;padding:0 8px;border-radius:3px;white-space:nowrap;cursor:default}"+
+  ".ca-pill b{color:#fff;margin-left:7px}.ca-pill.st{font-size:10px;line-height:12px;padding:2px 0;width:50px;text-align:center;letter-spacing:.5px}.ca-pill.st.kc{font-size:9px;line-height:11px;width:40px;margin-left:-6px;letter-spacing:0}.ca-pill.kt{font-size:9px;line-height:24px;padding:0;width:33px;margin-left:-6px;letter-spacing:0;text-align:center}.ca-pill.kt b{margin:0}.ca-pill.st b{display:block;margin:0}"+
+  ".ca-pill.p3{animation:caPu 1s steps(1) infinite}@keyframes caPu{50%{background:#ff4444;color:#fff}}"+
+  "#ca-top{position:absolute;transform:translateY(-50%);z-index:3;font-size:13px;line-height:19px;padding:0 10px}"+
+  "body.ca-glow #chart-canvas-anchor::after,body.ca-flash #chart-canvas-anchor::after{content:\"\";position:absolute;inset:0;pointer-events:none;z-index:6;border-radius:4px;border:2px solid #ffab00;box-shadow:inset 0 0 38px #ffab0066;animation:caBr 2s ease-in-out infinite}"+
+  "body.ca-flash #chart-canvas-anchor::after{border-color:#00d4d4;box-shadow:inset 0 0 90px #00d4d4aa;animation:caFl .7s 3 forwards}"+
+  "@keyframes caBr{0%,100%{opacity:.15}50%{opacity:.85}}@keyframes caFl{0%,100%{opacity:0}35%{opacity:1}}"+
+  "@media(prefers-reduced-motion:reduce){.ca-pill.p3{animation:none}body.ca-glow #chart-canvas-anchor::after,body.ca-flash #chart-canvas-anchor::after{animation:none;opacity:.8}}";
+  document.head.appendChild(st);
+}
+// halt time (secs after midnight ET) on an exchange holiday: 0 = closed all day, null = normal day
+function caHol(y,mo0,d){try{var h=getMarketHoliday(mo0,d,y);if(!h) return null;if(h.type==="closed") return 0;return h.t==="1:15PM"?13*3600+900:13*3600;}catch(e){window._dbg&&_dbg(e);return null;}}
+// futures open at ET wall-clock second W (W = seconds of a UTC date that reads as New York wall time)
+function caOpen(W){
+  var dt=new Date(W*1000),dow=dt.getUTCDay(),sec=((W%86400)+86400)%86400;
+  if(sec>=17*3600&&sec<18*3600) return false;
+  if(dow===6||(dow===5&&sec>=17*3600)||(dow===0&&sec<18*3600)) return false;
+  if(sec>=18*3600){var nx=new Date((W+86400)*1000);if(caHol(nx.getUTCFullYear(),nx.getUTCMonth(),nx.getUTCDate())===0) return false;return true;} // evening session belongs to the next day
+  var hh=caHol(dt.getUTCFullYear(),dt.getUTCMonth(),dt.getUTCDate());
+  return !(hh!==null&&sec>=hh);
+}
+// {ph:0 none,1 last hour,2 last 15 min,3 last 5 min,4 just closed,5 first hour of the new candle, rem:secs to the close, T:close (wall secs), h8:8H closes too}
+function caState(){
+  var e=etNowParts(),W=Date.UTC(e.y,e.mo-1,e.d,e.h,e.mi,e.s)/1000,d0=W-((W%86400)+86400)%86400,list=[];
+  for(var k=-3;k<=3;k++) CA_H4.forEach(function(h){var T=d0+k*86400+h*3600;if(caOpen(T-1)) list.push(T);});
+  list.sort(function(a,b){return a-b;});
+  var nx=null,pv=null;
+  for(var i=0;i<list.length;i++){if(list[i]>W){nx=list[i];break;}pv=list[i];}
+  var is8=function(T){return CA_H8.indexOf(((T%86400)/3600)|0)>-1;};
+  if(nx!==null&&nx-W<=3600){var r=nx-W;return {ph:r<=300?3:r<=900?2:1,rem:r,T:nx,h8:is8(nx)};}
+  if(pv!==null){
+    if(W-pv<9) return {ph:4,rem:0,T:pv,h8:is8(pv)};
+    var S=pv,n=0;while(!caOpen(S)&&n++<96) S+=3600; // the new candle starts when the market is open again (18:00 after the 17:00 halt)
+    if(W>=S&&W<S+3600) return {ph:5,rem:0,T:pv,h8:is8(pv)};
+  }
+  return {ph:0,rem:0,T:0,h8:false};
+}
+function caText(s,mode){ // mode: "w" top bar, "s" one line, "k" / "kc" two lines (stacked), "kt" time only (narrow phones)
+  if(mode==="kt") return "<b>"+(s.ph===5?"NEW":s.ph===4?"0:00":Math.floor(s.rem/60)+":"+(s.rem%60<10?"0":"")+(s.rem%60))+"</b>";
+  var w=mode==="w",lb=s.h8?(w?"4H + 8H":"4H+8H"):"4H",r=s.rem,cd=Math.floor(r/60)+":"+(r%60<10?"0":"")+(r%60);
+  if(s.ph===5) return "NEW<b>"+lb+"</b>";
+  return lb+(w&&s.ph<4?" CLOSE":"")+"<b>"+(s.ph===4?"CLOSED":cd)+"</b>";
+}
+function caPaint(el,s,mode){
+  if(!s.ph){if(el.style.display!=="none") el.style.display="none";return;}
+  var c=CA_COL[s.ph],h=caText(s,mode),cls="ca-pill p"+s.ph+(mode==="k"||mode==="kc"?" st":"")+(mode==="kc"?" kc":"")+(mode==="kt"?" kt":"");
+  if(el.className!==cls) el.className=cls;
+  el.style.setProperty("--cc",c);el.style.setProperty("--cb",c+"26");
+  if(el._h!==h){el._h=h;el.innerHTML=h;}
+  el.style.display=el.id==="ca-top"?"block":"inline-block";
+}
+// phone header: room left for the pill between the title and the OHLC / buttons (the items after the title are pushed right with margin-left:auto)
+function caPhoneMode(p){
+  var sh=p.parentNode,row=sh&&sh.parentNode;if(!row||!row.isConnected) return "";
+  var was=p.style.display;p.style.display="none"; // measure the header without the pill (with it, a squeezed title reads as spare room)
+  var tr=0;[].forEach.call(sh.children,function(c){if(c!==p&&c.offsetWidth){var r=c.getBoundingClientRect().right;if(r>tr) tr=r;}});
+  var cs=getComputedStyle(row),gap=parseFloat(cs.columnGap)||0,free=row.getBoundingClientRect().right-(parseFloat(cs.paddingRight)||0)-tr;
+  for(var c=sh.nextElementSibling;c;c=c.nextElementSibling){if(!c.offsetWidth) continue;var st=getComputedStyle(c);free-=c.offsetWidth+gap+(parseFloat(st.marginRight)||0)+(c.style.marginLeft==="auto"?0:(parseFloat(st.marginLeft)||0));}
+  free-=parseFloat(getComputedStyle(sh).columnGap)||0;
+  p.style.display=was;
+  return free>=50?"k":free>=34?"kc":free>=27?"kt":""; // 50px pill, or the 40px compact one pulled 6px closer; no room (very narrow screens): no pill, the glow and pop-up still show
+}
+// pill for a chart header (detached windows, phone); the ticker fills it in
+function caPillAttach(sh){
+  if(!(isMobile()||window._edgeDetached)) return;
+  caCss();var p=document.createElement("span");p.className="ca-pill";p.setAttribute("data-ca",isMobile()?"k":"a");sh.appendChild(p);caTick(true);
+}
+function caTop(s){
+  var tb=document.getElementById("topbar"),el=document.getElementById("ca-top");
+  if(!tb||isMobile()||window._edgeDetached){if(el) el.remove();return;}
+  if(!el){el=document.createElement("span");el.id="ca-top";tb.appendChild(el);}
+  caPaint(el,s,"w");if(!s.ph) return;
+  var br=tb.querySelector(".brand-name"),t=tb.getBoundingClientRect(),b=br?br.getBoundingClientRect():null;
+  if(!b||b.width===0){el.style.display="none";return;}
+  var x=b.left-42,ac=document.getElementById("topbar-acct"); // clear of the data indicator (18px + 14px gap) left of BILLION$
+  if(ac&&ac.style.display!=="none"&&ac.style.visibility!=="hidden"&&ac.offsetWidth>0) x=Math.min(x,ac.getBoundingClientRect().left-10); // and of the account chip
+  el.style.right=Math.round(t.right-x)+"px";el.style.top=Math.round(b.top-t.top+b.height/2)+"px";
+  var left=0;document.querySelectorAll("#topbar-left > *").forEach(function(n){if(n.offsetWidth>0){var r=n.getBoundingClientRect();if(r.right>left) left=r.right;}});
+  if(x-el.offsetWidth<left+10){caPaint(el,s,"s");if(x-el.offsetWidth<left+10) el.style.display="none";} // narrower window: the short pill; no room at all: none
+}
+// colour of the candle(s) that just closed (NQ, OANDA mid, 18:00 anchor like the chart)
+function caColors(s){
+  var tok=ls("oanda_token","");if(!tok) return Promise.resolve(null);
+  var Tu=Date.now()/1000|0,g=function(gr){return fetch(OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+gr+"&price=M&count=3&dailyAlignment=18&alignmentTimezone="+encodeURIComponent("America/New_York"),{headers:{Authorization:"Bearer "+tok}}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+    var c=(j&&j.candles||[]).filter(function(x){return Date.parse(x.time)/1000<Tu-60;}).pop(); // the candle that started before the close
+    return c&&c.mid?(+c.mid.c>=+c.mid.o?"green":"red"):null;});};
+  return Promise.all([g("H4"),s.h8?g("H8"):null]).catch(function(e){window._dbg&&_dbg(e);return null;});
+}
+function caFire(s){
+  var hr=((s.T%86400)/3600)|0,tm=(hr%12||12)+":00 "+(hr<12?"AM":"PM")+" ET",title="NQ "+(s.h8?"4H + 8H":"4H")+" closed";
+  document.body.classList.remove("ca-glow");document.body.classList.add("ca-flash");setTimeout(function(){document.body.classList.remove("ca-flash");},2300);
+  var done=false,show=function(cl){if(done) return;done=true;alToast((cl&&cl[0]?"4H "+cl[0]+(s.h8&&cl[1]?" · 8H "+cl[1]:"")+" · ":"")+tm,"info",title);};
+  caColors(s).then(show,function(){show(null);});setTimeout(function(){show(null);},2500); // never wait long for the colours
+}
+function caTick(quiet){
+  var s;try{s=caState();}catch(e){window._dbg&&_dbg(e);return;}
+  caCss();caTop(s);
+  document.querySelectorAll(".ca-pill[data-ca]").forEach(function(p){
+    if(!p.isConnected) return;
+    var m=p.getAttribute("data-ca");
+    if(m==="k"){m=caPhoneMode(p);if(!m){p.style.display="none";return;}}
+    else if(m==="a"){ // detached: two lines when the title shares its row with the buttons, one line when the title has a row of its own
+      var sh=p.parentNode,sib=sh&&sh.nextElementSibling;m=sib&&sib.offsetHeight&&sib.offsetTop<sh.offsetTop+sh.offsetHeight?"k":"s";
+    }
+    caPaint(p,s,m);
+  });
+  document.body.classList.toggle("ca-glow",s.ph===3&&State.tab==="chart");
+  if(quiet) return;
+  if(s.ph===4&&_ca.fired!==s.T&&!document.hidden){_ca.fired=s.T;caFire(s);}
+}
+setInterval(function(){caTick(false);},1000);
 function alUnseen(){return alList().filter(function(a){return a.done&&!a.seen;}).length;}
 function alBadge(){
   try{
@@ -11771,7 +11890,7 @@ function rangeChartTab(){
   sh.appendChild(shT);
   var tag=span("xs");tag.style.cssText="color:#ffbf00;letter-spacing:1px;";tag.textContent="DELAYED ~10 MIN";sh.appendChild(tag);
   if(_rangeLive.on&&Date.now()-_rangeLive.t<180000){tag.textContent="\u25cf LIVE";tag.style.color=_rangeLive.col||"#00e676";}
-  hrow.appendChild(sh);
+  hrow.appendChild(sh); caPillAttach(sh); // 4H / 8H close countdown (detached windows and phone)
   var ctrl=div("row gap8");ctrl.style.flexWrap="wrap";ctrl.style.rowGap="8px";ctrl.style.marginLeft="auto";ctrl.style.justifyContent="flex-end";
   var SY=[["ES","#C8202F"],["NQ","#0996C7"],["DXY","#22c55e"],["CL","#3b82f6"],["GC","#fbbf24"],["NG","#3b82f6"],["BTC","#f7931a"]];
   var useWheels=isMobile();
@@ -13408,7 +13527,7 @@ function chartTab(){
   if(sym==="NQ") tfbHook(shText);
   sh.appendChild(shText);
   if(eodOnly){var liveTag=span("xs");liveTag.style.cssText="color:#00e676;letter-spacing:1px;";liveTag.innerHTML="EOD";sh.appendChild(liveTag);} // "● LIVE" removed (was static, never updated); 10Y keeps EOD
-  hrow.appendChild(sh);
+  hrow.appendChild(sh); caPillAttach(sh); // 4H / 8H close countdown (detached windows and phone)
   var ctrlRow=div("row gap8");
   // No horizontal scroll here, and this row holds a LOT of buttons (5
   // symbols + 6 timeframes + Refresh) — on a narrow mobile screen a plain
