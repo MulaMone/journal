@@ -117,6 +117,19 @@ window.addEventListener("keydown",function(e){
     paintMax();
   }
   build();
+  // Detached chart: its Windows name (app switcher, taskbar) says what is on it, e.g. "NQ 30m INTRADAY — EDGE". The main and News windows keep theirs
+  // (the Copilot key script finds the main window by "Trading Console"). Needs core:window:allow-set-title in the desktop app; an older app refuses once and is left alone.
+  if(new URLSearchParams(location.search).get("detached")==="1"){
+    var named="",nameT=setInterval(function(){
+      if(typeof State==="undefined"||!State) return;
+      var t="EDGE — News",f=State.chart_interval;
+      if(State.tab==="chart") t=State.chart_symbol+" "+({"400R":"400R","1000R":"1k","1d":"D","1w":"W","1m":"M","1y":"Y"}[f]||f)+(State.chart_intraday===true&&["2m","5m","30m","1h"].indexOf(f)>=0?" INTRADAY":"")+" — EDGE";
+      else if(State.tab!=="news") return;
+      if(t===named) return;
+      named=t;
+      try{Promise.resolve(I.invoke("plugin:window|set_title",{label:lbl(),value:t})).catch(function(){clearInterval(nameT);});}catch(e){clearInterval(nameT);}
+    },500);
+  }
 })();
 
 </script>

@@ -5113,7 +5113,7 @@ struct App {
     swing_ext: bool,            // 400R: big swing lines run on until price hits them (off by default = NinjaTrader's own Swing plot)
     title_green: bool,          // window title bar currently painted green (futures feed live)
     ca_memo: (i64, (u8, i64, i64, bool)), // 4H / 8H close alert: (second it was worked out, ca_state)
-    ca_title: String,           // window title as last sent (the plain-text countdown sits after EDGE — Matrix)
+    ca_title: String,           // window title as last sent (the plain-text countdown sits after the name, e.g. NQ 400R — Matrix)
     ca_fired: i64,              // close (wall seconds) the flash and pop-up have been shown for
     ca_flash: Option<std::time::Instant>, // chart flash at the close
     ca_toast: Option<(Vec<(String, u32)>, std::time::Instant)>, // the close pop-up: (text pieces with colours, when)
@@ -5246,7 +5246,7 @@ impl App {
             swing_ext: false,
             title_green: false,
             ca_memo: (0, (0, 0, 0, false)),
-            ca_title: "EDGE — Matrix".to_string(),
+            ca_title: String::new(),
             ca_fired: 0,
             ca_flash: None,
             ca_toast: None,
@@ -5909,11 +5909,13 @@ impl eframe::App for App {
         {
             let ca = self.ca_now();
             let lb = if ca.3 { "4H + 8H" } else { "4H" };
+            // symbol and timeframe first, so the windows can be told apart in the app switcher
+            let name = format!("{} {}{} — Matrix", self.sym, self.tf, if self.intraday && INTRA_TFS.contains(&self.tf.as_str()) { " INTRADAY" } else { "" });
             let t = match ca.0 {
-                0 => "EDGE — Matrix".to_string(),
-                4 => format!("EDGE — Matrix  ·  {} closed", lb),
-                5 => format!("EDGE — Matrix  ·  NEW {}", lb),
-                _ => format!("EDGE — Matrix  ·  {} close {}:{:02}", lb, ca.1 / 60, ca.1 % 60),
+                0 => name,
+                4 => format!("{name}  ·  {lb} closed"),
+                5 => format!("{name}  ·  NEW {lb}"),
+                _ => format!("{name}  ·  {} close {}:{:02}", lb, ca.1 / 60, ca.1 % 60),
             };
             if t != self.ca_title {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
@@ -9859,7 +9861,7 @@ fn main() -> eframe::Result {
         Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
     };
     let (w, h) = pair("--size").map(|(w, h)| (w.clamp(500.0, 4000.0), (h - 32.0).clamp(350.0, 3000.0))).unwrap_or((1300.0, 850.0));
-    let mut vb = egui::ViewportBuilder::default().with_title("EDGE — Matrix").with_inner_size([w, h]).with_min_inner_size([500.0, 350.0]);
+    let mut vb = egui::ViewportBuilder::default().with_title(format!("{sym} {tf} — Matrix")).with_inner_size([w, h]).with_min_inner_size([500.0, 350.0]);
     vb = vb.with_icon(egui::IconData { rgba: include_bytes!("../icon_rgba.bin").to_vec(), width: 64, height: 64 });
     if let Some((x, y)) = pair("--pos") {
         WINFIX_POS.store(true, std::sync::atomic::Ordering::Relaxed);
