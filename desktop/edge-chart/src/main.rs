@@ -2739,6 +2739,67 @@ fn ca_open(w: i64) -> bool {
     }
     ca_hol(w).map_or(true, |h| sec < h)
 }
+/// Next lines: the coming WEEK / MONTH / QUARTER / YEAR line as (candles ahead of the newest one, label, colour). Same rules as the web chart's nextLines.
+/// Counted over the hours the market is open: weekends, the 17:00 break, holidays and early halts are skipped (BTC never closes). `week` / `month_w`: the WEEK line on the
+/// daily chart and the MONTH lines on the weekly chart are shown only with their buttons on.
+fn next_lines(last: &Candle, tf: &str, secs: i64, anchor: i64, sym: &str, week: bool, month_w: bool) -> Vec<(i64, &'static str, u32)> {
+    let utc = sym == "BTC";
+    let (weekly, daily) = (tf == "W", tf == "D");
+    let big = weekly || daily || tf == "8h"; // quarter / year lines
+    // [week, month, quarter, year] of a trading day; a kind this chart does not show stays 0
+    let keys = |dk: i64| -> [i64; 4] {
+        let (y, m, _) = ymd(dk * 86400);
+        [if weekly || (daily && !week) { 0 } else { (dk + 3).div_euclid(7) }, y * 12 + m, if big { y * 4 + m / 3 } else { 0 }, if big { y } else { 0 }]
+    };
+    // seconds a trading day is open, counted from its session start, and the start of its first candle (DXY futures open at 20:00, Sundays at 18:00)
+    let span = |dk: i64| -> i64 {
+        if utc {
+            return 86400;
+        }
+        if matches!(weekday(dk), 0 | 6) {
+            return 0;
+        }
+        match ca_hol(dk * 86400) {
+            Some(0) => 0,
+            h => h.unwrap_or(17 * 3600) + anchor,
+        }
+    };
+    let bars = |dk: i64| -> i64 {
+        let sp = span(dk);
+        if sp == 0 { 0 } else { (sp + secs - 1).div_euclid(secs) - if sym == "DXY" && weekday(dk) != 1 { 7200 / secs } else { 0 } }
+    };
+    let s = gt(last, utc) + anchor;
+    let need = [!weekly && (!daily || week), true, big, big];
+    let mut got = [false; 4];
+    let mut out = vec![];
+    let mut dk = s.div_euclid(86400);
+    let mut a = keys(if weekly { dk + 2 } else { dk });
+    let mut cnt = if weekly { 0 } else { ((span(dk) + secs - 1).div_euclid(secs) - 1 - s.rem_euclid(86400) / secs).max(0) };
+    for _ in 0..380 {
+        dk += if weekly { 7 } else { 1 };
+        let nb = if weekly { 1 } else { bars(dk) };
+        if nb == 0 {
+            continue;
+        }
+        let b = keys(if weekly { dk + 2 } else { dk });
+        let ch: [bool; 4] = std::array::from_fn(|i| a[i] != b[i]);
+        if (0..4).any(|i| need[i] && !got[i] && ch[i]) {
+            let l = if ch[3] { ("YEAR", 0xe8f0ff) } else if ch[2] { ("QUARTER", 0xffc83d) } else if ch[1] { ("MONTH", 0xb06aff) } else { ("WEEK", 0x2ec4b6) };
+            if !(weekly && l.0 == "MONTH" && !month_w) {
+                out.push((cnt + 1, l.0, l.1));
+            }
+        }
+        for i in 0..4 {
+            got[i] |= ch[i];
+        }
+        if (0..4).all(|i| got[i] || !need[i]) {
+            break;
+        }
+        a = b;
+        cnt += nb;
+    }
+    out
+}
 /// (phase, seconds to the close, the close as wall seconds, 8H closes too). Phase: 0 none, 1 last hour, 2 last 15 min, 3 last 5 min, 4 just closed (9 s), 5 first hour of the new candle.
 fn ca_state(now: i64) -> (u8, i64, i64, bool) {
     let w = ca_wall(now);
@@ -6870,18 +6931,22 @@ impl eframe::App for App {
             }
             // vertical lines + labels
             {
-                let vis_marks: Vec<(f32, &str, u32)> = marks
+                // the coming lines (faint) go in the empty space ahead of price; not on the 400R chart, whose bars follow price, not time
+                let next = if is_range { vec![] } else { next_lines(&cs[n - 1], tf, secs, anchor, &self.sym, self.show_wk_d, self.show_mo_w) };
+                let vis_marks: Vec<(f32, &str, u32, bool)> = marks
                     .iter()
+                    .map(|m| (m.0 as f32, m.1, m.2, false))
+                    .chain(next.iter().map(|m| ((n as i64 - 1 + m.0) as f32, m.1, m.2, true)))
                     .filter_map(|m| {
-                        let x = snapc(x_of(m.0 as f32));
-                        if x < plot.left() || x > plot.right() { None } else { Some((x, m.1, m.2)) }
+                        let x = snapc(x_of(m.0));
+                        if x < plot.left() || x > plot.right() { None } else { Some((x, m.1, m.2, m.3)) }
                     })
                     .collect();
-                for (x, l, c) in &vis_marks {
-                    dash_v(&clip, *x, plot.top(), plot.bottom(), 4.0, 4.0, Stroke::new(hair, hexc(*c, if *l == "ETH" { 0.3 } else { 0.6 })));
+                for (x, l, c, nx) in &vis_marks {
+                    dash_v(&clip, *x, plot.top(), plot.bottom(), 4.0, 4.0, Stroke::new(hair, hexc(*c, if *l == "ETH" { 0.3 } else if *nx { 0.45 } else { 0.6 })));
                 }
                 let obst: Vec<f32> = vis_marks.iter().filter(|m| m.1 != "ETH").map(|m| m.0).collect();
-                for (x, l, c) in vis_marks.iter().filter(|m| m.1 != "ETH") {
+                for (x, l, c, nx) in vis_marks.iter().filter(|m| m.1 != "ETH") {
                     let mut pick: Option<(String, f32, f32)> = None;
                     for txt in [l.to_string(), l.chars().next().unwrap().to_string()] {
                         let lw = text_w(&painter, &txt, &tiny);
@@ -6904,7 +6969,7 @@ impl eframe::App for App {
                         rows.push(vec![]);
                     }
                     rows[r].push((l0, l1));
-                    clip.text(Pos2::new(l0, plot.top() + 2.0 + r as f32 * 12.0), Align2::LEFT_TOP, txt, tiny.clone(), rgb(*c));
+                    clip.text(Pos2::new(l0, plot.top() + 2.0 + r as f32 * 12.0), Align2::LEFT_TOP, txt, tiny.clone(), hexc(*c, if *nx { 0.7 } else { 1.0 }));
                 }
             }
             // Quarter numbers (W / D / 8h): 1 - 4 at the top centre of each quarter. Solid green = the quarter closed above its open, solid red = below, grey = equal.

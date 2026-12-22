@@ -14808,6 +14808,69 @@ function chartTab(){
           if(candles[dbi2].u!=null&&candles[dbi2-1].u!=null&&Math.floor(candles[dbi2].u/86400)!==Math.floor(candles[dbi2-1].u/86400)) addMark(candles[dbi2].time,"DAY","#6c8ebf");
         }
       }
+      // ── Next lines: the coming WEEK / MONTH / QUARTER / YEAR line, faint, at the candle where that period will open. Same kinds of line, labels and colors as the ones above ──
+      // Its place = how many candles away it is, counted over the hours the market is open (weekends, the 17:00 break, holidays and early halts skipped; BTC never closes).
+      // Not on the 400R / 1k charts (another code path): their bars follow price, not time.
+      var lnOn=!monthlyFetch&&tf!=="1m"&&tf!=="1y";
+      var LINE_COL={YEAR:"#e8f0ff",MONTH:"#b06aff",QUARTER:"#ffc83d",WEEK:"var(--accent)"};
+      function sesSpan(dk){ // seconds trading day dk is open, counted from its session start; 0 = closed all day
+        if(sym==="BTC") return 86400;
+        var w=(dk+4)%7;if(w===0||w===6) return 0;
+        var d=new Date(dk*86400000),y=d.getUTCFullYear(),m=d.getUTCMonth(),dd=d.getUTCDate();
+        if(eodOnly) return msStockHol(y)[m+"-"+dd]?0:86400;
+        var h=caHol(y,m,dd);
+        if(sym==="DXY") return h===0&&(m===0||m===11)?0:86400; // forex: only Christmas and New Year's Day
+        return h===0?0:(h===null?17*3600:h)+anchorShift;
+      }
+      function nextBars(cnt){ // chart times of the next cnt candles
+        var last=candles[candles.length-1],out=[],k;
+        if(tf==="1w"||sym==="BTC"){for(k=1;k<=cnt;k++) out.push(last.time+k*periodSec);return out;}
+        var dk0=Math.floor((last.time+anchorShift)/86400);
+        for(var dk=dk0;out.length<cnt&&dk<dk0+30;dk++){
+          var sp=sesSpan(dk);
+          if(tf==="1d"){if(dk>dk0&&sp) out.push(last.time+(dk-dk0)*86400);continue;}
+          for(var t=0;t<sp&&out.length<cnt;t+=periodSec) if(dk*86400-anchorShift+t>last.time) out.push(dk*86400-anchorShift+t);
+        }
+        return out;
+      }
+      function lineKeys(c){ // what a candle belongs to
+        if(tf==="1w"){var m=wkMo(c.time);return {w:0,m:m,q:Math.floor(m/3),y:Math.floor(m/12)};}
+        return dayKeys(Math.floor(dayT(c)/86400));
+      }
+      function dayKeys(dk){
+        var d=new Date(dk*86400000),m=d.getUTCFullYear()*12+d.getUTCMonth(),big=tf==="1d"||tf==="8h"; // quarter / year lines: daily and 8h only (and weekly)
+        return {w:tf==="1d"?0:Math.floor((dk+3)/7),m:m,q:big?Math.floor(m/3):0,y:big?Math.floor(m/12):0};
+      }
+      function lineLabel(a,b){return a.y!==b.y?"YEAR":a.q!==b.q?"QUARTER":a.m!==b.m?"MONTH":a.w!==b.w?"WEEK":null;}
+      var nextKey="",nextL=[];
+      function nextLines(){ // [{k: candles ahead of the newest one, label}]
+        var last=candles[candles.length-1];
+        if(!last||!lnOn) return [];
+        if(nextKey===last.time) return nextL;
+        nextKey=last.time;nextL=[];
+        var a=lineKeys(last),got={},need=tf==="1w"?["m","q","y"]:tf==="1d"?["m","q","y"]:tf==="8h"?["w","m","q","y"]:["w","m"];
+        function step(b,k){
+          if(need.some(function(f){return !got[f]&&a[f]!==b[f];})) nextL.push({k:k,label:lineLabel(a,b)});
+          need.forEach(function(f){if(a[f]!==b[f]) got[f]=1;});
+          a=b;
+          return need.every(function(f){return got[f];});
+        }
+        if(tf==="1w"){for(var j=1;j<=54;j++) if(step(lineKeys({time:last.time+j*periodSec}),j)) break;return nextL;}
+        var rel=dayT(last),dk0=Math.floor(rel/86400),cnt=Math.max(0,Math.ceil(sesSpan(dk0)/periodSec)-1-Math.floor((rel-dk0*86400)/periodSec));
+        for(var dk=dk0+1;dk<dk0+380;dk++){
+          var sp=sesSpan(dk);if(!sp) continue;
+          if(step(dayKeys(dk),cnt+1)) break;
+          cnt+=Math.ceil(sp/periodSec);
+        }
+        return nextL;
+      }
+      var linedT=candles[candles.length-1].time;
+      function lateLines(){ // a period that opened while the chart was up: its line turns into a normal one, no reload
+        var n=candles.length,i=n;
+        while(i>1&&candles[i-1].time>linedT) i--;
+        for(;i<n;i++){var lb=lineLabel(lineKeys(candles[i-1]),lineKeys(candles[i]));if(lb) addMark(candles[i].time,lb,LINE_COL[lb],tf==="1w"&&lb==="MONTH");}
+        if(n) linedT=Math.max(linedT,candles[n-1].time);
+      }
       // Defined unconditionally (not just when boundaries exist) so the
       // ResizeObserver below can always call it safely — it no-ops when
       // there's nothing to draw.
@@ -14924,11 +14987,19 @@ function chartTab(){
                   target.useMediaCoordinateSpace(function(scope){
                     var ctx=scope.context,paneW=scope.mediaSize.width,paneH=scope.mediaSize.height;
                     var vis=[];
+                    if(lnOn) lateLines();
                     sessionMarks.forEach(function(m){
                       if(m.mw&&!showMw) return;
                       var x=chart.timeScale().timeToCoordinate(m.t);
                       if(x==null||x<0||x>paneW) return;
                       vis.push({m:m,x:x,col:m.label==="WEEK"?_acc:m.color});
+                    });
+                    var nxA=candles.length?chart.timeScale().timeToCoordinate(candles[candles.length-1].time):null;
+                    if(nxA!=null) nextLines().forEach(function(q){
+                      if(tf==="1w"&&q.label==="MONTH"&&!showMw) return;
+                      var x=Math.round(nxA+q.k*chart.timeScale().options().barSpacing);
+                      if(x<0||x>paneW) return;
+                      vis.push({m:{label:q.label},x:x,col:q.label==="WEEK"?_acc:LINE_COL[q.label],next:true});
                     });
                     var obst=vis.filter(function(v){return v.m.label!=="ETH";}).map(function(v){return v.x;});
                     ctx.save();
@@ -14948,8 +15019,8 @@ function chartTab(){
                     }
                     vis.forEach(function(v){
                       var x=v.x;
-                      if(tickTimes[v.m.t]){ctx.fillStyle="#040d1a";ctx.fillRect(x-1,0,2,paneH);} // grid line right under it — cover so the session line wins
-                      ctx.globalAlpha=v.m.label==="ETH"?0.3:0.6;
+                      if(v.next||tickTimes[v.m.t]){ctx.fillStyle="#040d1a";ctx.fillRect(x-1,0,2,paneH);} // grid line right under it — cover so the session line wins
+                      ctx.globalAlpha=v.m.label==="ETH"?0.3:v.next?0.45:0.6;
                       ctx.fillStyle=v.col;
                       for(var yy=0;yy<paneH;yy+=8) ctx.fillRect(x,yy,1,4);
                     });
@@ -14992,15 +15063,18 @@ function chartTab(){
                         pick={txt:m.label.charAt(0),l0:fl?x-11:x+4,l1:fl?x-4:x+11};
                       }
                       var n=0;
+                      if(v.next&&(chartDiv._rollTags||[]).some(function(b){return pick.l0<b[1]+3&&pick.l1>b[0]-3;})) n=3; // a next line's label is not hidden by a ROLL / EXPIRES tag
                       while(rows[n]&&rows[n].some(function(sp){return pick.l0<sp[1]+3&&pick.l1>sp[0]-3;})) n++;
                       (rows[n]=rows[n]||[]).push([pick.l0,pick.l1]);
-                      ctx.fillStyle=v.col;
+                      ctx.fillStyle=v.col;ctx.globalAlpha=v.next?0.7:1;
                       for(var ci=0;ci<pick.txt.length;ci++) ctx.fillText(pick.txt.charAt(ci),pick.l0+ci*6.9,2+n*12);
+                      ctx.globalAlpha=1;
                     });
                     if(qNum) qDraw(ctx,paneW,rows,btnR,btnT,btnB);
                     // FRD / FGD / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
                     // Placed with the same row packing as the session labels so nothing overlaps (WEEK / MONTH labels win the first row).
                     if(sigLabels.length){
+                      (chartDiv._rollTags||[]).forEach(function(b){for(var rk=0;rk<3;rk++) (rows[rk]=rows[rk]||[]).push(b);}); // never behind the ROLL / EXPIRES tags: those labels drop below them
                       if(btnR) for(var uk=0;uk<16;uk++) if(2+uk*12<btnB+2&&14+uk*12>btnT-8) (rows[uk]=rows[uk]||[]).push([0,btnR]); // never behind the buttons: those labels drop below them
                       var sts=chart.timeScale(),sbs=sts.options().barSpacing;
                       sigLabels.forEach(function(s){
@@ -16517,8 +16591,7 @@ function expiryEvents(sym){
           pivX3=touched();
           pivSeries.forEach(function(x){try{chart.removeSeries(x);}catch(e){_dbg(e);}});
           pivSeries=[];
-          var lastT=candles[candles.length-1].time,fut=[];
-          for(var k=1;k<=AHEAD;k++) fut.push(lastT+k*periodSec);
+          var fut=nextBars(AHEAD); // real coming candles (weekends, breaks and holidays skipped), so the dates on the time axis are right
           PIVC.forEach(function(d){
             var v=pivL[d[0]];
             if(!isFinite(v)) return;
