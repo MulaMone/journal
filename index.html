@@ -2341,8 +2341,8 @@ function maFlip(){window._maSess=!maOn();}
 function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
 function vwFlip(){window._vwOff=vwOn();}
 // ── OR (opening range) lines: one button for every chart. Saved as "or_cfg" {on, ts}; the newest press (ts) wins between devices and the GPU chart. Starts OFF. ──
-// QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · WOR = first session of the week.
-var OR_COL={Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",W:"#4a78b5"},OR_BTN="#e2e8f0";
+// QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · MD = first trading day of the month (thin dashed, daily chart and lower) · WOR = first session of the week.
+var OR_COL={Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",D:"#b07fba",W:"#4a78b5"},OR_BTN="#e2e8f0";
 function orCfg(){var c=ls("or_cfg",null);return c&&typeof c==="object"?{on:c.on===true,ts:+c.ts||0}:{on:false,ts:0};}
 function orOn(){return orCfg().on;}
 function orBtnPaint(b){var on=orOn();b.style.borderColor=on?OR_BTN:"var(--border2)";b.style.color=on?OR_BTN:"var(--text3)";b.style.background=on?OR_BTN+"18":"#040d1acc";b.title=on?"Hide the opening ranges (quarter, month, week)":"Show the opening ranges (quarter, month, week)";b.setAttribute("aria-pressed",on?"true":"false");}
@@ -2368,7 +2368,7 @@ function orBtnMake(css){
   ["pointerdown","touchstart","dblclick"].forEach(function(ev){b.addEventListener(ev,function(e){e.stopPropagation();});});
   return b;
 }
-function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], the last one = the current day. -> {Q,F,M,W}: {h,l,a,b} (a / b = first / last day of the range) or missing
+function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], the last one = the current day. -> {Q,F,M,D,W}: {h,l,a,b} (a / b = first / last day of the range) or missing
   var out={},n=days.length;if(!n) return out;
   var ym=function(dk){var d=new Date(dk*86400000);return d.getUTCFullYear()*12+d.getUTCMonth();},wk=function(dk){return Math.floor((dk+3)/7);};
   var wm=function(dk){return ym(wk(dk)*7-1);},wq=function(dk){return Math.floor(wm(dk)/3);}; // the month / quarter a week belongs to = its Wednesday's, same rule as the MONTH / QUARTER lines on the weekly chart
@@ -2382,6 +2382,7 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
   put("W",days.filter(function(x){return wk(x.dk)===wk(cur);}).slice(0,1));
   var mo=days.filter(function(x){return wm(x.dk)===wm(cur);});
   put("M",mo.filter(function(x){return wk(x.dk)===wk(mo[0].dk);})); // the whole first week, also when it starts in the month before
+  put("D",days.filter(function(x){return ym(x.dk)===ym(cur);}).slice(0,1));
   put("F",days.filter(function(x){return ym(x.dk)===fm;}));
   var q=days.filter(function(x){return wq(x.dk)===wq(cur);});
   put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
@@ -16328,7 +16329,7 @@ function expiryEvents(sym){
       // sit within a tag-height of each other share one row, side by side, highest timeframe first.
       var lvlTagsPos=null;
       // OR lines: one entry per line, shared with the INTRADAY tags below. v = price (null = none yet)
-      var orLn=[["Q","H",4.6],["Q","L",4.6],["F","H",4.5],["F","L",4.5],["M","H",3.5],["M","L",3.5],["W","H",2.5],["W","L",2.5]].map(function(x){return {s:x[0],hi:x[1]==="H",tag:(x[0]==="F"?"QM":x[0]+"OR")+x[1],rank:x[2],col:OR_COL[x[0]],v:null,pl:null};}),orLive=null;
+      var orLn=[["Q","H",4.6],["Q","L",4.6],["F","H",4.5],["F","L",4.5],["M","H",3.5],["M","L",3.5],["D","H",3.4],["D","L",3.4],["W","H",2.5],["W","L",2.5]].map(function(x){return {s:x[0],hi:x[1]==="H",tag:(x[0]==="F"?"QM":x[0]==="D"?"MD":x[0]+"OR")+x[1],rank:x[2],col:OR_COL[x[0]],v:null,pl:null};}),orLive=null;
       if(intraday&&!eodOnly) (function(){
         dailyLv(800).then(function(d){
           if(myLoadToken!==_chartLoadToken) return;
@@ -16471,11 +16472,11 @@ function expiryEvents(sym){
         }).catch(_dbg);
       })();
 
-      // ── OR: opening-range lines on every chart (2m to 1W and INTRADAY), highlight only on 1W (quarter), 1D (month) and 30m (week). See orRanges for the rules. ──
+      // ── OR: opening-range lines on every chart (2m to 1W and INTRADAY), highlight only on 1W (first month of the quarter), 1D (month) and 30m (week). See orRanges for the rules. ──
       // Ranges come from the shared daily candles, so every chart shows the same prices; the day still trading is kept fresh from this chart's own candles.
       // Lines run from the first candle of the range to the right edge, behind the candles. They never change the price scale.
       if(!eodOnly&&!monthlyFetch&&candles.length) (function(){
-        var BOX=intraday?null:({"1w":"Q","1d":"M","30m":"W"})[tf]||null,wkTf=tf==="1w";
+        var BOX=intraday?null:({"1w":"F","1d":"M","30m":"W"})[tf]||null,wkTf=tf==="1w";
         var base=[],R={},upd=null,readAt=0,busy=false,sig="";
         var dkC=function(c){return Math.floor(dayT(c)/86400);};
         function merged(){ // finished days from the daily candles + the newest day(s) from the chart's own candles
@@ -16518,7 +16519,8 @@ function expiryEvents(sym){
         }
         function build(){
           var days=merged();if(!days.length) return;
-          var nr=orRanges(days),ns=candles.length+"|"+candles[0].time+"|"+JSON.stringify(nr);
+          var nr=orRanges(days);if(wkTf) delete nr.D; // the first day of the month is not shown on the weekly chart
+          var ns=candles.length+"|"+candles[0].time+"|"+JSON.stringify(nr);
           if(ns===sig) return;
           sig=ns;R=nr;place();labels();
         }
@@ -16544,15 +16546,16 @@ function expiryEvents(sym){
               ctx.save();
               var bx=BOX&&R[BOX];
               if(bx){
-                var a=X(bx.t0),b=X(bx.t1),y0=series.priceToCoordinate(bx.h),y1=series.priceToCoordinate(bx.l);
+                var a=X(BOX==="F"&&R.Q&&R.Q.t0>bx.t0&&R.Q.t0<=bx.t1?R.Q.t0:bx.t0),b=X(bx.t1), // weekly: the box starts at the QUARTER line, not in the split week before it
+                  y0=series.priceToCoordinate(bx.h),y1=series.priceToCoordinate(bx.l);
                 if(a!=null&&b!=null&&y0!=null&&y1!=null){ctx.globalAlpha=0.22;ctx.fillStyle=OR_COL[BOX];ctx.fillRect(Math.round((a-bs/2)*hr),Math.round(y0*vr),Math.round((b-a+bs)*hr),Math.round((y1-y0)*vr));ctx.globalAlpha=1;}
               }
-              ["F","Q","M","W"].forEach(function(k){
+              ["F","Q","D","M","W"].forEach(function(k){
                 var o=R[k];if(!o) return;
                 var x=o.left?0:X(o.t0);if(x==null) return;
                 x=Math.max(0,Math.round(x*hr));if(x>=W) return;
-                var w=Math.max(1,Math.round(2*vr));
-                ctx.strokeStyle=OR_COL[k];ctx.lineWidth=w;ctx.setLineDash(k==="F"?[12*hr,12*hr]:[]);
+                var w=Math.max(1,Math.round((k==="D"?1:2)*vr));
+                ctx.strokeStyle=OR_COL[k];ctx.lineWidth=w;ctx.setLineDash(k==="F"?[12*hr,12*hr]:k==="D"?[6*hr,6*hr]:[]);
                 [o.h,o.l].forEach(function(p){
                   var y=series.priceToCoordinate(p);if(y==null) return;
                   var yy=Math.round(y*vr)+(w%2?0.5:0);

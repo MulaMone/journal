@@ -3350,8 +3350,9 @@ const OR_Q: usize = 0; // QOR: the weekly candle at the QUARTER line (a week bel
 const OR_F: usize = 1; // QM: the first month of the quarter (dashed)
 const OR_M: usize = 2; // MOR: the first weekly candle of the month (a split week goes to the month of its Wednesday)
 const OR_W: usize = 3; // WOR: the first session of the week
-const OR_COL: [u32; 4] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5];
-const OR_TAG: [[&str; 2]; 4] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"]];
+const OR_D: usize = 4; // MD: the first trading day of the month (thin dashed, daily chart and lower)
+const OR_COL: [u32; 5] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5, 0xb07fba];
+const OR_TAG: [[&str; 2]; 5] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"], ["MDH", "MDL"]];
 /// Trading days (day number, high, low) up to the newest candle on the chart: the daily candles, with the day(s) still trading kept fresh from the chart's own candles.
 fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -> Vec<(i64, f64, f64)> {
     let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
@@ -3390,9 +3391,9 @@ fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -
     }
     m.into_iter().map(|(k, (h, l))| (k, h, l)).collect()
 }
-/// The four ranges of the CURRENT quarter / month / week (the last day in `days` is today). Same rules as the web chart's orRanges.
-fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 4] {
-    let mut out = [None; 4];
+/// The five ranges of the CURRENT quarter / month / week (the last day in `days` is today). Same rules as the web chart's orRanges.
+fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 5] {
+    let mut out = [None; 5];
     let (Some(first), Some(last)) = (days.first(), days.last()) else { return out };
     let ym = |dk: i64| {
         let (y, m, _) = ymd(dk * 86400);
@@ -3416,6 +3417,7 @@ fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 4] {
     let m0 = days.iter().find(|x| wm(x.0) == wm(cur)).map_or(0, |x| wk(x.0));
     out[OR_M] = make(days.iter().filter(|x| wk(x.0) == m0).collect()); // the whole first week, also when it starts in the month before
     out[OR_W] = make(days.iter().filter(|x| wk(x.0) == wk(cur)).take(1).collect());
+    out[OR_D] = make(days.iter().filter(|x| ym(x.0) == cm).take(1).collect());
     out
 }
 
@@ -6824,7 +6826,7 @@ impl eframe::App for App {
             }
 
             // ═════════ OR: opening-range lines (quarter, first month of the quarter, month, week), the OR button at the bottom left. Every chart except the 400R; same rules as the web chart ═════════
-            // Highlight only on W (quarter), D (month) and 30m (week, not in INTRADAY). Lines run from the first candle of the range to the right edge, behind the candles.
+            // Highlight only on W (first month of the quarter), D (month) and 30m (week, not in INTRADAY). Lines run from the first candle of the range to the right edge, behind the candles.
             if self.or_chk.map_or(true, |t| t.elapsed() >= Duration::from_millis(500)) {
                 self.or_chk = Some(std::time::Instant::now());
                 let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -6833,16 +6835,19 @@ impl eframe::App for App {
                     (self.or_ts, self.or_on) = (ts, on);
                 }
             }
-            let or_rng: [Option<OrRange>; 4] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 4] };
+            let mut or_rng: [Option<OrRange>; 5] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 5] };
+            if tf == "W" {
+                or_rng[OR_D] = None; // the first day of the month is not shown on the weekly chart
+            }
             {
                 let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
                 let boxed = match tf {
-                    "W" => Some(OR_Q),
+                    "W" => Some(OR_F),
                     "D" => Some(OR_M),
                     "30m" if !intraday => Some(OR_W),
                     _ => None,
                 };
-                for k in [OR_F, OR_Q, OR_M, OR_W] {
+                for k in [OR_F, OR_Q, OR_D, OR_M, OR_W] {
                     let Some(o) = or_rng[k] else { continue };
                     let a = if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
                     let i0 = cs.partition_point(|c| dk(c) < a);
@@ -6850,20 +6855,30 @@ impl eframe::App for App {
                     if i0 >= n {
                         continue;
                     }
+                    // weekly: the box starts at the QUARTER line, not in the split week before it
+                    let ib = match or_rng[OR_Q] {
+                        Some(q) if k == OR_F && tf == "W" => {
+                            let iq = cs.partition_point(|c| dk(c) < (q.a + 3).div_euclid(7) * 7 - 3);
+                            if iq > i0 && iq < i1 { iq } else { i0 } // the new quarter candle is already up but its first month is not: keep the old box whole
+                        }
+                        _ => i0,
+                    };
                     if boxed == Some(k) && i1 > i0 {
-                        let (bx0, bx1) = (x_of(i0 as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
+                        let (bx0, bx1) = (x_of(ib as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, y_of(o.h)), Pos2::new(bx1, y_of(o.l))), 0.0, hexc(OR_COL[k], 0.22));
                     }
                     let x0 = if dk(&cs[0]) > a { plot.left() } else { x_of(i0 as f32).max(plot.left()) }; // began before the first loaded bar: from the left edge
                     if x0 >= plot.right() {
                         continue;
                     }
-                    let st = Stroke::new((2.0 * ppp).round().max(1.0) / ppp, rgb(OR_COL[k]));
+                    let st = Stroke::new(((if k == OR_D { 1.0 } else { 2.0 }) * ppp).round().max(1.0) / ppp, rgb(OR_COL[k]));
                     for v in [o.h, o.l] {
                         let y = (y_of(v) * ppp).round() / ppp;
                         if y > plot.top() && y < plot.bottom() {
                             if k == OR_F {
                                 dash_h(&clip, x0, plot.right(), y, 12.0, 12.0, st);
+                            } else if k == OR_D {
+                                dash_h(&clip, x0, plot.right(), y, 6.0, 6.0, st);
                             } else {
                                 clip.hline(x0..=plot.right(), y, st);
                             }
@@ -6882,7 +6897,7 @@ impl eframe::App for App {
                     lv.sort_by(|a, b| b.rank.cmp(&a.rank)); // stable: highest timeframe first
                 }
                 // OR tags share these rows; w = 0: their lines are drawn by the OR block above
-                for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_W, 2)] {
+                for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2)] {
                     if let Some(o) = or_rng[k] {
                         for (j, v) in [o.h, o.l].into_iter().enumerate() {
                             lv.push(Lv { rank, k: OR_TAG[k][j].to_string(), price: v, col: OR_COL[k], piv: false, w: 0.0 });
@@ -7079,7 +7094,7 @@ impl eframe::App for App {
             // OR price tags (not in INTRADAY, where they sit in the level rows): pushed down when two would overlap
             if !intraday {
                 let mut tags: Vec<(f64, usize, usize)> = vec![];
-                for k in 0..4 {
+                for k in 0..OR_TAG.len() {
                     if let Some(o) = or_rng[k] {
                         tags.extend([(o.h, k, 0), (o.l, k, 1)]);
                     }
