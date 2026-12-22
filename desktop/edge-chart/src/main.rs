@@ -3516,7 +3516,7 @@ fn intraday_levels(ds: &[Candle], cur_e: i64, anchor: i64, utc: bool) -> Vec<Lv>
 ///  FRD = red candle (close < open) after a green day · FGD = green candle (close > open) after a red day (a doji, or the same colour as the day before, is neither).
 ///  `brk`: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FGD closed above the prior day's high.
 ///  `inside`: the day's whole range sat inside the prior day's range. INSIDE alone = an inside day that did not flip colour.
-/// Same rule as the web chart (day labels on 30m and lower + the "YEST:" badge).
+/// Same rule as the web chart (day labels on 30m and lower + the "YEST:" badge, INTRADAY only).
 #[derive(Clone, Copy)]
 struct SigDay {
     k: Option<&'static str>,
@@ -6548,7 +6548,7 @@ impl eframe::App for App {
             let mut rows: Vec<Vec<(f32, f32)>> = vec![];
             // Intraday: a boxed badge top-centre telling what YESTERDAY was (FRD / FGD / INSIDE), from the daily candle before the one holding the newest chart candle.
             // Uses UTC days for BTC. Skipped when the daily series is stale (no bar for the newest candle's day).
-            let yest_badge: Option<(String, u32, f32)> = if (intraday || matches!(tf, "2m" | "5m" | "30m")) && n > 0 && ds.len() >= 3 {
+            let yest_badge: Option<(String, u32, f32)> = if intraday && n > 0 && ds.len() >= 3 {
                 let cur_e = gt(&cs[n - 1], utc);
                 let mut di = ds.len() - 1;
                 while di > 0 && gt(&ds[di], utc) > cur_e {
@@ -6647,6 +6647,15 @@ impl eframe::App for App {
                 }
                 let f8 = FontId::monospace(11.0);
                 let sigf = FontId::monospace(13.0);
+                // the O / H / L / C readout and the symbol line sit at the top left: labels that would land on them drop below (space kept even while the readout is hidden, so labels do not jump)
+                let ow = text_w(&painter, "O 00000.00  H 00000.00  L 00000.00  C 00000.00  +000.00", &sigf);
+                let tw = text_w(&painter, &format!("{} · {}", self.sym, self.tf), &FontId::proportional(13.0));
+                while rows.len() < 4 {
+                    rows.push(vec![]);
+                }
+                for (r, w) in [(0, ow), (1, ow), (2, tw), (3, tw)] {
+                    rows[r].push((plot.left(), plot.left() + 10.0 + w));
+                }
                 for g in dg.iter() {
                     let Some(r) = by_key.get(&g.2) else { continue };
                     let (l1, l2) = sig_parts(r);

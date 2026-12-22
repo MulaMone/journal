@@ -14665,7 +14665,7 @@ function chartTab(){
       // shaded + labelled WED, collapsing to W when zoomed out.
       // The Wednesday that is still being traded is NOT shaded until its session closes (it keeps its plain day label).
       var wedBands=[],liveWedT0=null;
-      // FRD / FGD / INSIDE day labels and the "YEST:" badge (30m and lower, INTRADAY included; 1h INTRADAY: badge only). Filled in later, once the shared daily candles are in.
+      // FRD / FGD / INSIDE day labels (30m and lower, INTRADAY on or off) and the "YEST:" badge (INTRADAY only, 2m to 1h). Filled in later, once the shared daily candles are in.
       var sigLabels=[],yestBadge=null;
       if(tf==="30m"){
         var lastWk=null,curW=null,nowDk=Math.floor(dayT(candles[candles.length-1])/86400);
@@ -14727,10 +14727,21 @@ function chartTab(){
                     ctx.font="9px 'Courier New',monospace";ctx.textBaseline="top";
                     var rows=[];
                     var badgeW=0,badgeX=0,badgeY=2;
+                    // the button row at the top left (PIV / FVG / ...): the phone badge and the day labels go below it
+                    var btnR=0,btnT=0,btnB=0;
+                    if(sigLabels.length||yestBadge) (function(){
+                      var cr=chartDiv.getBoundingClientRect();
+                      chartDiv.querySelectorAll("button").forEach(function(b){
+                        var r=b.getBoundingClientRect(),t=r.top-cr.top;
+                        if(!r.width||t<4||t>14||r.left-cr.left>cr.width/2) return;
+                        if(!btnR||t<btnT) btnT=t;
+                        btnR=Math.max(btnR,r.right-cr.left);btnB=Math.max(btnB,r.bottom-cr.top);
+                      });
+                    })();
                     if(yestBadge){ // reserve the top-left corner for the badge so session labels step around it
                       ctx.font="bold 13px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
-                      var nrw=paneW<600;badgeX=nrw?8:Math.round((paneW-badgeW)/2);badgeY=nrw?34:2; // desktop: top-centre; phone: under the button row, toward the left
-                      [0,1,2,3,4].forEach(function(k){if(nrw?(k>=2):(k<2)) rows[k]=[[badgeX,badgeX+badgeW]];});
+                      var nrw=paneW<600;badgeX=nrw?8:Math.round((paneW-badgeW)/2);badgeY=nrw?Math.max(34,Math.ceil(btnB)+4):2; // desktop: top-centre; phone: under the button row, toward the left
+                      for(var bk=0;bk<16;bk++) if(2+bk*12<badgeY+21&&14+bk*12>badgeY) rows[bk]=[[badgeX,badgeX+badgeW]];
                       ctx.font="9px 'Courier New',monospace";
                     }
                     vis.forEach(function(v){
@@ -14759,6 +14770,7 @@ function chartTab(){
                     // FRD / FGD / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
                     // Placed with the same row packing as the session labels so nothing overlaps (WEEK / MONTH labels win the first row).
                     if(sigLabels.length){
+                      if(btnR) for(var uk=0;uk<16;uk++) if(2+uk*12<btnB+2&&14+uk*12>btnT-8) (rows[uk]=rows[uk]||[]).push([0,btnR]); // never behind the buttons: those labels drop below them
                       var sts=chart.timeScale(),sbs=sts.options().barSpacing;
                       sigLabels.forEach(function(s){
                         var sx0=sts.timeToCoordinate(s.t0),sx1=sts.timeToCoordinate(s.t1);
@@ -15949,7 +15961,7 @@ function expiryEvents(sym){
       //  FRD = red candle (close < open) after a green day · FGD = green candle (close > open) after a red day (a doji or equal-color day before = none).
       //  Extra tag: "broke low" = the FRD also closed below the prior day's low · "broke high" = the FGD closed above the prior day's high ·
       //  "inside" = the day's whole range sat inside the prior day's range. INSIDE alone = inside day that did not flip color.
-      //  30m and lower (INTRADAY included): label at the top of every finished day + boxed "YEST:" badge for the day before the latest candle. 1h INTRADAY: badge only.
+      //  30m and lower (INTRADAY on or off): label at the top of every finished day. INTRADAY only (2m to 1h): boxed "YEST:" badge for the day before the latest candle.
       //  BTC uses UTC days. A day still trading gets no label until its session has closed.
       if(!eodOnly&&sym!=="US10Y"&&candles.length&&(periodSec<=1800||intraday)) (function(){
         function dkOf(d){return sym==="BTC"?Math.floor(d.u/86400):Math.floor((d.t+anchorShift)/86400);} // BTC groups on UTC days
@@ -15995,7 +16007,7 @@ function expiryEvents(sym){
             });
             sigLabels=out;
           }
-          if(intraday||periodSec<=1800){
+          if(intraday){ // the YEST badge is INTRADAY only
             var curT=candles[candles.length-1].time,di=ds.length-1;
             while(di>0&&ds[di].t>curT) di--;
             if(di>=2&&dkOf(ds[di])===Math.floor(dayT(candles[candles.length-1])/86400)){
