@@ -2344,7 +2344,7 @@ function vwFlip(){window._vwOff=vwOn();}
 // QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · MD = first trading day of the month (thin dashed, daily chart and lower) · WOR = first session of the week · TUE = Tuesday, only the side(s) where it traded beyond WOR (dashed).
 var OR_COL={Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",D:"#b07fba",W:"#4a78b5",T:"#4a78b5"},OR_BTN="#e2e8f0";
 // H / L letter colours on the OR tags (web only). OR_HL: 2 = coloured letter on a dark end, 3 = white letter on a green / red end. Tag width stays the same in both.
-var OR_HL=2,OR_TAG_RE=/^(?:Q\/MOR|QOR|QM|MOR|MD\/WOR|MD|WOR|TUE)[HL]$/;
+var OR_HL=3,OR_TAG_RE=/^(?:Q\/MOR|QOR|QM|MOR|MD\/WOR|MD|WOR|TUE)[HL]$/;
 function orHL(c){return OR_HL===3?{bg:c==="H"?"#00b862":"#ff4444",fg:"#fff"}:{bg:"#040d1a",fg:c==="H"?"#00e676":"#ff4444"};}
 function orTagEl(el,tag){ // INTRADAY tags (page elements)
   var n=tag.length-1,q=orHL(tag.charAt(n)),s=document.createElement("span");
