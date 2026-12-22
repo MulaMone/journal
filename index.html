@@ -2356,7 +2356,7 @@ function orTagHook(ctx){ // the chart library writes a tag in one colour: on thi
   var ft=ctx.fillText;
   ctx.fillText=function(t,x,y){
     if(typeof t!=="string"||t.length>7||this.textAlign!=="right"||!OR_TAG_RE.test(t)) return ft.apply(this,arguments);
-    var n=t.length-1,c=t.charAt(n),q=orHL(c),m=this.getTransform(),hr=m.a||1,vr=m.d||1,W=this.canvas.width;
+    var n=t.length-1,c=t.charAt(n),q=orHL(c),m=this.getTransform(),hr=m.a||1,vr=m.d||1,W=this.canvas.width-Math.max(1,Math.floor(hr)); // stops before the thin gap between tag and price
     var mt=this.measureText(t),cy=y-((mt.actualBoundingBoxAscent-mt.actualBoundingBoxDescent)/2||0),lw=this.measureText(c).width,fs=parseFloat((/([\d.]+)px/.exec(this.font)||[0,12])[1]);
     var tick=Math.max(1,Math.floor(vr)),H=Math.round(fs*(1+5/12)*vr);if(H%2!==tick%2) H+=1; // same label height as the library
     var x0=Math.round((x-lw-1)*hr);
