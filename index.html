@@ -2341,7 +2341,7 @@ function maFlip(){window._maSess=!maOn();}
 function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
 function vwFlip(){window._vwOff=vwOn();}
 // ── OR (opening range) lines: one button for every chart. Saved as "or_cfg" {on, ts}; the newest press (ts) wins between devices and the GPU chart. Starts OFF. ──
-// YOR = the whole first quarter (Jan to Mar): only once that quarter is complete, from the start of the 2nd quarter to Dec 31 · QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · MD = first trading day of the month (thin dashed, daily chart and lower) · WOR = first session of the week · TUE = Tuesday, only the side(s) where it traded beyond WOR (dashed).
+// YOR = the whole first quarter (Jan to Mar): shown only once that quarter is complete, until Dec 31; its lines start at the range (January) · QOR = the weekly candle at the QUARTER line · QM = first month of the quarter (dashed) · MOR = the first weekly candle of the month (a split week goes to the month of its Wednesday) · MD = first trading day of the month (thin dashed, daily chart and lower) · WOR = first session of the week · TUE = Tuesday, only the side(s) where it traded beyond WOR (dashed).
 var OR_COL={Y:"#b5b04a",Q:"#f5d0a9",F:"#94806a",M:"#f0abfc",D:"#b07fba",W:"#4a78b5",T:"#4a78b5"},OR_BTN="#e2e8f0";
 // H / L letter colours on the OR tags (web only). OR_HL: 2 = coloured letter on a dark end, 3 = white letter on a green / red end. Tag width stays the same in both.
 var OR_HL=3,OR_TAG_RE=/^(?:YOR|Q\/MOR|QOR|QM|MOR|MD\/WOR|MD|WOR|TUE)[HL]$/;
@@ -2414,9 +2414,9 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
   put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
   var y0=Math.floor(ym(cur)/12)*12;
   if(ym(cur)-y0>=3) put("Y",days.filter(function(x){var m=ym(x.dk)-y0;return m>=0&&m<3;})); // the first quarter, only when it is complete
-  if(out.Y){ // its lines start with the 2nd quarter: s = Apr 1, sw = Monday of the 2nd quarter's first week (Wednesday rule, the QUARTER line on the weekly chart)
-    var a1=Date.UTC(Math.floor(y0/12),3,1)/86400000,w1=wk(a1);if(wm(a1)<y0+3) w1++;
-    out.Y.s=a1;out.Y.sw=w1*7-3;
+  if(out.Y){ // weekly chart: a week belongs to its Wednesday's quarter, like the YEAR / QUARTER lines there. sw / ew = Monday of the year's first week / of the last week before the 2nd quarter
+    var wkFrom=function(mo){var d=Date.UTC(Math.floor(y0/12),mo,1)/86400000,w=wk(d);if(wm(d)<y0+mo) w++;return w*7-3;};
+    out.Y.sw=wkFrom(0);out.Y.ew=wkFrom(3)-7;
   }
   return out;
 }
@@ -16843,7 +16843,7 @@ function expiryEvents(sym){
         }).catch(_dbg);
       })();
 
-      // ── OR: opening-range lines on every chart (2m to 1W and INTRADAY), highlight only on 1W (first month of the quarter), 1D (month) and 30m (week). See orRanges for the rules. ──
+      // ── OR: opening-range lines on every chart (2m to 1W and INTRADAY), highlight only on 1W (first month of the quarter + YOR), 1D (month) and 30m (week). See orRanges for the rules. ──
       // Ranges come from the shared daily candles, so every chart shows the same prices; the day still trading is kept fresh from this chart's own candles.
       // Lines run from the first candle of the range to the right edge, behind the candles. They never change the price scale.
       if(!eodOnly&&!monthlyFetch&&candles.length) (function(){
@@ -16867,13 +16867,12 @@ function expiryEvents(sym){
         }
         function place(){ // candle times of each range's start and end on this chart
           Object.keys(R).forEach(function(k){
-            var o=R[k],lo=k==="Y"?(wkTf?o.sw:o.s):wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
+            var o=R[k],yw=wkTf&&k==="Y",hi=yw?o.ew:o.b,lo=yw?o.sw:wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
             o.t0=null;o.t1=null;o.left=dkC(candles[0])>lo; // left: it began before the first loaded candle
             for(var i=candles.length-1;i>=0;i--){
               var dk=dkC(candles[i]);if(dk<lo) break;
-              o.t0=candles[i].time;if(o.t1==null&&dk<=o.b) o.t1=candles[i].time;
+              o.t0=candles[i].time;if(o.t1==null&&dk<=hi) o.t1=candles[i].time;
             }
-            if(k==="Y"&&o.t0==null) o.t0=candles[candles.length-1].time; // weekly, the 2nd quarter's first weekly candle is not up yet
           });
         }
         function labels(){
@@ -16919,6 +16918,10 @@ function expiryEvents(sym){
               var ctx=sc.context,hr=sc.horizontalPixelRatio,vr=sc.verticalPixelRatio,W=sc.bitmapSize.width,ts=chart.timeScale(),bs=ts.options().barSpacing;
               var X=function(t){return t==null?null:ts.timeToCoordinate(t);};
               ctx.save();
+              if(wkTf&&R.Y){ // weekly: YOR's box over the first quarter's candles
+                var ya=X(R.Y.t0),yb=X(R.Y.t1),yh=series.priceToCoordinate(R.Y.h),yl=series.priceToCoordinate(R.Y.l);
+                if(ya!=null&&yb!=null&&yh!=null&&yl!=null){ctx.globalAlpha=0.22;ctx.fillStyle=OR_COL.Y;ctx.fillRect(Math.round((ya-bs/2)*hr),Math.round(yh*vr),Math.round((yb-ya+bs)*hr),Math.round((yl-yh)*vr));ctx.globalAlpha=1;}
+              }
               var bx=BOX&&R[BOX];
               if(bx){
                 var a=X(BOX==="F"&&R.Q&&R.Q.t0>bx.t0&&R.Q.t0<=bx.t1?R.Q.t0:bx.t0),b=X(bx.t1), // weekly: the box starts at the QUARTER line, not in the split week before it
