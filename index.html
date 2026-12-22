@@ -2414,9 +2414,9 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
   put("Q",q.filter(function(x){return wk(x.dk)===wk(q[0].dk);}));
   var y0=Math.floor(ym(cur)/12)*12;
   if(ym(cur)-y0>=3) put("Y",days.filter(function(x){var m=ym(x.dk)-y0;return m>=0&&m<3;})); // the first quarter, only when it is complete
-  if(out.Y){ // weekly chart: a week belongs to its Wednesday's quarter, like the YEAR / QUARTER lines there. sw / ew = Monday of the year's first week / of the last week before the 2nd quarter
-    var wkFrom=function(mo){var d=Date.UTC(Math.floor(y0/12),mo,1)/86400000,w=wk(d);if(wm(d)<y0+mo) w++;return w*7-3;};
-    out.Y.sw=wkFrom(0);out.Y.ew=wkFrom(3)-7;
+  if(out.Y){ // weekly chart: sw = Monday of the year's first week (a week belongs to its Wednesday's year, like the YEAR line there). The box ends like QM's: with the last candle that has a day of the range in it
+    var d1=Date.UTC(Math.floor(y0/12),0,1)/86400000,w1=wk(d1);if(wm(d1)<y0) w1++;
+    out.Y.sw=w1*7-3;
   }
   return out;
 }
@@ -16867,11 +16867,11 @@ function expiryEvents(sym){
         }
         function place(){ // candle times of each range's start and end on this chart
           Object.keys(R).forEach(function(k){
-            var o=R[k],yw=wkTf&&k==="Y",hi=yw?o.ew:o.b,lo=yw?o.sw:wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
+            var o=R[k],lo=wkTf&&k==="Y"?o.sw:wkTf?Math.floor((o.a+3)/7)*7-3:o.a;
             o.t0=null;o.t1=null;o.left=dkC(candles[0])>lo; // left: it began before the first loaded candle
             for(var i=candles.length-1;i>=0;i--){
               var dk=dkC(candles[i]);if(dk<lo) break;
-              o.t0=candles[i].time;if(o.t1==null&&dk<=hi) o.t1=candles[i].time;
+              o.t0=candles[i].time;if(o.t1==null&&dk<=o.b) o.t1=candles[i].time;
             }
           });
         }

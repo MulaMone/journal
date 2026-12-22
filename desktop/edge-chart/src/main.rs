@@ -3526,7 +3526,7 @@ const OR_M: usize = 2; // MOR: the first weekly candle of the month (a split wee
 const OR_W: usize = 3; // WOR: the first session of the week
 const OR_D: usize = 4; // MD: the first trading day of the month (thin dashed, daily chart and lower)
 const OR_T: usize = 5; // TUE: Tuesday, only the side(s) where it traded beyond WOR (dashed; see or_side)
-const OR_Y: usize = 6; // YOR: the whole first quarter (Jan to Mar), shown only once it is complete, until Dec 31; its lines start at the range, in January (see or_y_weeks)
+const OR_Y: usize = 6; // YOR: the whole first quarter (Jan to Mar), shown only once it is complete, until Dec 31; its lines start at the range, in January (see or_y_week)
 const OR_COL: [u32; 7] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5, 0xb07fba, 0x4a78b5, 0xb5b04a];
 const OR_TAG: [[&str; 2]; 7] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"], ["MDH", "MDL"], ["TUEH", "TUEL"], ["YORH", "YORL"]];
 /// Trading days (day number, high, low) up to the newest candle on the chart: the daily candles, with the day(s) still trading kept fresh from the chart's own candles.
@@ -3604,16 +3604,13 @@ fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 7] {
     }
     out
 }
-/// Weekly chart: YOR's first and last weekly candle (their Mondays). A week belongs to its Wednesday's quarter, like the YEAR / QUARTER lines there. `a` = any day of the year's first quarter.
-fn or_y_weeks(a: i64) -> (i64, i64) {
+/// Weekly chart: YOR's first weekly candle (its Monday). A week belongs to its Wednesday's year, like the YEAR line there. `a` = any day of the year's first quarter.
+/// The box ends like QM's: with the last candle that has a day of the range in it.
+fn or_y_week(a: i64) -> i64 {
     let y = ymd(a * 86400).0;
-    let from = |mo: u32| {
-        let d = chrono::NaiveDate::from_ymd_opt(y as i32, mo, 1).and_then(|d| d.and_hms_opt(0, 0, 0)).map_or(a, |d| d.and_utc().timestamp().div_euclid(86400));
-        let w = (d + 3).div_euclid(7);
-        let (wy, wm, _) = ymd((w * 7 - 1) * 86400);
-        (if wy * 12 + wm < y * 12 + mo as i64 - 1 { w + 1 } else { w }) * 7 - 3 // that week's Wednesday is still in the month before
-    };
-    (from(1), from(4) - 7)
+    let d = chrono::NaiveDate::from_ymd_opt(y as i32, 1, 1).and_then(|d| d.and_hms_opt(0, 0, 0)).map_or(a, |d| d.and_utc().timestamp().div_euclid(86400));
+    let w = (d + 3).div_euclid(7);
+    (if ymd((w * 7 - 1) * 86400).0 < y { w + 1 } else { w }) * 7 - 3 // that week's Wednesday is still in the year before
 }
 /// The day number of the newest trading day whose session has closed: 17:00 ET, by the clock (BTC: 00:00 UTC).
 fn closed_day(now: i64, utc: bool) -> i64 {
@@ -7278,10 +7275,10 @@ impl eframe::App for App {
                 };
                 for k in [OR_Y, OR_F, OR_Q, OR_D, OR_M, OR_T, OR_W] {
                     let Some(o) = or_rng[k] else { continue };
-                    let yw = if k == OR_Y && tf == "W" { Some(or_y_weeks(o.a)) } else { None };
-                    let a = if let Some(w) = yw { w.0 } else if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
+                    let yw = if k == OR_Y && tf == "W" { Some(or_y_week(o.a)) } else { None };
+                    let a = if let Some(w) = yw { w } else if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
                     let i0 = cs.partition_point(|c| dk(c) < a);
-                    let i1 = cs.partition_point(|c| dk(c) <= yw.map_or(o.b, |w| w.1)); // one past the last bar of the range
+                    let i1 = cs.partition_point(|c| dk(c) <= o.b); // one past the last bar of the range
                     if i0 >= n {
                         continue;
                     }
