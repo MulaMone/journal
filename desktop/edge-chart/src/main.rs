@@ -3464,8 +3464,9 @@ const OR_F: usize = 1; // QM: the first month of the quarter (dashed)
 const OR_M: usize = 2; // MOR: the first weekly candle of the month (a split week goes to the month of its Wednesday)
 const OR_W: usize = 3; // WOR: the first session of the week
 const OR_D: usize = 4; // MD: the first trading day of the month (thin dashed, daily chart and lower)
-const OR_COL: [u32; 5] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5, 0xb07fba];
-const OR_TAG: [[&str; 2]; 5] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"], ["MDH", "MDL"]];
+const OR_T: usize = 5; // TUE: Tuesday, only the side(s) where it traded beyond WOR (dashed; see or_side)
+const OR_COL: [u32; 6] = [0xf5d0a9, 0x94806a, 0xf0abfc, 0x4a78b5, 0xb07fba, 0x4a78b5];
+const OR_TAG: [[&str; 2]; 6] = [["QORH", "QORL"], ["QMH", "QML"], ["MORH", "MORL"], ["WORH", "WORL"], ["MDH", "MDL"], ["TUEH", "TUEL"]];
 /// Trading days (day number, high, low) up to the newest candle on the chart: the daily candles, with the day(s) still trading kept fresh from the chart's own candles.
 fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -> Vec<(i64, f64, f64)> {
     let dk = |c: &Candle| (gt(c, utc) + anchor).div_euclid(86400);
@@ -3504,9 +3505,9 @@ fn or_days(cs: &[Candle], ds: &[Candle], anchor: i64, utc: bool, weekly: bool) -
     }
     m.into_iter().map(|(k, (h, l))| (k, h, l)).collect()
 }
-/// The five ranges of the CURRENT quarter / month / week (the last day in `days` is today). Same rules as the web chart's orRanges.
-fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 5] {
-    let mut out = [None; 5];
+/// The ranges of the CURRENT quarter / month / week (the last day in `days` is today). Same rules as the web chart's orRanges.
+fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 6] {
+    let mut out = [None; 6];
     let (Some(first), Some(last)) = (days.first(), days.last()) else { return out };
     let ym = |dk: i64| {
         let (y, m, _) = ymd(dk * 86400);
@@ -3531,7 +3532,18 @@ fn or_ranges(days: &[(i64, f64, f64)]) -> [Option<OrRange>; 5] {
     out[OR_M] = make(days.iter().filter(|x| wk(x.0) == m0).collect()); // the whole first week, also when it starts in the month before
     out[OR_W] = make(days.iter().filter(|x| wk(x.0) == wk(cur)).take(1).collect());
     out[OR_D] = make(days.iter().filter(|x| ym(x.0) == cm).take(1).collect());
+    out[OR_T] = make(days.iter().filter(|x| wk(x.0) == wk(cur) && (x.0 + 3).rem_euclid(7) == 1).collect());
+    if !or_side(&out, OR_T, 0) && !or_side(&out, OR_T, 1) {
+        out[OR_T] = None; // Tuesday stayed inside the first session's range
+    }
     out
+}
+/// Is this line (j: 0 = high, 1 = low) of range k drawn? Always, except Tuesday's: only a side where it traded beyond the week's first session.
+fn or_side(r: &[Option<OrRange>; 6], k: usize, j: usize) -> bool {
+    if k != OR_T {
+        return true;
+    }
+    matches!((r[OR_T], r[OR_W]), (Some(t), Some(w)) if w.a < t.a && if j == 0 { t.h > w.h } else { t.l < w.l })
 }
 
 struct Lv {
@@ -7055,7 +7067,7 @@ impl eframe::App for App {
                     (self.or_ts, self.or_on) = (ts, on);
                 }
             }
-            let mut or_rng: [Option<OrRange>; 5] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 5] };
+            let mut or_rng: [Option<OrRange>; 6] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 6] };
             if tf == "W" {
                 or_rng[OR_D] = None; // the first day of the month is not shown on the weekly chart
             }
@@ -7078,7 +7090,7 @@ impl eframe::App for App {
                     "30m" if !intraday => Some(OR_W),
                     _ => None,
                 };
-                for k in [OR_F, OR_Q, OR_D, OR_M, OR_W] {
+                for k in [OR_F, OR_Q, OR_D, OR_M, OR_T, OR_W] {
                     let Some(o) = or_rng[k] else { continue };
                     let a = if tf == "W" { (o.a + 3).div_euclid(7) * 7 - 3 } else { o.a }; // weekly bars: the bar holding the first day
                     let i0 = cs.partition_point(|c| dk(c) < a);
@@ -7098,6 +7110,17 @@ impl eframe::App for App {
                         let (bx0, bx1) = (x_of(ib as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, y_of(o.h)), Pos2::new(bx1, y_of(o.l))), 0.0, hexc(OR_COL[k], 0.22));
                     }
+                    if k == OR_T && boxed == Some(OR_W) && i1 > i0 {
+                        // 30m: a lighter fill on the part Tuesday added
+                        if let Some(w) = or_rng[OR_W] {
+                            let (bx0, bx1) = (x_of(i0 as f32) - sp / 2.0, x_of((i1 - 1) as f32) + sp / 2.0);
+                            for (j, top, bot) in [(0, o.h, w.h), (1, w.l, o.l)] {
+                                if or_side(&or_rng, OR_T, j) {
+                                    clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, y_of(top)), Pos2::new(bx1, y_of(bot))), 0.0, hexc(OR_COL[k], 0.12));
+                                }
+                            }
+                        }
+                    }
                     if or_hide(k) {
                         continue; // the highlight above stays
                     }
@@ -7106,13 +7129,18 @@ impl eframe::App for App {
                         continue;
                     }
                     let st = Stroke::new(((if k == OR_D { 1.0 } else { 2.0 }) * ppp).round().max(1.0) / ppp, rgb(OR_COL[k]));
-                    for v in [o.h, o.l] {
+                    for (j, v) in [o.h, o.l].into_iter().enumerate() {
+                        if !or_side(&or_rng, k, j) {
+                            continue;
+                        }
                         let y = (y_of(v) * ppp).round() / ppp;
                         if y > plot.top() && y < plot.bottom() {
                             if k == OR_F {
                                 dash_h(&clip, x0, plot.right(), y, 12.0, 12.0, st);
                             } else if k == OR_D {
                                 dash_h(&clip, x0, plot.right(), y, 6.0, 6.0, st);
+                            } else if k == OR_T {
+                                dash_h(&clip, x0, plot.right(), y, 8.0, 6.0, st);
                             } else {
                                 clip.hline(x0..=plot.right(), y, st);
                             }
@@ -7131,12 +7159,15 @@ impl eframe::App for App {
                     lv.sort_by(|a, b| b.rank.cmp(&a.rank)); // stable: highest timeframe first
                 }
                 // OR tags share these rows; w = 0: their lines are drawn by the OR block above
-                for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2)] {
+                for (k, rank) in [(OR_Q, 4), (OR_F, 4), (OR_M, 3), (OR_D, 3), (OR_W, 2), (OR_T, 2)] {
                     if or_hide(k) {
                         continue;
                     }
                     if let Some(o) = or_rng[k] {
                         for (j, v) in [o.h, o.l].into_iter().enumerate() {
+                            if !or_side(&or_rng, k, j) {
+                                continue;
+                            }
                             lv.push(Lv { rank, k: or_tag(k, j).to_string(), price: v, col: OR_COL[k], piv: false, w: 0.0 });
                         }
                     }
@@ -7336,7 +7367,7 @@ impl eframe::App for App {
                         continue;
                     }
                     if let Some(o) = or_rng[k] {
-                        tags.extend([(o.h, k, 0), (o.l, k, 1)]);
+                        tags.extend([(o.h, k, 0), (o.l, k, 1)].into_iter().filter(|t| or_side(&or_rng, k, t.2)));
                     }
                 }
                 tags.retain(|t| t.0 > lo && t.0 < hi);
