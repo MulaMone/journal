@@ -22,7 +22,10 @@ self.addEventListener('fetch',function(e){
     return;
   }
   if(r.mode!=='navigate')return;
-  e.respondWith(fetch(r).then(function(res){
+  // Always ask GitHub whether the page changed (cache:'no-cache'): unchanged = a quick "not modified" and the saved copy is used,
+  // changed = the new index.html on open. A plain fetch(r) let the browser reuse its copy for ~10 min, so the app opened on an old version.
+  // A redirected answer can't be handed to a page load, so that case goes the normal way.
+  e.respondWith(fetch(r.url,{cache:'no-cache',credentials:'same-origin'}).then(function(res){return res.redirected?fetch(r):res;}).catch(function(){return fetch(r);}).then(function(res){
     var copy=res.clone();caches.open(CACHE).then(function(c){c.put('./',copy);});
     return res;
   }).catch(function(){return caches.match('./');}));
