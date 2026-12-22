@@ -6559,11 +6559,11 @@ impl eframe::App for App {
                         let (l1, l2) = sig_parts(&r);
                         let txt = match l2 {
                             Some(t2) => match t2.0 {
-                                "broke low" => format!("YEST: {} + low", l1.0),
-                                "broke high" => format!("YEST: {} + high", l1.0),
-                                o => format!("YEST: {} \u{b7} {}", l1.0, o),
+                                "broke low" => format!("YEST:{} + low", l1.0),
+                                "broke high" => format!("YEST:{} + high", l1.0),
+                                o => format!("YEST:{} \u{b7} {}", l1.0, o),
                             },
-                            None => format!("YEST: {}", l1.0),
+                            None => format!("YEST:{}", l1.0),
                         };
                         let bw = text_w(&painter, &txt, &FontId::monospace(13.0)) + 14.0;
                         (txt, l1.1, bw)
@@ -6700,7 +6700,11 @@ impl eframe::App for App {
                 let r = Rect::from_min_size(Pos2::new(plot.center().x - *bw / 2.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
                 clip.rect_filled(r, 0.0, hexc(*col, 0.09));
                 clip.rect_stroke(r, 0.0, Stroke::new(1.0, rgb(*col)), egui::StrokeKind::Inside);
-                clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, txt, FontId::monospace(13.0), rgb(*col));
+                // YEST: white, the day type in its own colour
+                let (head, tail) = txt.split_at("YEST:".len());
+                clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, head, FontId::monospace(13.0), Color32::WHITE);
+                let hw = text_w(&painter, head, &FontId::monospace(13.0));
+                clip.text(Pos2::new(r.left() + 7.0 + hw, r.top() + 3.5), Align2::LEFT_TOP, tail, FontId::monospace(13.0), rgb(*col));
             }
 
             // ═════════ RTH shading (<=30m) ═════════

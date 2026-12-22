@@ -14802,7 +14802,8 @@ function chartTab(){
                       ctx.globalAlpha=1;
                       ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(badgeX,badgeY,badgeW,21);
                       ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(badgeX+0.5,badgeY+0.5,badgeW-1,20);
-                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text,badgeX+7,badgeY+4);
+                      ctx.fillStyle="#ffffff";ctx.fillText("YEST:",badgeX+7,badgeY+4); // YEST: white, the day type in its own color
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text.slice(5),badgeX+7+ctx.measureText("YEST:").width,badgeY+4);
                     }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
@@ -16015,7 +16016,7 @@ function expiryEvents(sym){
               if(yr){
                 var yp=sigParts(yr);
                 var bt=yp.l2?yp.l2.txt.replace("broke low","+ low").replace("broke high","+ high"):"";
-                yestBadge={text:"YEST: "+yp.l1.txt+(bt?" "+(bt==="inside"?"\u00b7 ":"")+bt:""),col:yp.l1.col};
+                yestBadge={text:"YEST:"+yp.l1.txt+(bt?" "+(bt==="inside"?"\u00b7 ":"")+bt:""),col:yp.l1.col};
               }
             }
           }
