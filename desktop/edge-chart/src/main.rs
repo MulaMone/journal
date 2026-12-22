@@ -5763,14 +5763,14 @@ impl eframe::App for App {
                 self.ca_fired = ca.2;
                 self.ca_flash = Some(std::time::Instant::now());
                 let (c4, c8) = self.ca_colors(ca.2, ca.3);
-                let mut v: Vec<(String, u32)> = vec![(format!("NQ {} closed", lb), 0xffffff)];
+                let mut v: Vec<(String, u32)> = vec![(format!("{} closed", lb), 0xffffff)]; // first piece = the title line, the rest = the second line
                 for (name, c) in [("4H", c4), ("8H", if ca.3 { c8 } else { None })] {
                     if let Some(g) = c {
-                        v.push((format!("  ·  {} ", name), 0x9fb3d6));
+                        v.push((format!("{}{} ", if v.len() > 1 { " · " } else { "" }, name), 0x9fb3d6));
                         v.push((if g { "green" } else { "red" }.to_string(), if g { 0x00e676 } else { 0xff5c6c }));
                     }
                 }
-                v.push((format!("  ·  {}", ca_time_txt(ca.2)), 0x9fb3d6));
+                v.push((format!("{}{}", if v.len() > 1 { " · " } else { "" }, ca_time_txt(ca.2)), 0x9fb3d6));
                 self.ca_toast = Some((v, std::time::Instant::now()));
             }
         }
@@ -9430,19 +9430,35 @@ impl eframe::App for App {
                 }
                 if let Some((parts, t0)) = self.ca_toast.clone() {
                     let e = t0.elapsed().as_secs_f32();
-                    if e < 8.0 {
-                        let f = FontId::proportional(14.0);
-                        let tw: f32 = parts.iter().map(|p| text_w(&painter, &p.0, &f)).sum();
+                    if e < 8.0 && !parts.is_empty() {
+                        // as in the mockup: clock icon, title line, then each candle's colour and the time
+                        let (f1, f2) = (FontId::proportional(14.0), FontId::proportional(12.0));
+                        let w1 = text_w(&painter, &parts[0].0, &f1);
+                        let w2: f32 = parts[1..].iter().map(|p| text_w(&painter, &p.0, &f2)).sum();
                         let busy = self.shared.lock().unwrap().toast.as_ref().map_or(false, |t| t.2.elapsed() < Duration::from_secs(4)); // an order message is up: sit below it
-                        let r = Rect::from_center_size(Pos2::new(plot.center().x, plot.top() + if busy { 80.0 } else { 36.0 }), Vec2::new(tw + 40.0, 36.0));
-                        painter.rect_filled(r, 10.0, hexc(0x09142a, 0.96));
-                        painter.rect_stroke(r, 10.0, Stroke::new(1.0, hexc(0x00d4d4, 0.7)), egui::StrokeKind::Inside);
-                        let mut x = r.left() + 20.0;
-                        for (t, c) in &parts {
-                            painter.text(Pos2::new(x, r.center().y - 1.0), Align2::LEFT_CENTER, t, f.clone(), rgb(*c));
-                            x += text_w(&painter, t, &f);
+                        let r = Rect::from_min_size(Pos2::ZERO, Vec2::new((w1.max(w2) + 14.0 + 34.0 + 12.0 + 40.0).min(plot.width() - 16.0), 58.0));
+                        let r = r.translate(Vec2::new(plot.center().x - r.width() / 2.0, plot.top() + if busy { 62.0 } else { 12.0 }));
+                        painter.rect_filled(r, 14.0, hexc(0x09142a, 0.96));
+                        painter.rect_stroke(r, 14.0, Stroke::new(1.0, hexc(0xffffff, 0.09)), egui::StrokeKind::Inside);
+                        let cyan = rgb(0x22d3ee);
+                        let ic = Rect::from_min_size(Pos2::new(r.left() + 14.0, r.center().y - 17.0), Vec2::new(34.0, 34.0));
+                        painter.rect_filled(ic, 10.0, hexc(0x22d3ee, 0.15));
+                        let c = ic.center();
+                        painter.circle_stroke(c, 7.5, Stroke::new(1.8, cyan));
+                        painter.line_segment([c, Pos2::new(c.x, c.y - 4.5)], Stroke::new(1.8, cyan));
+                        painter.line_segment([c, Pos2::new(c.x + 3.0, c.y + 2.0)], Stroke::new(1.8, cyan));
+                        let x0 = ic.right() + 12.0;
+                        painter.text(Pos2::new(x0, r.top() + 11.0), Align2::LEFT_TOP, &parts[0].0, FontId::new(14.0, egui::FontFamily::Proportional), Color32::WHITE);
+                        let mut x = x0;
+                        for (t, c) in &parts[1..] {
+                            painter.text(Pos2::new(x, r.top() + 31.0), Align2::LEFT_TOP, t, f2.clone(), rgb(*c));
+                            x += text_w(&painter, t, &f2);
                         }
-                        painter.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 10.0, r.bottom() - 4.0), Vec2::new((r.width() - 20.0) * (1.0 - e / 8.0), 2.0)), 1.0, rgb(0x00d4d4));
+                        let xr = Pos2::new(r.right() - 18.0, r.center().y);
+                        let xs = Stroke::new(1.4, hexc(0xe8f0ff, 0.5));
+                        painter.line_segment([xr + Vec2::new(-4.0, -4.0), xr + Vec2::new(4.0, 4.0)], xs);
+                        painter.line_segment([xr + Vec2::new(-4.0, 4.0), xr + Vec2::new(4.0, -4.0)], xs);
+                        painter.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 8.0, r.bottom() - 3.0), Vec2::new((r.width() - 16.0) * (1.0 - e / 8.0), 3.0)), 1.5, cyan);
                         ctx.request_repaint_after(Duration::from_millis(100));
                     } else {
                         self.ca_toast = None;
