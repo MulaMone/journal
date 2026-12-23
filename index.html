@@ -841,10 +841,10 @@ function _dbgAuditYields(){
   }).catch(_dbg);
 }
 function _dbgAuditNews(){
-  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__news")+"&select=settings").then(function(r){
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__news")+"&select=fetchedAt:settings->fetchedAt,feedErrors:settings->feedErrors").then(function(r){
     return r.ok?r.json():null; // not signed in: nothing to check
   }).then(function(rows){
-    var st=rows&&rows[0]&&rows[0].settings;
+    var st=rows&&rows[0];
     if(!st) return;
     var w=_dbgET().getDay();
     if(st.fetchedAt&&Date.now()-st.fetchedAt<=20*60000) _dbgOk("age:news");
@@ -2119,14 +2119,14 @@ function chartDb(){
   });
   return _chartDbP;
 }
-function chartIdbGet(key){ // never rejects; resolves null on any problem or after 400ms
+function chartIdbGet(key,ms){ // never rejects; resolves null on any problem or after ms (400)
   var q=chartDb().then(function(db){
     if(!db) return null;
     return new Promise(function(res){
       try{var r=db.transaction("c","readonly").objectStore("c").get(key);r.onsuccess=function(){res(r.result||null);};r.onerror=function(){res(null);};}catch(e){window._dbg&&_dbg(e);res(null);}
     });
   });
-  return Promise.race([q,new Promise(function(res){setTimeout(function(){res(null);},400);})]);
+  return Promise.race([q,new Promise(function(res){setTimeout(function(){res(null);},ms||400);})]);
 }
 function chartIdbPut(key,val){ // fire and forget
   chartDb().then(function(db){
@@ -4361,16 +4361,18 @@ function rayBasMeasure(){
   if(_rayBasBusy&&Date.now()-_rayBasBusy<60000)return;
   var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk){rayBasNote("skipped: no OANDA token saved");return;}
   var my=++_rayBasRun;_rayBasBusy=Date.now();
-  var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
-  Promise.all([
-    rayFetchT(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H},15000).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}).catch(function(e){window._dbg&&_dbg(e);return [];}), // only the fallback
-    rayFetchT("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}},15000).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();})
-  ]).then(function(a){
-    var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
-    var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
+  // EGRESS: the 400R bars are only the fallback, so they are only asked for when EdgeFeed gave no reading (and then from the saved copy plus the newest rows)
+  rayFetchT("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}},15000).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();}).then(function(a){
+    var C=((a&&a.candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
     return rayBasFromNT(C).then(function(nt){
-      var f=nt,src="nt";
-      if(!f){f=rayBasFit(rayBasCut(F,C),C);src="web";}
+      if(nt) return [nt,"nt"];
+      return (_rangeCache&&Date.now()-_rangeCache.t<60000?Promise.resolve(_rangeCache.rows):rangeFetchAll().then(function(rows){if(rows.length)rangeStore(rows);return rows;})).catch(function(e){window._dbg&&_dbg(e);return [];}).then(function(rows){
+        var from=Math.floor(Date.now()/1000)-259200;
+        var F=rows.filter(function(r){return r.done&&+r.t>=from;}).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
+        return [rayBasFit(rayBasCut(F,C),C),"web"];
+      });
+    }).then(function(got){
+      var f=got[0],src=got[1];
       if(!f){rayBasNote("no reading: EdgeFeed unreachable or too few matching minutes, and the bar fit had too little");return;}
       var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
       if(!rayBasChanged(m.NQ,f.v,now)){rayBasNote("measured "+f.v.toFixed(2)+" ("+src+"): within 1 point of the stored gap, kept");return;}
@@ -4432,7 +4434,7 @@ function rayLinkSync(){
     var gb=rayBasSave(rayBasMerge(g.bas||{},rayBasAll()));
     if(after!==before){try{localStorage.setItem("edge_chart_rays",after);}catch(e){_dbg(e);}}
     if(after!==before||gb){rayNotify();rayCloudSoon();}
-    _rayLinkDown=0;
+    _rayLinkDown=0;_gpuUpAt=Date.now();
   }).catch(function(e){window._dbg&&_dbg(e);_rayLinkDown=Date.now()+20000;}).then(function(){clearTimeout(tm);_rayLinkBusy=false;});
 }
 setInterval(function(){if(!document.hidden&&_rayAtt.length)rayLinkSync();},3000);
@@ -4442,15 +4444,21 @@ function _rayCanon(v){
   if(v&&typeof v==="object") return "{"+Object.keys(v).filter(function(k){return v[k]!==undefined;}).sort().map(function(k){return JSON.stringify(k)+":"+_rayCanon(v[k]);}).join(",")+"}";
   return JSON.stringify(v);
 }
+// EGRESS: the row is only downloaded when its updated_at moved or something changed here. _rayStamp / _raySig = the row and the local state after the last full sync.
+var _rayStamp=0,_raySig="";
+function raySigOf(rays,del,bas){return _rayCanon([rays,del,bas]);}
 function rayCloudSync(){
   if(_rayBusy){_rayAgain=true;return;}
   if(navigator.onLine===false) return;
   _rayBusy=true;
   var id=getSyncId()+"__rays";
-  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(id)+"&select=settings").then(function(r){
+  function read(sel){return supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(id)+"&select="+sel).then(function(r){
     if(!r.ok) throw new Error("rays read "+r.status);
     return r.json();
-  }).then(function(rows){
+  });}
+  var ld0=ls("chart_rays_del",[]),same=_rayStamp&&raySigOf(rayAll(),Array.isArray(ld0)?ld0:[],rayBasAll())===_raySig;
+  (same?read("updated_at").then(function(a){return Array.isArray(a)&&a.length&&Date.parse(a[0].updated_at)===_rayStamp?null:read("settings,updated_at");}):read("settings,updated_at")).then(function(rows){
+    if(rows===null) return; // nothing new on either side
     if(!Array.isArray(rows)) throw new Error("bad rays read"); // never write over the cloud copy after a failed read
     var cs=(rows.length&&rows[0].settings)||{},local=rayAll(),ldel=ls("chart_rays_del",[]);
     var cbas=rayBasMerge(cs.bas||{},rayBasAll());if(rayBasSave(cbas))rayNotify();
@@ -4458,18 +4466,20 @@ function rayCloudSync(){
     var merged=rayMerge(local,cs.rays||{},del),before=_rayCanon(local),after=_rayCanon(merged);
     try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(del));}catch(e){_dbg(e);}
     if(after!==before){try{localStorage.setItem("edge_chart_rays",JSON.stringify(merged));}catch(e){_dbg(e);}rayNotify();}
-    if(_rayCanon(cs.rays||{})===after&&_rayCanon(cs.del||[])===_rayCanon(del)&&_rayCanon(cs.bas||{})===_rayCanon(cbas)) return; // nothing changed: no write
-    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:new Date().toISOString()});
+    if(_rayCanon(cs.rays||{})===after&&_rayCanon(cs.del||[])===_rayCanon(del)&&_rayCanon(cs.bas||{})===_rayCanon(cbas)){_rayStamp=rows.length?Date.parse(rows[0].updated_at)||0:0;_raySig=raySigOf(merged,del,cbas);return;} // nothing changed: no write
+    var at=new Date().toISOString();_rayStamp=0;
+    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:at}).then(function(r){if(r&&r.ok){_rayStamp=Date.parse(at);_raySig=raySigOf(merged,del,cbas);}});
   }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;if(_rayNowAfter){_rayNowAfter=false;rayCloudSync();}else rayCloudSoon();}});
 }
-// Every device checks every 5s (and the moment you come back). The desktop app keeps checking while minimized or on another tab, because the GPU chart
-// gets its rays from here. Phones only check while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
-var _rayTickAt=0;
+// Every device checks every 5s (and the moment you come back) while a chart is open: a web chart on screen or the GPU chart. The desktop app keeps checking while
+// minimized or on another tab, because the GPU chart gets its rays from here; with no chart open it checks once a minute. Phones only check while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
+var _rayTickAt=0,_gpuUpAt=0; // _gpuUpAt: when the GPU chart last answered
 function rayTick(){
   var desk=!!window._edgeDesktop;
   if(!_edgeSessGet()) return; // signed out: these checks must never bring up the sign-in screen
   if(!desk&&(document.hidden||!_rayAtt.length)) return;
-  if(Date.now()-_rayTickAt<4500) return;
+  var chartOn=(!document.hidden&&_rayAtt.length)||Date.now()-_gpuUpAt<130000; // a hidden page's timers run once a minute
+  if(Date.now()-_rayTickAt<(chartOn?4500:59500)) return;
   _rayTickAt=Date.now();rayCloudSync();
   if(desk&&document.hidden) rayLinkSync();
 }
@@ -11864,12 +11874,37 @@ var _ntSaved=null; // NinjaTrader's 400R bars from the last time a range chart w
 function rangeCacheMerge(rows){
   if(!_rangeCache) return;
   var first=rows[0].id,had=_rangeCache.rows[_rangeCache.rows.length-1];
-  _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
+  _rangeCache={t:Date.now(),full:_rangeCache.full,rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
   if(had&&rows[rows.length-1].id>had.id) chartIdbPut(RANGE_CACHE_KEY,_rangeCache); // a new bar opened: keep the disk copy current too
 }
-function rangeStore(rows){_rangeCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
-// Up to 6000 rows, oldest first. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
+// Saved bars + the newer rows. Asks from the n-th last saved bar on, so the overlap proves the stored bars are still the same ones.
+// null = they were rewritten (NinjaTrader import, contract roll): download everything again.
+function rangeAnchor(base,n){var i=Math.max(0,base.length-n);while(i>0&&!base[i].done)i--;return i;}
+function rangeJoin(base,i0,p){
+  if(!p.length||p[0].id!==base[i0].id) return null;
+  var by={};p.forEach(function(r){by[r.id]=r;});
+  for(var i=i0;i<base.length;i++){
+    var b=base[i],r=by[b.id];
+    if(!r){if(b.done) return null;continue;} // a half-made row the collector removed
+    if(+r.t!==+b.t||+r.o!==+b.o||(b.done&&(+r.h!==+b.h||+r.l!==+b.l||+r.c!==+b.c))) return null;
+  }
+  return base.slice(0,i0).concat(p);
+}
+function rangeStore(rows){_rangeCache={t:Date.now(),full:!rows._short,rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+// Up to 6000 rows, oldest first. EGRESS: with saved bars only the newest ones are downloaded; the whole history (about 0.5 MB) only when nothing is saved or the stored bars were rewritten.
 function rangeFetchAll(onFirst){
+  return (_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY,3000)).then(function(c){
+    var base=c&&c.rows;
+    if(!base||!base.length||!(c.full||base.length>=5900)) return rangeFetchFull(onFirst);
+    var i0=rangeAnchor(base,20);
+    return fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done&id=gte."+base[i0].id+"&order=id.asc&limit=1000",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(p){
+      var out=p.length<1000?rangeJoin(base,i0,p):null;
+      return out?out.slice(-6000):rangeFetchFull(onFirst);
+    });
+  });
+}
+// The whole history. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
+function rangeFetchFull(onFirst){
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
   ps.forEach(function(p){p.catch(function(__e){window._dbg&&_dbg(__e);});});
@@ -11879,9 +11914,9 @@ function rangeFetchAll(onFirst){
     ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(__e){window._dbg&&_dbg(__e);short=true;return false;});});}); // an older page that fails just means less history
     return chain.then(function(){var seen={},out=acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;}).reverse();
       if(!short||!out.length) return out;
-      return chartIdbGet(RANGE_CACHE_KEY).then(function(c){ // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
+      return chartIdbGet(RANGE_CACHE_KEY,3000).then(function(c){ // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
         var old=((_rangeCache||c)||{}).rows||[],f=out[0].id;
-        return old.length&&old[old.length-1].id>=f?old.filter(function(r){return r.id<f;}).concat(out).slice(-6000):out;
+        return old.length&&old[old.length-1].id>=f?old.filter(function(r){return r.id<f;}).concat(out).slice(-6000):(out._short=true,out);
       });
     }); // a bar that opened between two requests shifts the pages by one row: drop the repeat (setData rejects equal times)
   });
@@ -11899,14 +11934,25 @@ function rangePrefetch(){
 var _bigCache=null,RANGE_BIG_KEY="range|NQ|400|all";
 function rangeStoreBig(rows){_bigCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_BIG_KEY,_bigCache);}
 // Every saved 400R row, oldest first. With a saved copy only the newer rows are asked for. A failed page rejects: a partial history would shift every bar.
+var _bigP=null,_bigOk=false; // _bigP: one download at a time, shared by everyone who asks. _bigOk: the saved copy was checked once since launch
 function rangeFetchBig(){
+  if(_bigP) return _bigP;
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   function get(q){return fetch(Q+q+"&limit=1000",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});}
   function all(acc){return get("&order=id.desc"+(acc.length?"&id=lt."+acc[acc.length-1].id:"")).then(function(p){acc=acc.concat(p);return p.length===1000?all(acc):acc.reverse();});}
-  function newer(base){var last=base[base.length-1];return get("&order=id.asc&id=gte."+last.id).then(function(p){
-    if(!p.length||p[0].id!==last.id||+p[0].t!==+last.t) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
-    var out=base.slice(0,-1).concat(p);return p.length===1000?newer(out):out;});}
-  return (_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)).then(function(c){return c&&c.rows&&c.rows.length?newer(c.rows):all([]);});
+  function newer(base,n){var i0=rangeAnchor(base,n);return get("&order=id.asc&id=gte."+base[i0].id).then(function(p){
+    var out=rangeJoin(base,i0,p);
+    if(!out) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
+    return p.length===1000?newer(out,1):out;});}
+  var fresh=false;
+  _bigP=(_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY,5000)).then(function(c){
+    if(c&&c.rows&&c.rows.length) return newer(c.rows,_bigOk?3:20);
+    fresh=true;return all([]);
+  }).then(function(rows){
+    if(rows.length){if(fresh) rangeStoreBig(rows);else _bigCache={t:Date.now(),rows:rows};_bigOk=true;} // kept even when the chart that asked is gone by now
+    _bigP=null;return rows;
+  },function(e){_bigP=null;throw e;});
+  return _bigP;
 }
 // Range bars of R points from smaller range bars: same rules as a NinjaTrader range chart (close at the far end, next bar opens one tick beyond), running on across sessions.
 function rangeAgg(rows,R){
@@ -13488,7 +13534,7 @@ function rangeChartTab(){
       else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
   }
-  var big0=_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY),saved0=is1k?big0:_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY);
+  var big0=_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY),saved0=is1k?big0:_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY,1500);
   Promise.all([saved0,big0,ntOpen(saved0)]).then(function(a){
     var c=a[0];
     if(!is1k&&!k1Base&&a[1]&&a[1].rows&&a[1].rows.length)k1Base=a[1].rows; // the saved 1k history: 1k boxes and star colours are right from the first paint (k1Load refreshes it)
@@ -24440,9 +24486,9 @@ function newsFeedFetch(force,onOpen){
   if(_nf.loading) return Promise.resolve();
   _nf.loading=true; _nfPaintMeta();
   var id=encodeURIComponent(getSyncId()+"__news");
-  // REFRESH button: ask the market-news Edge Function to re-pull the feeds first, then read the row it saves
-  var pre=force?fetch(SUPA_URL+"/functions/v1/market-news",{cache:"no-store",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}}).catch(_dbg):Promise.resolve();
-  return pre.then(function(){return supaFetch("GET","edge_data?user_id=eq."+id+"&select=settings");}).then(function(r){
+  // EGRESS: the whole list is only downloaded when its fetchedAt moved. An old copy is refreshed by the function first, so one refresh is one download.
+  var row="edge_data?user_id=eq."+id+"&select=";
+  function pull(){return supaFetch("GET",row+"settings").then(function(r){
     if(!r.ok) throw new Error("HTTP "+r.status);
     return r.json();
   }).then(function(rows){
@@ -24451,14 +24497,18 @@ function newsFeedFetch(force,onOpen){
       _nf.items=_nfDedupe(st.news);_nf.cal=st.calendar||[];_nf.fetchedAt=st.fetchedAt||0;_nf.errs=st.feedErrors||[];
       _nfLsSet("cache",{items:_nf.items,cal:_nf.cal,fetchedAt:_nf.fetchedAt,errs:_nf.errs});
     }
-    _nf.failed=false;
-  }).catch(function(__e){window._dbg&&_dbg(__e); _nf.failed=true; }).then(function(){
+  });}
+  function stamp(){return supaFetch("GET",row+"fa:settings->fetchedAt").then(function(r){return r.ok?r.json():null;}).then(function(a){return Number(a&&a[0]&&a[0].fa)||0;}).catch(function(){return 0;});} // 0 = unknown: download
+  function pullNew(fa){return fa&&_nf.items.length&&fa===Number(_nf.fetchedAt)?null:pull();}
+  // ask the market-news Edge Function to re-pull the feeds, then read the row it saves
+  function refeed(){return fetch(SUPA_URL+"/functions/v1/market-news",{cache:"no-store",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}}).catch(_dbg).then(stamp).then(pullNew);}
+  return (force?refeed():(_nf.items.length?Promise.resolve():pull()).then(stamp).then(function(fa){
+    // On opening the tab / returning to the page: if the saved copy is >2 min old, have the function pull fresh feeds (at most once a minute)
+    if(onOpen&&Date.now()-(fa||_nf.fetchedAt||0)>2*60000&&Date.now()-(_nf.trigAt||0)>60000){_nf.trigAt=Date.now();return refeed();}
+    return pullNew(fa);
+  })).then(function(){_nf.failed=false;}).catch(function(__e){window._dbg&&_dbg(__e); _nf.failed=true; }).then(function(){
     _nf.loading=false;
     if(State.tab==="news"){ _nfPaintCal(); _nfPaintList(); _nfPaintMeta(); }
-    // On opening the tab / returning to the page: if the saved copy is >2 min old, have the function pull fresh feeds (at most once a minute)
-    if(onOpen&&!force&&Date.now()-(_nf.fetchedAt||0)>2*60000&&Date.now()-(_nf.trigAt||0)>60000){
-      _nf.trigAt=Date.now(); return newsFeedFetch(true);
-    }
   });
 }
 function _nfEt(ts,opts){try{return new Date(ts).toLocaleString("en-US",Object.assign({timeZone:"America/New_York"},opts));}catch(e){window._dbg&&_dbg(e);return "";}}
@@ -25614,6 +25664,7 @@ function k1GlobalLink(){
   _k1gBusy=true;
   var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);
   fetch("http://127.0.0.1:7882/k1dis",{method:"POST",body:localStorage.getItem("edge_k1_dis")||"{}",cache:"no-store",signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("k1dis "+r.status);return r.json();}).then(function(g){
+    _gpuUpAt=Date.now();
     var cur={};try{cur=JSON.parse(localStorage.getItem("edge_k1_dis")||"{}")||{};}catch(e){}
     if(g&&g._ts>(cur._ts||0)){try{localStorage.setItem("edge_k1_dis",JSON.stringify(g));}catch(e){window._dbg&&_dbg(e);}syncToCloud();}
   }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);_k1gBusy=false;});

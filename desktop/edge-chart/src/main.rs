@@ -605,9 +605,20 @@ fn rb_drop_ghosts(rows: &mut Vec<(i64, Candle)>) {
     }
 }
 
-/// Whole history (up to 6000 bars, oldest first). The newest 300 rows are requested on their own and handed to `on_first` as soon as they
+/// Whole history (up to 6000 bars, oldest first): the saved rows plus the newer ones, or everything when nothing usable is saved. For a full download the newest 300 rows are requested on their own and handed to `on_first` as soon as they
 /// arrive, so the chart (and its tick count / timer strip) opens after one small request; the older pages are requested at the same time.
 fn rb_load(on_first: impl FnOnce(&[(i64, Candle)])) -> Result<Vec<(i64, Candle)>, String> {
+    let saved = rb_ids_load(RB_IDS);
+    if saved.len() >= RB_MIN {
+        if let Some(mut rows) = rb_catch_up(&saved, 20)? {
+            if rows.len() > 6000 {
+                rows.drain(..rows.len() - 6000);
+            }
+            rb_drop_ghosts(&mut rows);
+            on_first(&rows[rows.len().saturating_sub(300)..]);
+            return Ok(rows);
+        }
+    }
     let hs: Vec<_> = (0..6usize)
         .map(|page| std::thread::spawn(move || rb_rows(&format!("order=id.desc&limit=1000&offset={}", 300 + page * 1000))))
         .collect();
@@ -1965,10 +1976,12 @@ fn ray_http(mut st: std::net::TcpStream) {
 /// Whenever NinjaTrader is feeding a symbol, measure CFD minus futures (same minute, last 1m close of each) and keep it in the ray file, so the
 /// CFD charts (here and on the web) can shift rays onto the CFD price. Runs in the background whatever view is open; follows the roll by itself.
 /// 1k EMA 13 / 50 of the NQ futures 1k bars, the same maths as the web chart (the web's k1Calc): the whole saved 400R history from Supabase, stacked into 1k bars, EMA of the closes seeded with the first close.
-/// Runs only while a chart shows them (Shared.k1_want); the history is read once, then the newest rows are re-read every minute. Futures prices: the chart adds the futures -> CFD gap when it is on CFD candles.
+/// Runs only while a chart shows them (Shared.k1_want); the history is kept on disk and only the newest rows are read (at start, then every minute). Futures prices: the chart adds the futures -> CFD gap when it is on CFD candles.
 fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     let mut rows: Vec<(i64, Candle)> = vec![];
     let mut last_try: Option<std::time::Instant> = None;
+    let mut last_save: Option<std::time::Instant> = None;
+    let mut saved_id: Option<i64> = None;
     loop {
         std::thread::sleep(Duration::from_secs(3));
         if !shared.lock().unwrap().k1_want {
@@ -1978,43 +1991,35 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             continue;
         }
         last_try = Some(std::time::Instant::now());
-        let mut ok = true;
-        if rows.is_empty() {
-            loop {
-                let q = match rows.last() {
-                    Some(r) => format!("order=id.asc&limit=1000&id=gt.{}", r.0),
-                    None => "order=id.asc&limit=1000".to_string(),
-                };
-                match rb_rows(&q) {
-                    Ok(p) => {
-                        let n = p.len();
-                        rows.extend(p);
-                        if n < 1000 {
-                            break;
-                        }
-                    }
-                    Err(_) => {
-                        rows.clear(); // a half-read history would give the wrong EMA: start again next minute
-                        ok = false;
-                        break;
-                    }
+        // the saved history plus the newer rows; everything only when nothing is saved or the stored bars were rewritten
+        let first = rows.is_empty();
+        if first {
+            rows = rb_ids_load(RB_ALL);
+        }
+        let got = match rb_catch_up(&rows, if first { 20 } else { 3 }) {
+            Ok(Some(v)) => Some(v),
+            Ok(None) => rb_all().ok().filter(|v| !v.is_empty()).map(|v| {
+                last_save = None;
+                v
+            }),
+            Err(_) => None,
+        };
+        match got {
+            Some(v) => {
+                let grew = v.last().map(|r| r.0) != saved_id;
+                rows = v;
+                if grew && last_save.map_or(true, |t| t.elapsed() > Duration::from_secs(600)) {
+                    rb_ids_save(RB_ALL, &rows);
+                    saved_id = rows.last().map(|r| r.0);
+                    last_save = Some(std::time::Instant::now());
                 }
             }
-        } else {
-            let from = rows[rows.len() - 1].0;
-            match rb_rows(&format!("order=id.asc&limit=1000&id=gte.{from}")) {
-                Ok(p) if !p.is_empty() => {
-                    rows.retain(|r| r.0 < p[0].0);
-                    rows.extend(p);
-                }
-                Ok(_) => {}
-                Err(_) => ok = false,
-            }
+            None if first => rows.clear(), // not checked against Supabase yet: try again next minute
+            None => {} // a failed refresh keeps the last good history
         }
         if rows.is_empty() {
             continue;
         }
-        let _ = ok; // a failed refresh of the newest rows keeps the last good history
         let mut clean = rows.clone();
         rb_drop_ghosts(&mut clean);
         let cs: Vec<Candle> = clean.iter().map(|r| r.1).collect();
@@ -2234,6 +2239,71 @@ fn rb_saved() -> Vec<Candle> {
 }
 fn rb_save(rows: &[(i64, Candle)]) {
     cache_save("NQ", "400R", &rows.iter().map(|r| r.1).collect::<Vec<_>>());
+    if rows.len() >= RB_MIN {
+        rb_ids_save(RB_IDS, rows);
+    }
+}
+// EGRESS: the Supabase rows kept on disk WITH their row ids (stored in the unused volume field), so a new window only downloads the bars since then.
+const RB_IDS: &str = "400Rids"; // the newest 6000 rows (400R chart)
+const RB_ALL: &str = "400Rall"; // the whole history (1k EMAs)
+const RB_MIN: usize = 5500; // fewer saved rows than this may be a cut-short download: not topped up
+fn rb_ids_save(g: &str, rows: &[(i64, Candle)]) {
+    cache_save("NQ", g, &rows.iter().map(|r| Candle { v: r.0 as f64, ..r.1 }).collect::<Vec<_>>());
+}
+fn rb_ids_load(g: &str) -> Vec<(i64, Candle)> {
+    cache_load("NQ", g).into_iter().map(|c| (c.v as i64, Candle { v: 0.0, ..c })).collect()
+}
+/// `base` plus the newer rows. Reads from the n-th last saved bar on, so the overlap proves the stored bars are still the same ones.
+/// Ok(None) = they were rewritten (NinjaTrader import, contract roll) or nothing is saved: download everything.
+fn rb_catch_up(base: &[(i64, Candle)], n: usize) -> Result<Option<Vec<(i64, Candle)>>, String> {
+    if base.is_empty() {
+        return Ok(None);
+    }
+    let mut i0 = base.len().saturating_sub(n);
+    while i0 > 0 && !base[i0].1.done {
+        i0 -= 1;
+    }
+    let mut p = rb_rows(&format!("id=gte.{}&order=id.asc&limit=1000", base[i0].0))?;
+    let mut full = p.len() == 1000;
+    while full {
+        let more = rb_rows(&format!("id=gt.{}&order=id.asc&limit=1000", p[p.len() - 1].0))?;
+        full = more.len() == 1000;
+        p.extend(more);
+    }
+    if p.first().map(|r| r.0) != Some(base[i0].0) {
+        return Ok(None);
+    }
+    let by: HashMap<i64, Candle> = p.iter().copied().collect();
+    for (id, b) in &base[i0..] {
+        match by.get(id) {
+            None if b.done => return Ok(None),
+            None => {} // a half-made row the collector removed
+            Some(c) => {
+                if c.t != b.t || c.o != b.o || (b.done && (c.h != b.h || c.l != b.l || c.c != b.c)) {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    let mut out = base[..i0].to_vec();
+    out.extend(p);
+    Ok(Some(out))
+}
+/// Every stored 400R row, oldest first. A failed page is an error: a half-read history would give the wrong EMA.
+fn rb_all() -> Result<Vec<(i64, Candle)>, String> {
+    let mut rows: Vec<(i64, Candle)> = vec![];
+    loop {
+        let q = match rows.last() {
+            Some(r) => format!("order=id.asc&limit=1000&id=gt.{}", r.0),
+            None => "order=id.asc&limit=1000".to_string(),
+        };
+        let p = rb_rows(&q)?;
+        let n = p.len();
+        rows.extend(p);
+        if n < 1000 {
+            return Ok(rows);
+        }
+    }
 }
 /// Memory first, then disk.
 fn cached_get(cache: &Cache, sym: &str, g: &str) -> Vec<Candle> {
