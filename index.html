@@ -15174,19 +15174,19 @@ function chartTab(){
       };
       series.attachPrimitive(sessionPrimitive);
 
-      // ── First candle of every 4H / 8H bar (1h and lower): a box around the body. Grey = a new 4H, lime = a new 8H (which is a 4H start too, only the lime box is drawn).
+      // ── First candle of every 4H / 8H bar (1h and lower): corner brackets round the whole candle, wicks included. Grey = a new 4H, lime = a new 8H (which is a 4H start too, only the lime ones are drawn).
       // NQ / futures: 4H = 18:00, 22:00, 02:00, 06:00, 10:00, 14:00 ET, 8H = 18:00, 02:00, 10:00 (forex: from 17:00, BTC: 00:00 UTC), the same buckets as the 4h / 8h charts.
-      // If the exact candle is missing (holiday, late open) the first one traded in that 4H is boxed. The GPU chart marks the same candles with corner brackets.
+      // If the exact candle is missing (holiday, late open) the first one traded in that 4H is marked. Same look and same candles as the GPU chart.
       if(periodSec<=3600&&!eodOnly&&!monthlyFetch) (function(){
         var C4="#a8b3c7",C8="#d7ff5f"; // colours: change here
         var tOf=function(c){return (sym==="BTC"&&c.u!=null)?c.u:c.time-dailyAlign*3600;};
         series.attachPrimitive({updateAllViews:function(){},paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
           target.useBitmapCoordinateSpace(function(sc){
             var ctx=sc.context,hr=sc.horizontalPixelRatio,vr=sc.verticalPixelRatio,W=sc.mediaSize.width,ts=chart.timeScale(),bs=ts.options().barSpacing,px=Math.max(1,Math.floor(hr));
-            // body width: the library's own formula (optimalCandlestickWidth), so the box sits evenly round the body at any zoom
+            // body width: the library's own formula (optimalCandlestickWidth), so the brackets sit evenly round the candle at any zoom
             var bw=(bs>=2.5&&bs<=4)?Math.floor(3*hr):Math.max(px,Math.min(Math.floor(bs*(1-0.2*Math.atan(Math.max(4,bs)-4)/(Math.PI*0.5))*hr),Math.floor(bs*hr)));
             if(bw>=2&&px%2!==bw%2) bw--;
-            var d4=bs*14400/periodSec; // pixels from one 4H start to the next: zoomed far out the boxes would run together, so 4H ones go first, then 8H
+            var d4=bs*14400/periodSec; // pixels from one 4H start to the next: zoomed far out the brackets would run together, so 4H ones go first, then 8H
             if(d4*2<9) return;
             ctx.save();
             for(var i=0;i<candles.length;i++){
@@ -15196,11 +15196,14 @@ function chartTab(){
               if(!e8&&d4<9) continue;
               var x=ts.timeToCoordinate(c.time);
               if(x==null||x<-bs||x>W+bs) continue;
-              var yo=series.priceToCoordinate(c.open),yc=series.priceToCoordinate(c.close);
-              if(yo==null||yc==null) continue;
-              var lw=e8?2*px:px,g=px+lw,l=Math.round(x*hr)-Math.floor(bw/2)-g,r=l+bw+2*g,a=Math.round(Math.min(yo,yc)*vr)-g,b=Math.round(Math.max(yo,yc)*vr)+1+g;
+              var yh=series.priceToCoordinate(c.high),yl=series.priceToCoordinate(c.low);
+              if(yh==null||yl==null) continue;
+              var lw=e8?2*px:px,g=2*px+lw,l=Math.round(x*hr)-Math.floor(bw/2)-g,r=l+bw+2*g,a=Math.round(yh*vr)-g,b=Math.round(yl*vr)+g,mh=Math.round(12*vr);
+              if(b-a<mh){a=Math.floor((a+b-mh)/2);b=a+mh;} // tiny candles: never shorter than 12px
+              var leg=Math.round(Math.max(3*hr,Math.min(7*hr,(r-l)*0.3))); // arm length of a corner
               ctx.fillStyle=e8?C8:C4;
-              ctx.fillRect(l,a,r-l,lw);ctx.fillRect(l,b-lw,r-l,lw);ctx.fillRect(l,a+lw,lw,b-a-2*lw);ctx.fillRect(r-lw,a+lw,lw,b-a-2*lw);
+              [a,b-lw].forEach(function(y){ctx.fillRect(l,y,leg,lw);ctx.fillRect(r-leg,y,leg,lw);});
+              [a,b-leg].forEach(function(y){ctx.fillRect(l,y,lw,leg);ctx.fillRect(r-lw,y,lw,leg);});
             }
             ctx.restore();
           });
