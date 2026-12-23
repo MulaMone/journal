@@ -16463,9 +16463,9 @@ function expiryEvents(sym){
         // one request per kind in flight at a time (the warm-up and a level block can ask together on a cold cache)
         var once=function(kind,want,fn){
           var f=_dlvInfl[key+kind];
-          if(f&&f.n>=want) return f.p;
+          if(f&&f.n>=want&&Date.now()-f.t<20000) return f.p; // older than 20s = hung (phone slept mid-request): ask again
           var p=fn().then(function(r){if(_dlvInfl[key+kind]&&_dlvInfl[key+kind].p===p) delete _dlvInfl[key+kind];return r;},function(err){if(_dlvInfl[key+kind]&&_dlvInfl[key+kind].p===p) delete _dlvInfl[key+kind];throw err;});
-          _dlvInfl[key+kind]={n:want,p:p};
+          _dlvInfl[key+kind]={n:want,p:p,t:Date.now()};
           return p;
         };
         var full=function(m){var want=Math.max(n,m||0);return once("F",want,function(){return chartFetchJson(base+"&count="+want).then(function(d){
@@ -16482,11 +16482,14 @@ function expiryEvents(sym){
         });};
         var useEntry=function(e){
           var cs=e.candles,last=secOf(cs[cs.length-1]),nowS=Date.now()/1000;
-          if(nowS<last+86400+300){ // newest bar is today's: prev levels can't have changed, serve now; refresh the stored bar in the background
+          if(nowS<last+86400){ // newest bar is today's: prev levels can't have changed, serve now; refresh the stored bar in the background
             if(Date.now()-e.t>300000) delta(e).catch(_dbg);
             return Promise.resolve({candles:cs});
           }
-          if(e.t/1000>last+86400&&Date.now()-e.t<3600000) return Promise.resolve({candles:cs}); // weekend / holiday: checked within the hour
+          // The new day has no bar yet. For 2h after the session open re-check every 25s (OANDA can post the bar late); otherwise (weekend / holiday) hourly.
+          // A check made before the latest open never counts.
+          var sinceOpen=sym==="BTC"?nowS%86400:(((nowS-etOff(Math.floor(nowS))-dailyAlign*3600)%86400)+86400)%86400,age=nowS-e.t/1000;
+          if(age<sinceOpen&&age<(sinceOpen<7200?25:3600)) return Promise.resolve({candles:cs});
           if(nowS-last>400*86400) return full(e.n);
           return delta(e).catch(function(__e){window._dbg&&_dbg(__e);return {candles:cs};});
         };
