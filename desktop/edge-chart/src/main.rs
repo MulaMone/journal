@@ -7838,6 +7838,15 @@ impl eframe::App for App {
                             p += 2500.0;
                         }
                     }
+                    // 8h and lower: the middle between each yellow and orange line (26875 / 28125 / 29375...), dim orange, no price tag.
+                    // Dotted here (the web chart uses dashes) because the yellow and orange lines on this chart are already dashed.
+                    if secs <= 28800 {
+                        let mut p = ((lo - 625.0) / 1250.0).ceil() * 1250.0 + 625.0;
+                        while p < hi {
+                            dash_h(&clip, plot.left(), plot.right(), snapc(y_of(p)), 1.0, 3.0, Stroke::new(hair, rgb(0xb05c24)));
+                            p += 1250.0;
+                        }
+                    }
                 }
             }
 
