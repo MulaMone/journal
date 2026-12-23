@@ -7827,8 +7827,8 @@ impl eframe::App for App {
                         pill(&painter, ar, rgb(0xffbf00), &fmt_price(p, step), rgb(0x040d1a), FontId::monospace(11.0));
                         p += 2500.0;
                     }
-                    // 1h and lower: the middle of each 2500 gap (26250 / 28750 / 31250...) in orange, same line style
-                    if secs <= 3600 {
+                    // Daily and lower: the middle of each 2500 gap (26250 / 28750 / 31250...) in orange, same line style
+                    if secs <= 86400 {
                         let mut p = ((lo - 1250.0) / 2500.0).ceil() * 2500.0 + 1250.0;
                         while p < hi {
                             let y = y_of(p);
