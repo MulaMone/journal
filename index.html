@@ -4344,12 +4344,18 @@ function rayBasCut(F,C){
   F.forEach(function(q,i){var y=at(q[0]);if(y==null)return;var d=y-q[1];if(prev!=null&&Math.abs(d-prev)>RAY_GAP_STEP*1.5) cut=i;prev=d;});
   return cut?F.slice(cut):F;
 }
+var RAY_NT_KEY="rays:nt-bars"; // error-log line for "no NQ bars yet"
 var _rayBasBusy=0,_rayBasRun=0; // _rayBasBusy = when the running measurement started, so one that hangs is dropped after a minute
 // The gap straight from NinjaTrader: EdgeFeed's 1-minute NQ bars against OANDA's 1-minute candles of the same minutes. No timing guess and no minimum bar count, so it works with the market closed
 // (Friday's minutes are still there). Middle value of the newest minutes after the last contract switch; null when EdgeFeed can't be reached or has too few minutes.
 function rayBasFromNT(C){
   var now=Math.floor(Date.now()/1000),ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},4000);
-  return fetch("http://127.0.0.1:7881/bars?sym=NQ&from="+(now-259200)+"&to="+(now+60),{signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("nt "+r.status);return r.json();}).then(function(j){
+  return fetch("http://127.0.0.1:7881/bars?sym=NQ&from="+(now-259200)+"&to="+(now+60),{signal:ac.signal}).then(function(r){
+    if(r.status===404){_dbg("NinjaTrader has no NQ bars yet  (chart still loading or not open)",RAY_NT_KEY);clearTimeout(tmo);return null;} // logged once; the next good try clears it
+    if(!r.ok)throw new Error("nt "+r.status);
+    _dbgOk(RAY_NT_KEY);return r.json();
+  }).then(function(j){
+    if(!j) return null;
     clearTimeout(tmo);
     var cm={},d=[];C.forEach(function(c){cm[c[0]]=c[2];});
     ((j&&j.bars)||[]).forEach(function(k){var t=Math.floor(k[0]/60)*60,y=cm[t],f=parseFloat(k[4]);if(t>now-120||y==null||!isFinite(f)) return;d.push(y-f);}); // the minute still forming is left out
@@ -4358,7 +4364,7 @@ function rayBasFromNT(C){
     if(d.length<30) return null;
     d.sort(function(a,b){return a-b;});
     return {v:d[d.length>>1],n:d.length};
-  }).catch(function(e){clearTimeout(tmo);window._dbg&&_dbg(e);return null;});
+  }).catch(function(e){clearTimeout(tmo);if(e&&e._edgeLogged&&e.name==="TypeError") _dbgOk(RAY_NT_KEY);window._dbg&&_dbg(e);return null;}); // NinjaTrader closed: "no bars" no longer applies, "link down" covers it
 }
 function rayFetchT(url,opt,ms){ // fetch that gives up after ms, so a hung request can never block the measurement
   var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},ms);
