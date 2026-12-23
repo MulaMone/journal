@@ -5994,8 +5994,8 @@ function renderTabs(){
   var clkTime=div();clkTime.id="clk-time";clkTime.style.cssText="font-size:15px;font-weight:700;color:#ffffff;letter-spacing:2px;";
   var clkCd=div();clkCd.id="clk-countdown";clkCd.style.cssText="font-size:11px;font-weight:700;color:#ff4444;letter-spacing:1px;";
   clkTime.innerHTML='<span></span><span></span><span></span>'; // hour | minutes | seconds: only the minutes change colour
-  // 30-minute bar: full at :00 and :30, drains to the left over the 30 minutes
-  var clkBar=div();clkBar.style.cssText="position:absolute;left:16px;right:16px;bottom:0;height:3px;pointer-events:none;";
+  // 30-minute bar on top of the clock: full at :00 and :30, drains to the left over the 30 minutes. Always as wide as the time (11 characters + 10 gaps of 2px), whatever the countdown says
+  var clkBar=div();clkBar.style.cssText="position:absolute;right:18px;top:0;width:calc(11ch + 20px);height:3px;font-size:15px;font-weight:700;pointer-events:none;";
   var clkFill=div();clkFill.id="clk-bar30";clkFill.style.cssText="height:3px;width:0;background:var(--amber);";clkBar.appendChild(clkFill);
   clkWrap.appendChild(clkTime);clkWrap.appendChild(clkCd);clkWrap.appendChild(clkBar);
   var sess=span();sess.id="clk-sess";
