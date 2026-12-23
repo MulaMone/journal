@@ -5168,8 +5168,8 @@ function edgeSectorsPanel(embed){
     all.forEach(function(r){
       var row=document.createElement("div"),p=r.v>=0,w=Math.round(Math.abs(r.v)/mx*100),col=p?G:R;
       row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;"+(embed?"flex:1;min-height:30px;padding:0 4px;font-size:"+(mob?"13":"14")+"px;":"padding:5px 4px;font-size:12px;")+"border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
-      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":"color:var(--text2,#9fb3d6);");nm.textContent=(mob&&r.b?"S&P 500":r.n)+" ";
-      var tk=document.createElement("span");tk.style.cssText="color:var(--text3);font-size:10px;font-weight:400;";tk.textContent=r.t;if(!mob)nm.appendChild(tk);
+      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":r.t==="XLK"?"color:#ffffff;":"color:var(--text2,#9fb3d6);");nm.textContent=(mob&&r.b?"S&P 500":r.n)+" ";
+      var tk=document.createElement("span");tk.style.cssText="color:"+(r.t==="XLK"?"#ffffff":"var(--text3)")+";font-size:10px;font-weight:400;";tk.textContent=r.t;if(!mob)nm.appendChild(tk);
       var pr=document.createElement("div");pr.style.cssText="text-align:right;color:var(--text2,#9fb3d6);font-variant-numeric:tabular-nums;";pr.textContent=alFmtS(r.c);
       var bw=document.createElement("div");bw.style.cssText=embed?"height:44%;max-height:22px;":"height:12px;";
       var seg=document.createElement("div");seg.style.cssText="width:"+w+"%;height:100%;background:"+(r.b?CC:col)+";border-radius:0 3px 3px 0;";bw.appendChild(seg);
@@ -11909,9 +11909,20 @@ function rangePrefetch(){
 var _bigCache=null,RANGE_BIG_KEY="range|NQ|400|all";
 function rangeStoreBig(rows){_bigCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_BIG_KEY,_bigCache);}
 // Every saved 400R row, oldest first. With a saved copy only the newer rows are asked for. A failed page rejects: a partial history would shift every bar.
+// One download at a time, shared by everything that asks: on a phone the full history takes a while, and every reopen of the 400R used to start another one from zero.
+var _bigBusy=null;
 function rangeFetchBig(){
+  if(_bigBusy) return _bigBusy;
+  var p=_bigBusy=rangeFetchBigRun(),end=function(){_bigBusy=null;};
+  p.then(end,end);return p;
+}
+function rangeFetchBigRun(){
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
-  function get(q){return fetch(Q+q+"&limit=1000",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});}
+  function get(q){ // 25 s limit per page, so a request that hangs can't block the shared download
+    var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},25000),end=function(){clearTimeout(tm);};
+    var g=fetch(Q+q+"&limit=1000",{headers:HDR,cache:"no-store",signal:ac.signal}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});
+    g.then(end,end);return g;
+  }
   function all(acc){return get("&order=id.desc"+(acc.length?"&id=lt."+acc[acc.length-1].id:"")).then(function(p){acc=acc.concat(p);return p.length===1000?all(acc):acc.reverse();});}
   function newer(base){var last=base[base.length-1];return get("&order=id.asc&id=gte."+last.id).then(function(p){
     if(!p.length||p[0].id!==last.id||+p[0].t!==+last.t) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
@@ -11955,6 +11966,34 @@ function k1EmaRefresh(cb){
     var bars=rangeAgg(rows,1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
     _k1E.p13=r[0];_k1E.p50=r[1];_k1E.sig=sig;
   }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){_k1E.busy=false;if(cb) cb();});
+}
+// ── 400R star icons from the desktop app to the phone: cloud row "<syncId>__k1ic" = {ts, list:[{k:kind,s:"h"/"l",t:bar time,p:price}]}.
+// The desktop app writes it while its 400R is open (when the icons change, and once a minute to say it is still there); the phone reads it every 10 s while its 400R is open.
+var _k1Ic=(function(){try{var o=JSON.parse(localStorage.getItem("edge_k1_ic")||"null");return o&&Array.isArray(o.list)?o:null;}catch(e){return null;}})(),_k1IcPut={sig:null,at:0,busy:false},_k1IcGet=false;
+function k1IcShare(list){
+  if(!window._edgeDesktop||isMobile()||_k1IcPut.busy||navigator.onLine===false||!_edgeSessGet()) return;
+  var sig=JSON.stringify(list),now=Date.now();
+  if(sig===_k1IcPut.sig&&now-_k1IcPut.at<60000) return;
+  if(now-_k1IcPut.at<5000) return; // never more than one write every 5 s
+  _k1IcPut.busy=true;_k1IcPut.at=now;
+  supaFetch("POST","edge_data",{user_id:getSyncId()+"__k1ic",trades:[],levels:[],week_levels:[],settings:{ts:now,list:list},updated_at:new Date().toISOString()}).then(function(r){
+    if(!r.ok) throw new Error("__k1ic write "+r.status);
+    _k1IcPut.sig=sig;
+  }).catch(_dbg).then(function(){_k1IcPut.busy=false;});
+}
+function k1IcPull(cb){
+  if(!isMobile()||_k1IcGet||document.hidden||navigator.onLine===false||!_edgeSessGet()) return;
+  _k1IcGet=true;
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__k1ic")+"&select=settings").then(function(r){
+    if(!r.ok) throw new Error("__k1ic read "+r.status);
+    return r.json();
+  }).then(function(rows){
+    var o=Array.isArray(rows)&&rows.length?rows[0].settings:null;
+    if(!o||!Array.isArray(o.list)) return;
+    _k1Ic={ts:+o.ts||0,list:o.list.filter(function(x){return x&&[1,2,3,5].indexOf(x.k)>=0&&(x.s==="h"||x.s==="l")&&isFinite(x.t)&&isFinite(x.p);})};
+    try{localStorage.setItem("edge_k1_ic",JSON.stringify(_k1Ic));}catch(e){_dbg(e);}
+    cb();
+  }).catch(_dbg).then(function(){_k1IcGet=false;});
 }
 function rangeChartTab(){
   var is1k=State.chart_interval==="1000R"; // 1000 pt view: same screen, bars stacked from the 400R ones, 50 EMA only
@@ -12717,7 +12756,7 @@ function rangeChartTab(){
   }
   // 400R price scale: the two 1000 pt EMAs as price boxes (EMA colour) with a lavender 1k tag, pinned to the edge when off screen; their price lines only while on screen
   var k1Base=null,k1Px=null,k1Sw={},k1Lv=(function(){try{var c=JSON.parse(localStorage.getItem("edge_k1_lv_last")||"null");return c&&isFinite(c.h)&&isFinite(c.l)&&isFinite(c.m)&&c.id?c:null;}catch(e){return null;}})(),k1LvRepaint=null; // k1Lv: previous completed 1k bar {h,l,m} + the 400R row where the forming 1k bar opened // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
-  function k1Load(){rangeFetchBig().then(function(rows){if(gone()||!rows.length)return;rangeStoreBig(rows);k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
+  function k1Load(){rangeFetchBig().then(function(rows){if(!rows.length)return;rangeStoreBig(rows);if(gone())return;k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
   function k1Calc(){
     if(!k1Base||!cloudRows.length)return;
     var f=cloudRows[0].id;
@@ -12762,7 +12801,20 @@ function rangeChartTab(){
       if(g&&g._ts>(k1Dis()._ts||0)){try{localStorage.setItem("edge_k1_dis",JSON.stringify(g));}catch(e){_dbg(e);}k1icSig=null;k1IconsPaint();syncToCloud();}
     }).catch(function(e){_dbg(e);}).then(function(){clearTimeout(tm);k1icBusy=false;});
   }
+  // What to show. The phone takes the desktop's icons while the desktop is on the 400R (heard from in the last 2.5 min), or until its own history is in; otherwise its own.
   function k1IcList(){
+    var sh=isMobile()?_k1Ic:null,L;
+    if(sh&&RB.length&&(!k1Base||Math.abs(Date.now()-sh.ts)<150000)){
+      L=sh.list.filter(function(o){for(var j=RB.length-1;j>=0&&RB[j].time>o.t;j--)if(o.s==="h"?RB[j].high>o.p+0.125:RB[j].low<o.p-0.125)return false;return true;}); // broken since: gone, even with the desktop off
+    }else{
+      L=k1IcOwn();
+      if(sh)L.forEach(function(o){sh.list.forEach(function(x){if(x.s===o.s&&Math.abs(x.p-o.p)<0.13&&Math.abs(x.t-o.t)<3600)o.t=x.t;});}); // same swing: the desktop's bar time, so one cleared with the X stays cleared
+      if(k1Base&&RB.length)k1IcShare(L.map(function(o){return {k:o.k,s:o.s,t:o.t,p:o.p};}));
+    }
+    var dis=k1Dis();
+    return L.filter(function(o){return dis[o.k+o.s]!==o.t;});
+  }
+  function k1IcOwn(){
     var out=[];if(!RB.length||!k1Sw)return out;
     var at={},cand={},live={};RB.forEach(function(b,i){at[b.time]=i;});
     Object.keys(k1Sw).forEach(function(key){
@@ -12780,10 +12832,10 @@ function rangeChartTab(){
         break; // only the newest one counts: once it is broken there is nothing to show for this kind
       }
     });
-    ["h","l"].forEach(function(sd){var taken={};[5,2,1,3].forEach(function(kd){var t=live[kd+sd];if(t===undefined||taken[t])return;taken[t]=1;out.push({k:kd,s:sd,t:t});});}); // one swing shows only its strongest kind
-    var ord={3:0,1:1,2:2,5:3},dis=k1Dis();
+    ["h","l"].forEach(function(sd){var taken={};[5,2,1,3].forEach(function(kd){var t=live[kd+sd];if(t===undefined||taken[t])return;taken[t]=1;out.push({k:kd,s:sd,t:t,p:sd==="h"?RB[at[t]].high:RB[at[t]].low});});}); // one swing shows only its strongest kind
+    var ord={3:0,1:1,2:2,5:3};
     out.sort(function(a,b){return ord[a.k]-ord[b.k]||(a.s==="h"?-1:1);});
-    return out.filter(function(o){return dis[o.k+o.s]!==o.t;});
+    return out;
   }
   function k1IconsPaint(){
     if(!k1icBox||!k1icBox.isConnected)return;
@@ -13185,7 +13237,7 @@ function rangeChartTab(){
     box.appendChild(fb);box.appendChild(xb);
     box.style.flexWrap="wrap";box.style.maxWidth="calc(100% - 96px)";
     if(!is1k){k1icBox=document.createElement("div");k1icBox.style.cssText="display:flex;align-items:center;gap:6px;margin-left:4px;";box.appendChild(k1icBox);k1icSig=null;k1IconsPaint();
-      var k1icN=0,k1icT=setInterval(function(){if(gone()){clearInterval(k1icT);return;}k1IconsPaint();if(++k1icN%3===0)k1DisLink();},1500);k1DisLink();} // the 400R bars and the cloud copy of the cleared icons change on their own
+      var k1icN=0,k1icT=setInterval(function(){if(gone()){clearInterval(k1icT);return;}k1IconsPaint();if(++k1icN%3===0)k1DisLink();if(k1icN%7===0)k1IcPull(k1IconsPaint);},1500);k1DisLink();k1IcPull(k1IconsPaint);} // the 400R bars and the cloud copy of the cleared icons change on their own
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
