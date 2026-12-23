@@ -2825,6 +2825,18 @@ fn next_lines(last: &Candle, tf: &str, secs: i64, anchor: i64, sym: &str, week: 
     }
     out
 }
+/// Is candle `i` the first one of a 4H bar? Some(true) = of an 8H bar too. `align` = align_for(): the ET hour the day starts, or < 0 for UTC buckets (BTC).
+fn h4_start(cs: &[Candle], i: usize, align: i64) -> Option<bool> {
+    let tm = |c: &Candle| if align < 0 { c.t } else { c.e - align * 3600 };
+    let t = tm(&cs[i]);
+    if i == 0 {
+        // nothing before it to compare with: only when it sits exactly on a start
+        return if t.rem_euclid(14400) == 0 { Some(t.rem_euclid(28800) == 0) } else { None };
+    }
+    let p = tm(&cs[i - 1]);
+    if t.div_euclid(14400) == p.div_euclid(14400) { None } else { Some(t.div_euclid(28800) != p.div_euclid(28800)) }
+}
+
 /// (phase, seconds to the close, the close as wall seconds, 8H closes too). Phase: 0 none, 1 last hour, 2 last 15 min, 3 last 5 min, 4 just closed (9 s), 5 first hour of the new candle.
 fn ca_state(now: i64) -> (u8, i64, i64, bool) {
     let w = ca_wall(now);
@@ -7950,6 +7962,37 @@ impl eframe::App for App {
                 } else {
                     clip.rect_filled(rect_px(left, top, right, bot), 0.0, line);
                     clip.rect_filled(rect_px(left + wick_px, top + wick_px, right - wick_px, bot - wick_px), 0.0, fill);
+                }
+            }
+
+            // ═════════ first candle of every 4H / 8H bar (1h and lower): corner brackets round the whole candle. Grey = a new 4H, lime = a new 8H (a 4H start too, only the lime ones are drawn) ═════════
+            // Same candles as the web chart's boxes: buckets of the 4h / 8h charts (futures from 18:00 ET, BTC from 00:00 UTC); if the exact candle is missing, the first one traded in that 4H.
+            if !is_range && secs <= 3600 {
+                let d4 = sp * (14400 / secs) as f32; // from one 4H start to the next: zoomed far out they would run together, so the 4H ones go first, then the 8H
+                for i in first_vis..=last_vis.min(n - 1) {
+                    let Some(e8) = h4_start(&cs, i, align) else { continue };
+                    if d4 * 2.0 < 9.0 || (!e8 && d4 < 9.0) {
+                        continue;
+                    }
+                    let c = cs[i];
+                    let lw = ((if e8 { 2.0 } else { 1.0 } * ppp).round() as i32).max(1);
+                    let pad = (2.0 * ppp).round() as i32 + lw;
+                    let cx = (x_of(i as f32) * ppp).round() as i32;
+                    let (l, r) = (cx - bw / 2 - pad, cx - bw / 2 + bw + pad);
+                    let (mut t, mut b) = ((y_of(c.h) * ppp).round() as i32 - pad, (y_of(c.l) * ppp).round() as i32 + pad);
+                    let min_h = (12.0 * ppp).round() as i32;
+                    if b - t < min_h {
+                        t = (t + b - min_h) / 2;
+                        b = t + min_h;
+                    }
+                    let leg = ((r - l) as f32 * 0.3).round().clamp(3.0 * ppp, 7.0 * ppp) as i32; // arm length of a corner
+                    let col = rgb(if e8 { 0xd7ff5f } else { 0xa8b3c7 });
+                    for (y0, y1, v0, v1) in [(t, t + lw, t, t + leg), (b - lw, b, b - leg, b)] {
+                        clip.rect_filled(rect_px(l, y0, l + leg, y1), 0.0, col);
+                        clip.rect_filled(rect_px(r - leg, y0, r, y1), 0.0, col);
+                        clip.rect_filled(rect_px(l, v0, l + lw, v1), 0.0, col);
+                        clip.rect_filled(rect_px(r - lw, v0, r, v1), 0.0, col);
+                    }
                 }
             }
 
