@@ -15204,6 +15204,11 @@ function chartTab(){
               ctx.fillStyle=e8?C8:C4;
               [a,b-lw].forEach(function(y){ctx.fillRect(l,y,leg,lw);ctx.fillRect(r-leg,y,leg,lw);});
               [a,b-leg].forEach(function(y){ctx.fillRect(l,y,lw,leg);ctx.fillRect(r-lw,y,lw,leg);});
+              // the OPEN side of the body in the same colour (bottom of a green candle, top of a red one): 2px, never past the body
+              var yo=series.priceToCoordinate(c.open),yc=series.priceToCoordinate(c.close);
+              if(yo==null||yc==null) continue;
+              var bt=Math.round(Math.min(yo,yc)*vr),bb=Math.round(Math.max(yo,yc)*vr)+1,eh=Math.min(bb-bt,Math.max(1,Math.round(2*vr)));
+              ctx.fillRect(l+g,c.close>=c.open?bb-eh:bt,bw,eh);
             }
             ctx.restore();
           });
