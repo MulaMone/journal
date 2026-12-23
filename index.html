@@ -17614,6 +17614,11 @@ function expiryEvents(sym){
           if(p<=0) continue;
           series.createPriceLine({price:p,color:"#ffbf00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,lineVisible:true,axisLabelVisible:true,title:""});
         }
+        // 1h and lower: the middle of each 2500 gap (26250 / 28750 / 31250...) in orange, same line style
+        if(periodSec<=3600) for(var q=Math.ceil((lo-1250)/STEP)*STEP+1250;q<=hi;q+=STEP){
+          if(q<=0) continue;
+          series.createPriceLine({price:q,color:"#ff7a1a",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,lineVisible:true,axisLabelVisible:true,axisLabelColor:"#ff7a1a",axisLabelTextColor:"#000000",title:""});
+        }
       })();
 
       // ── BTC, all timeframes: big round numbers (every 5000; 1w every 10000; 1m every 20000) highlighted on the price axis ──

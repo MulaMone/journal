@@ -7827,6 +7827,17 @@ impl eframe::App for App {
                         pill(&painter, ar, rgb(0xffbf00), &fmt_price(p, step), rgb(0x040d1a), FontId::monospace(11.0));
                         p += 2500.0;
                     }
+                    // 1h and lower: the middle of each 2500 gap (26250 / 28750 / 31250...) in orange, same line style
+                    if secs <= 3600 {
+                        let mut p = ((lo - 1250.0) / 2500.0).ceil() * 2500.0 + 1250.0;
+                        while p < hi {
+                            let y = y_of(p);
+                            dash_h(&clip, plot.left(), plot.right(), snapc(y), 6.0, 6.0, Stroke::new(hair, rgb(0xff7a1a)));
+                            let ar = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                            pill(&painter, ar, rgb(0xff7a1a), &fmt_price(p, step), rgb(0x040d1a), FontId::monospace(11.0));
+                            p += 2500.0;
+                        }
+                    }
                 }
             }
 
