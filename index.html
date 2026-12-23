@@ -10324,6 +10324,7 @@ function ntIngest(o,force){
   _ntLast=t.inst+" "+t.dir+" "+(t.d>=0?"+":"-")+"$"+Math.abs(t.d).toFixed(2)+" · "+new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
   undoToast("Auto-imported "+t.inst+" "+t.dir+" "+(t.d>=0?"+":"-")+"$"+Math.abs(t.d).toFixed(2),undoLastImport);
   syncToCloud();renderNtPill();
+  var _lkT=document.getElementById("edge-lock");if(!_lkT||_lkT.style.display==="none") renderTopbar(); // TODAY, W/L and WIN% update right away, even with a chart on screen (the lock screen stays blank)
   // a full re-render would rebuild the chart and reload its data (e.g. right after a hotkey close), so while a chart is on screen wait until you leave it
   (function wait(){var c=document.getElementById("content");if(c&&c.querySelector(".tv-lightweight-charts")){setTimeout(wait,3000);return;}renderSoft();})();
   ntSaveBasis(t);
