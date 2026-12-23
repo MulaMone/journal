@@ -17612,14 +17612,14 @@ function expiryEvents(sym){
         lo-=2500;hi+=10000; // fewer levels below the lowest low, more above the highest high
         for(var p=Math.ceil(lo/STEP)*STEP;p<=hi;p+=STEP){
           if(p<=0) continue;
-          series.createPriceLine({price:p,color:"#ffbf00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.LargeDashed,lineVisible:true,axisLabelVisible:true,title:""});
+          series.createPriceLine({price:p,color:"#ffbf00",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,lineVisible:true,axisLabelVisible:true,title:""});
         }
         // Daily and lower: the middle of each 2500 gap (26250 / 28750 / 31250...) in orange, same line style
         if(periodSec<=86400) for(var q=Math.ceil((lo-1250)/STEP)*STEP+1250;q<=hi;q+=STEP){
           if(q<=0) continue;
-          series.createPriceLine({price:q,color:"#ff7a1a",lineWidth:1,lineStyle:LightweightCharts.LineStyle.LargeDashed,lineVisible:true,axisLabelVisible:true,axisLabelColor:"#ff7a1a",axisLabelTextColor:"#000000",title:""});
+          series.createPriceLine({price:q,color:"#ff7a1a",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,lineVisible:true,axisLabelVisible:true,axisLabelColor:"#ff7a1a",axisLabelTextColor:"#000000",title:""});
         }
-        // 8h and lower: the middle between each yellow and orange line (26875 / 28125 / 29375...), dim orange dots (short 2px marks), no price tag; the bigger levels above are dashed, like the GPU chart
+        // 8h and lower: the middle between each yellow and orange line (26875 / 28125 / 29375...), dim orange dots (short 2px marks), no price tag; same dots as the yellow and orange lines above (web only, the GPU chart keeps dashes for the bigger ones)
         if(periodSec<=28800) for(var h=Math.ceil((lo-625)/1250)*1250+625;h<=hi;h+=1250){
           if(h<=0) continue;
           series.createPriceLine({price:h,color:"#b05c24",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,lineVisible:true,axisLabelVisible:false,title:""});
