@@ -841,10 +841,10 @@ function _dbgAuditYields(){
   }).catch(_dbg);
 }
 function _dbgAuditNews(){
-  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__news")+"&select=fetchedAt:settings->fetchedAt,feedErrors:settings->feedErrors").then(function(r){
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__news")+"&select=settings").then(function(r){
     return r.ok?r.json():null; // not signed in: nothing to check
   }).then(function(rows){
-    var st=rows&&rows[0];
+    var st=rows&&rows[0]&&rows[0].settings;
     if(!st) return;
     var w=_dbgET().getDay();
     if(st.fetchedAt&&Date.now()-st.fetchedAt<=20*60000) _dbgOk("age:news");
@@ -2119,14 +2119,14 @@ function chartDb(){
   });
   return _chartDbP;
 }
-function chartIdbGet(key,ms){ // never rejects; resolves null on any problem or after ms (400)
+function chartIdbGet(key){ // never rejects; resolves null on any problem or after 400ms
   var q=chartDb().then(function(db){
     if(!db) return null;
     return new Promise(function(res){
       try{var r=db.transaction("c","readonly").objectStore("c").get(key);r.onsuccess=function(){res(r.result||null);};r.onerror=function(){res(null);};}catch(e){window._dbg&&_dbg(e);res(null);}
     });
   });
-  return Promise.race([q,new Promise(function(res){setTimeout(function(){res(null);},ms||400);})]);
+  return Promise.race([q,new Promise(function(res){setTimeout(function(){res(null);},400);})]);
 }
 function chartIdbPut(key,val){ // fire and forget
   chartDb().then(function(db){
@@ -2485,7 +2485,7 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
   var c=TFB_CACHE[k];if(c&&Date.now()-c.t<(k==="1K"?120000:45000)) return Promise.resolve(c.v);
   var p;
   if(k==="1K"){
-    p=(_rangeCache&&Date.now()-_rangeCache.t<120000?Promise.resolve(_rangeCache.rows):rangeFetchAll()).then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
+    p=rangeFetchAll().then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
   }else{
     var g={D:"D",W:"W","4H":"H4"}[k],key=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&dailyAlignment=18&alignmentTimezone="+encodeURIComponent("America/New_York")+(k==="W"?"&weeklyAlignment=Sunday":"");
     var cv=function(e){var cs=e&&e.data&&e.data.candles;if(!cs||cs.length<40)return null;return cs.filter(function(x){return x.complete!==false&&x.mid;}).map(function(x){return {high:+x.mid.h,low:+x.mid.l,close:+x.mid.c};});};
@@ -2495,7 +2495,6 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
   }
   return p.then(function(v){TFB_CACHE[k]={t:Date.now(),v:v};return v;});
 }
-function tfbSaved(){if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}}}
 function tfbRefresh(){
   if(TFB_ST.busy) return;TFB_ST.busy=true;
   Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs,TFB_SW[k]);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:String((e&&e.message)||e).slice(0,40)}];});}))
@@ -2551,7 +2550,7 @@ function tfbToggle(anchor){
     el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);}); // desktop: drag by the header; phone: drag from anywhere on the panel (after a few px, so taps still press buttons); closing resets it to the symbol icon
   el.addEventListener("click",function(e){if(Date.now()<(TFB_ST.noClick||0)){e.stopPropagation();e.preventDefault();}},true); // the tap that ends a drag must not press a button
   if(typeof isMobile==="function"&&isMobile()){el.style.touchAction="none";el.style.padding="10px";} // phone: the screen is narrow, so less padding
-  tfbSaved(); // last readings show at once after a reload; the refresh below replaces them
+  if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
     if(TFB_ST.anchor&&TFB_ST.anchor.isConnected)TFB_ST.gone=0;else if(++TFB_ST.gone>=4){tfbClose();return;} // left the NQ chart: close
@@ -3878,7 +3877,8 @@ function alToast(msg,kind,title){
 }
 // ── 4H / 8H candle close alert (NQ session: 4H closes 22:00, 02:00, 06:00, 10:00, 14:00 and the 17:00 halt; 8H closes 02:00, 10:00, 17:00 ET) ──
 // Last hour: countdown pill (blue, amber from 15 min, blinking red for the last 5 with an amber glow round the chart). At the close: the chart flashes and a
-// pop-up gives each closed candle's colour. For the first hour of the new candle the pill says NEW. Desktop main window: pill left of BILLION$.
+// pop-up gives each closed candle's colour. For the first hour of the new candle the pill says NEW. Desktop main window: 9:30 AM to 5:00 PM ET the pill sits next to the header clock,
+// where the ASIA / LONDON / PRE-MKT badge is the rest of the day (never both); outside those hours it is left of BILLION$.
 // Detached chart windows and phone: pill in the chart header next to the title. Skips weekends, the 17-18 break and exchange holidays (msHolYear).
 var CA_H4=[2,6,10,14,17,22],CA_H8=[2,10,17],_ca={fired:0},CA_COL=["","#8fb4ff","#ffab00","#ff4444","#00e676","#00d4d4"];
 function caCss(){
@@ -3888,6 +3888,7 @@ function caCss(){
   ".ca-pill b{color:#fff;margin-left:7px}.ca-pill.st{font-size:10px;line-height:12px;padding:2px 0;width:50px;text-align:center;letter-spacing:.5px}.ca-pill.st.kc{font-size:9px;line-height:11px;width:40px;margin-left:-6px;letter-spacing:0}.ca-pill.kt{font-size:9px;line-height:24px;padding:0;width:33px;margin-left:-6px;letter-spacing:0;text-align:center}.ca-pill.kt b{margin:0}.ca-pill.st b{display:block;margin:0}"+
   ".ca-pill.p3{animation:caPu 1s steps(1) infinite}@keyframes caPu{50%{background:#ff4444;color:#fff}}"+
   "#ca-top{position:absolute;transform:translateY(-50%);z-index:3;font-size:13px;line-height:19px;padding:0 10px}"+
+  "#ca-slot{margin-left:8px;box-sizing:border-box}#ca-slot:not(.st){font-size:11px;line-height:15px;padding:2px 8px}"+ // same size as the session badge
   "body.ca-glow #chart-canvas-anchor::after,body.ca-flash #chart-canvas-anchor::after{content:\"\";position:absolute;inset:0;pointer-events:none;z-index:6;border-radius:4px;border:2px solid #ffab00;box-shadow:inset 0 0 38px #ffab0066;animation:caBr 2s ease-in-out infinite}"+
   "body.ca-flash #chart-canvas-anchor::after{border-color:#00d4d4;box-shadow:inset 0 0 90px #00d4d4aa;animation:caFl .7s 3 forwards}"+
   "@keyframes caBr{0%,100%{opacity:.15}50%{opacity:.85}}@keyframes caFl{0%,100%{opacity:0}35%{opacity:1}}"+
@@ -3952,9 +3953,21 @@ function caPillAttach(sh){
   caCss();var p=document.createElement("span");p.className="ca-pill";p.setAttribute("data-ca",isMobile()?"k":"a");sh.appendChild(p);
   var n=0,go=function(){if(p.isConnected) caTick(true);else if(n++<30) requestAnimationFrame(go);};go(); // fill it in as soon as the new header is on screen (a timeframe switch rebuilds it), not on the next 1 s tick
 }
+// 9:30 AM to 5:00 PM ET (plus the 9 seconds the 17:00 close says CLOSED): the pill goes next to the clock, so the NinjaTrader account chip can't push it around
+function caSlotTime(){var e=etNowParts(),n=e.h*3600+e.mi*60+e.s;return n>=34200&&n<61209;}
+function caSlot(s){
+  var tabs=document.getElementById("tabs"),clk=document.getElementById("tab-clock"),el=document.getElementById("ca-slot");
+  if(!s||!tabs||!clk){if(el) el.remove();return;}
+  if(!el){el=document.createElement("span");el.id="ca-slot";tabs.insertBefore(el,clk);}
+  caPaint(el,s,"s");if(!s.ph) return;
+  var wrap=tabs.firstElementChild,over=function(){return wrap.scrollWidth>wrap.clientWidth+1;}; // the menu would be cut off
+  if(over()){caPaint(el,s,"k");if(over()) el.style.display="none";} // narrower window: two lines; no room at all: none
+}
 function caTop(s){
   var tb=document.getElementById("topbar"),el=document.getElementById("ca-top");
-  if(!tb||isMobile()||window._edgeDetached){if(el) el.remove();return;}
+  if(!tb||isMobile()||window._edgeDetached){if(el) el.remove();caSlot(null);return;}
+  if(caSlotTime()){if(el) el.remove();caSlot(s);return;}
+  caSlot(null);
   if(!el){el=document.createElement("span");el.id="ca-top";tb.appendChild(el);}
   caPaint(el,s,"w");if(!s.ph) return;
   var br=tb.querySelector(".brand-name"),t=tb.getBoundingClientRect(),b=br?br.getBoundingClientRect():null;
@@ -4361,18 +4374,16 @@ function rayBasMeasure(){
   if(_rayBasBusy&&Date.now()-_rayBasBusy<60000)return;
   var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk){rayBasNote("skipped: no OANDA token saved");return;}
   var my=++_rayBasRun;_rayBasBusy=Date.now();
-  // EGRESS: the 400R bars are only the fallback, so they are only asked for when EdgeFeed gave no reading (and then from the saved copy plus the newest rows)
-  rayFetchT("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}},15000).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();}).then(function(a){
-    var C=((a&&a.candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
+  var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
+  Promise.all([
+    rayFetchT(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H},15000).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}).catch(function(e){window._dbg&&_dbg(e);return [];}), // only the fallback
+    rayFetchT("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}},15000).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();})
+  ]).then(function(a){
+    var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
+    var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
     return rayBasFromNT(C).then(function(nt){
-      if(nt) return [nt,"nt"];
-      return (_rangeCache&&Date.now()-_rangeCache.t<60000?Promise.resolve(_rangeCache.rows):rangeFetchAll().then(function(rows){if(rows.length)rangeStore(rows);return rows;})).catch(function(e){window._dbg&&_dbg(e);return [];}).then(function(rows){
-        var from=Math.floor(Date.now()/1000)-259200;
-        var F=rows.filter(function(r){return r.done&&+r.t>=from;}).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
-        return [rayBasFit(rayBasCut(F,C),C),"web"];
-      });
-    }).then(function(got){
-      var f=got[0],src=got[1];
+      var f=nt,src="nt";
+      if(!f){f=rayBasFit(rayBasCut(F,C),C);src="web";}
       if(!f){rayBasNote("no reading: EdgeFeed unreachable or too few matching minutes, and the bar fit had too little");return;}
       var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
       if(!rayBasChanged(m.NQ,f.v,now)){rayBasNote("measured "+f.v.toFixed(2)+" ("+src+"): within 1 point of the stored gap, kept");return;}
@@ -4434,7 +4445,7 @@ function rayLinkSync(){
     var gb=rayBasSave(rayBasMerge(g.bas||{},rayBasAll()));
     if(after!==before){try{localStorage.setItem("edge_chart_rays",after);}catch(e){_dbg(e);}}
     if(after!==before||gb){rayNotify();rayCloudSoon();}
-    _rayLinkDown=0;_gpuUpAt=Date.now();
+    _rayLinkDown=0;
   }).catch(function(e){window._dbg&&_dbg(e);_rayLinkDown=Date.now()+20000;}).then(function(){clearTimeout(tm);_rayLinkBusy=false;});
 }
 setInterval(function(){if(!document.hidden&&_rayAtt.length)rayLinkSync();},3000);
@@ -4444,21 +4455,15 @@ function _rayCanon(v){
   if(v&&typeof v==="object") return "{"+Object.keys(v).filter(function(k){return v[k]!==undefined;}).sort().map(function(k){return JSON.stringify(k)+":"+_rayCanon(v[k]);}).join(",")+"}";
   return JSON.stringify(v);
 }
-// EGRESS: the row is only downloaded when its updated_at moved or something changed here. _rayStamp / _raySig = the row and the local state after the last full sync.
-var _rayStamp=0,_raySig="";
-function raySigOf(rays,del,bas){return _rayCanon([rays,del,bas]);}
 function rayCloudSync(){
   if(_rayBusy){_rayAgain=true;return;}
   if(navigator.onLine===false) return;
   _rayBusy=true;
   var id=getSyncId()+"__rays";
-  function read(sel){return supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(id)+"&select="+sel).then(function(r){
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(id)+"&select=settings").then(function(r){
     if(!r.ok) throw new Error("rays read "+r.status);
     return r.json();
-  });}
-  var ld0=ls("chart_rays_del",[]),same=_rayStamp&&raySigOf(rayAll(),Array.isArray(ld0)?ld0:[],rayBasAll())===_raySig;
-  (same?read("updated_at").then(function(a){return Array.isArray(a)&&a.length&&Date.parse(a[0].updated_at)===_rayStamp?null:read("settings,updated_at");}):read("settings,updated_at")).then(function(rows){
-    if(rows===null) return; // nothing new on either side
+  }).then(function(rows){
     if(!Array.isArray(rows)) throw new Error("bad rays read"); // never write over the cloud copy after a failed read
     var cs=(rows.length&&rows[0].settings)||{},local=rayAll(),ldel=ls("chart_rays_del",[]);
     var cbas=rayBasMerge(cs.bas||{},rayBasAll());if(rayBasSave(cbas))rayNotify();
@@ -4466,20 +4471,18 @@ function rayCloudSync(){
     var merged=rayMerge(local,cs.rays||{},del),before=_rayCanon(local),after=_rayCanon(merged);
     try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(del));}catch(e){_dbg(e);}
     if(after!==before){try{localStorage.setItem("edge_chart_rays",JSON.stringify(merged));}catch(e){_dbg(e);}rayNotify();}
-    if(_rayCanon(cs.rays||{})===after&&_rayCanon(cs.del||[])===_rayCanon(del)&&_rayCanon(cs.bas||{})===_rayCanon(cbas)){_rayStamp=rows.length?Date.parse(rows[0].updated_at)||0:0;_raySig=raySigOf(merged,del,cbas);return;} // nothing changed: no write
-    var at=new Date().toISOString();_rayStamp=0;
-    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:at}).then(function(r){if(r&&r.ok){_rayStamp=Date.parse(at);_raySig=raySigOf(merged,del,cbas);}});
+    if(_rayCanon(cs.rays||{})===after&&_rayCanon(cs.del||[])===_rayCanon(del)&&_rayCanon(cs.bas||{})===_rayCanon(cbas)) return; // nothing changed: no write
+    return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:new Date().toISOString()});
   }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;if(_rayNowAfter){_rayNowAfter=false;rayCloudSync();}else rayCloudSoon();}});
 }
-// Every device checks every 5s (and the moment you come back) while a chart is open: a web chart on screen or the GPU chart. The desktop app keeps checking while
-// minimized or on another tab, because the GPU chart gets its rays from here; with no chart open it checks once a minute. Phones only check while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
-var _rayTickAt=0,_gpuUpAt=0; // _gpuUpAt: when the GPU chart last answered
+// Every device checks every 5s (and the moment you come back). The desktop app keeps checking while minimized or on another tab, because the GPU chart
+// gets its rays from here. Phones only check while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
+var _rayTickAt=0;
 function rayTick(){
   var desk=!!window._edgeDesktop;
   if(!_edgeSessGet()) return; // signed out: these checks must never bring up the sign-in screen
   if(!desk&&(document.hidden||!_rayAtt.length)) return;
-  var chartOn=(!document.hidden&&_rayAtt.length)||Date.now()-_gpuUpAt<130000; // a hidden page's timers run once a minute
-  if(Date.now()-_rayTickAt<(chartOn?4500:59500)) return;
+  if(Date.now()-_rayTickAt<4500) return;
   _rayTickAt=Date.now();rayCloudSync();
   if(desk&&document.hidden) rayLinkSync();
 }
@@ -5061,7 +5064,7 @@ function secFetch(force){
   }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
 }
 function edgeSectorsPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,last=_secCache.d,stale=!!last&&Date.now()-_secCache.t>=120000,failed=false,dirClose=false,dirNq=false;
+  var wrap=document.createElement("div"),dead=false,timer=0,last=_secCache.d,stale=!!last&&Date.now()-_secCache.t>=28000,failed=false,dirClose=false,dirNq=false;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
@@ -5197,7 +5200,7 @@ function edgeSectorsPanel(embed){
       },nextMs());
     });
   }
-  paint();if(last)setTimeout(function(){if(!dead&&!failed)paint();},0);load(false); // repaint once attached so the direction banner fills from saved quotes
+  paint();if(last)setTimeout(function(){if(!dead&&stale&&!failed)paint();},0);load(false); // repaint once attached so the direction banner fills from saved quotes
   return wrap;
 }
 // ─── S&P 500 HEATMAP (TradingView free widget, ~15 min delayed for non-subscribers) ───
@@ -5300,11 +5303,7 @@ function hmOwn(host,hpx,nt){
     hmFetch(false).then(function(j){if(j!==data){data=j;tiles=[];paint();}}).catch(function(__e){window._dbg&&_dbg(__e);if(data)data.live=0;nt.textContent="Refresh failed: showing the last data. Retrying.";});
   }
   var iv=setInterval(function(){if(dead||!host.isConnected){dead=true;clearInterval(iv);return;}tick();},60000);
-  if(_hmCache.d){data=_hmCache.d;paint();} // already fetched in the background (edgeWarm): paint it now, the fetch below refreshes it
-  return hmFetch(true).then(function(j){data=j;tiles=[];paint();}).catch(function(e){
-    if(!data) throw e;
-    window._dbg&&_dbg(e);nt.textContent="Refresh failed: showing the last data. Retrying.";
-  });
+  return hmFetch(true).then(function(j){data=j;tiles=[];paint();});
 }
 function edgeHeatmapPanel(embed){
   var wrap=document.createElement("div");
@@ -6000,6 +5999,7 @@ function renderTabs(){
   el.appendChild(sess);
   el.appendChild(clkWrap);
   startClock();
+  caTick(true); // put the 4H / 8H pill back at once (the bar was just rebuilt)
 }
 
 function _mChartFullCss(){try{return window.matchMedia("(max-width:480px),(max-width:960px) and (display-mode:standalone),(max-width:960px) and (display-mode:fullscreen)").matches;}catch(e){return false;}}
@@ -11874,37 +11874,12 @@ var _ntSaved=null; // NinjaTrader's 400R bars from the last time a range chart w
 function rangeCacheMerge(rows){
   if(!_rangeCache) return;
   var first=rows[0].id,had=_rangeCache.rows[_rangeCache.rows.length-1];
-  _rangeCache={t:Date.now(),full:_rangeCache.full,rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
+  _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
   if(had&&rows[rows.length-1].id>had.id) chartIdbPut(RANGE_CACHE_KEY,_rangeCache); // a new bar opened: keep the disk copy current too
 }
-// Saved bars + the newer rows. Asks from the n-th last saved bar on, so the overlap proves the stored bars are still the same ones.
-// null = they were rewritten (NinjaTrader import, contract roll): download everything again.
-function rangeAnchor(base,n){var i=Math.max(0,base.length-n);while(i>0&&!base[i].done)i--;return i;}
-function rangeJoin(base,i0,p){
-  if(!p.length||p[0].id!==base[i0].id) return null;
-  var by={};p.forEach(function(r){by[r.id]=r;});
-  for(var i=i0;i<base.length;i++){
-    var b=base[i],r=by[b.id];
-    if(!r){if(b.done) return null;continue;} // a half-made row the collector removed
-    if(+r.t!==+b.t||+r.o!==+b.o||(b.done&&(+r.h!==+b.h||+r.l!==+b.l||+r.c!==+b.c))) return null;
-  }
-  return base.slice(0,i0).concat(p);
-}
-function rangeStore(rows){_rangeCache={t:Date.now(),full:!rows._short,rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
-// Up to 6000 rows, oldest first. EGRESS: with saved bars only the newest ones are downloaded; the whole history (about 0.5 MB) only when nothing is saved or the stored bars were rewritten.
+function rangeStore(rows){_rangeCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+// Up to 6000 rows, oldest first. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
 function rangeFetchAll(onFirst){
-  return (_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY,3000)).then(function(c){
-    var base=c&&c.rows;
-    if(!base||!base.length||!(c.full||base.length>=5900)) return rangeFetchFull(onFirst);
-    var i0=rangeAnchor(base,20);
-    return fetch(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done&id=gte."+base[i0].id+"&order=id.asc&limit=1000",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(p){
-      var out=p.length<1000?rangeJoin(base,i0,p):null;
-      return out?out.slice(-6000):rangeFetchFull(onFirst);
-    });
-  });
-}
-// The whole history. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
-function rangeFetchFull(onFirst){
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
   ps.forEach(function(p){p.catch(function(__e){window._dbg&&_dbg(__e);});});
@@ -11914,9 +11889,9 @@ function rangeFetchFull(onFirst){
     ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(__e){window._dbg&&_dbg(__e);short=true;return false;});});}); // an older page that fails just means less history
     return chain.then(function(){var seen={},out=acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;}).reverse();
       if(!short||!out.length) return out;
-      return chartIdbGet(RANGE_CACHE_KEY,3000).then(function(c){ // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
+      return chartIdbGet(RANGE_CACHE_KEY).then(function(c){ // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
         var old=((_rangeCache||c)||{}).rows||[],f=out[0].id;
-        return old.length&&old[old.length-1].id>=f?old.filter(function(r){return r.id<f;}).concat(out).slice(-6000):(out._short=true,out);
+        return old.length&&old[old.length-1].id>=f?old.filter(function(r){return r.id<f;}).concat(out).slice(-6000):out;
       });
     }); // a bar that opened between two requests shifts the pages by one row: drop the repeat (setData rejects equal times)
   });
@@ -11934,25 +11909,14 @@ function rangePrefetch(){
 var _bigCache=null,RANGE_BIG_KEY="range|NQ|400|all";
 function rangeStoreBig(rows){_bigCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_BIG_KEY,_bigCache);}
 // Every saved 400R row, oldest first. With a saved copy only the newer rows are asked for. A failed page rejects: a partial history would shift every bar.
-var _bigP=null,_bigOk=false; // _bigP: one download at a time, shared by everyone who asks. _bigOk: the saved copy was checked once since launch
 function rangeFetchBig(){
-  if(_bigP) return _bigP;
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   function get(q){return fetch(Q+q+"&limit=1000",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});}
   function all(acc){return get("&order=id.desc"+(acc.length?"&id=lt."+acc[acc.length-1].id:"")).then(function(p){acc=acc.concat(p);return p.length===1000?all(acc):acc.reverse();});}
-  function newer(base,n){var i0=rangeAnchor(base,n);return get("&order=id.asc&id=gte."+base[i0].id).then(function(p){
-    var out=rangeJoin(base,i0,p);
-    if(!out) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
-    return p.length===1000?newer(out,1):out;});}
-  var fresh=false;
-  _bigP=(_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY,5000)).then(function(c){
-    if(c&&c.rows&&c.rows.length) return newer(c.rows,_bigOk?3:20);
-    fresh=true;return all([]);
-  }).then(function(rows){
-    if(rows.length){if(fresh) rangeStoreBig(rows);else _bigCache={t:Date.now(),rows:rows};_bigOk=true;} // kept even when the chart that asked is gone by now
-    _bigP=null;return rows;
-  },function(e){_bigP=null;throw e;});
-  return _bigP;
+  function newer(base){var last=base[base.length-1];return get("&order=id.asc&id=gte."+last.id).then(function(p){
+    if(!p.length||p[0].id!==last.id||+p[0].t!==+last.t) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
+    var out=base.slice(0,-1).concat(p);return p.length===1000?newer(out):out;});}
+  return (_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)).then(function(c){return c&&c.rows&&c.rows.length?newer(c.rows):all([]);});
 }
 // Range bars of R points from smaller range bars: same rules as a NinjaTrader range chart (close at the far end, next bar opens one tick beyond), running on across sessions.
 function rangeAgg(rows,R){
@@ -13534,7 +13498,7 @@ function rangeChartTab(){
       else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
   }
-  var big0=_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY),saved0=is1k?big0:_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY,1500);
+  var big0=_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY),saved0=is1k?big0:_rangeCache?Promise.resolve(_rangeCache):chartIdbGet(RANGE_CACHE_KEY);
   Promise.all([saved0,big0,ntOpen(saved0)]).then(function(a){
     var c=a[0];
     if(!is1k&&!k1Base&&a[1]&&a[1].rows&&a[1].rows.length)k1Base=a[1].rows; // the saved 1k history: 1k boxes and star colours are right from the first paint (k1Load refreshes it)
@@ -14358,13 +14322,13 @@ function chartTab(){
   var dailyAlign=FUTURES_ALIGN_SYMS.indexOf(sym)>-1?18:17;
   // HTF FVG candles: fetched in parallel with the chart (not after it) and kept in memory, so a rebuild (timeframe switch, chip click) paints at once and only catches up.
   var htfP=null,htfLoad=null,htfGR=null,htfKey="",htfStore=(window._htfStore=window._htfStore||{});
-  var htfUrl=function(n,fromU,gr){return OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+(gr||htfGR)+"&price=M"+(fromU?"&from="+encodeURIComponent(new Date(fromU*1000).toISOString()):"")+"&count="+n+"&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York");};
+  var htfUrl=function(n,fromU){return OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+htfGR+"&price=M"+(fromU?"&from="+encodeURIComponent(new Date(fromU*1000).toISOString()):"")+"&count="+n+"&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York");};
   if(htfOn){
-    var htfGet=function(k,bg){ // k = 1H / 4H / 8H / D. Resolves {bars,cached} or null on failure; one request per timeframe at a time
-      var gr={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[k],key=oandaInst+"|"+gr+"|"+dailyAlign,st=htfStore[key],bz=(window._htfBusy=window._htfBusy||{});
-      if(st&&Date.now()-st.at<43200000) return Promise.resolve({bars:st.bars.slice(),cached:true}); // patch() catches these up right after they paint
-      if(bz[key]) return bz[key].then(function(r){return r&&{bars:r.bars.slice(),cached:r.cached};});
-      return bz[key]=chartFetchJson(htfUrl({"1H":1500,"4H":1000,"8H":700,"D":500}[k],0,gr)+(bg&&sym==="BTC"?"&bg=1":"")).then(function(d){
+    htfGR={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[htfTf];htfKey=oandaInst+"|"+htfGR+"|"+dailyAlign;
+    htfLoad=function(){ // resolves {bars,cached} or null on failure
+      var st=htfStore[htfKey];
+      if(st&&Date.now()-st.at<3600000) return Promise.resolve({bars:st.bars.slice(),cached:true});
+      return chartFetchJson(htfUrl({"1H":1500,"4H":1000,"8H":700,"D":500}[htfTf])).then(function(d){
         var out=[];
         ((d&&d.candles)||[]).forEach(function(c){
           if(!c.mid) return;
@@ -14372,12 +14336,10 @@ function chartTab(){
           if(!out.length||t>out[out.length-1].t) out.push({t:t,u:u,h:parseFloat(c.mid.h),l:parseFloat(c.mid.l),done:c.complete!==false});
         });
         if(out.length<3) return null;
-        htfStore[key]={bars:out,at:Date.now()};
+        htfStore[htfKey]={bars:out,at:Date.now()};
         return {bars:out.slice(),cached:false};
-      }).catch(function(e){_dbg(e);return null;}).then(function(r){delete bz[key];return r;});
+      }).catch(function(e){_dbg(e);return null;});
     };
-    htfGR={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[htfTf];htfKey=oandaInst+"|"+htfGR+"|"+dailyAlign;
-    htfLoad=function(){return htfGet(htfTf);};
     if(showHtf) htfP=htfLoad();
   }
   var url=OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+gran+"&price=M&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York")+(tf==="1w"?"&weeklyAlignment=Sunday":"");
@@ -14992,7 +14954,7 @@ function chartTab(){
       // The Wednesday that is still being traded is NOT shaded until its session closes (it keeps its plain day label).
       var wedBands=[],liveWedT0=null;
       // FRD / FGD / INSIDE day labels (30m and lower, INTRADAY on or off) and the "YEST:" badge (INTRADAY only, 2m to 1h). Filled in later, once the shared daily candles are in.
-      var sigLabels=[],yestBadge=null,yestPos=null; // yestPos: where the badge goes, worked out in the background pass, painted by its own primitive on top of the candles
+      var sigLabels=[],yestBadge=null;
       if(tf==="30m"){
         var lastWk=null,curW=null,nowDk=Math.floor(dayT(candles[candles.length-1])/86400);
         candles.forEach(function(c){
@@ -15081,7 +15043,6 @@ function chartTab(){
                 drawBackground:function(target){
                   target.useMediaCoordinateSpace(function(scope){
                     var ctx=scope.context,paneW=scope.mediaSize.width,paneH=scope.mediaSize.height;
-                    yestPos=null;
                     var vis=[];
                     if(lnOn) lateLines();
                     sessionMarks.forEach(function(m){
@@ -15197,7 +15158,17 @@ function chartTab(){
                         if(w2){ctx.font="11px 'Courier New',monospace";ctx.fillStyle=s.l2.col;ctx.fillText(s.l2.txt,lx,2+(sn+1)*12+2);}
                       });
                     }
-                    if(yestBadge) yestPos=[badgeX,badgeY,badgeW];
+                    // Intraday: boxed badge top-left telling what YESTERDAY was (FRD / FGD / INSIDE)
+                    if(yestBadge){
+                      ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";
+                      ctx.globalAlpha=1;
+                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(badgeX,badgeY,badgeW,21);
+                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(badgeX+0.5,badgeY+0.5,badgeW-1,20);
+                      ctx.fillStyle="#ffffff";ctx.fillText("YEST:",badgeX+7,badgeY+4); // YEST: white, the day type in its own color
+                      var ybT=yestBadge.text.slice(5),ybI=ybT.indexOf("inside"),ybH=ybI<0?ybT:ybT.slice(0,ybI),ybX=badgeX+7+ctx.measureText("YEST:").width;
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(ybH,ybX,badgeY+4);
+                      if(ybI>=0){ctx.fillStyle="#8ab4ff";ctx.fillText("inside",ybX+ctx.measureText(ybH).width,badgeY+4);} // FRD / FGD "inside": the INSIDE blue, same as the day labels
+                    }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
                       dayLabels.forEach(function(d){
@@ -15217,23 +15188,6 @@ function chartTab(){
         }
       };
       series.attachPrimitive(sessionPrimitive);
-      // Intraday: boxed badge telling what YESTERDAY was (FRD / FGD / INSIDE). Solid, and painted over the candles so nothing shows through it.
-      series.attachPrimitive({updateAllViews:function(){},paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
-        if(!yestBadge||!yestPos) return;
-        target.useMediaCoordinateSpace(function(scope){
-          var ctx=scope.context,x=yestPos[0],y=yestPos[1],w=yestPos[2];
-          ctx.save();
-          ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";ctx.textAlign="left";ctx.globalAlpha=1;
-          ctx.fillStyle="#040d1a";ctx.fillRect(x,y,w,21); // the chart background, so the box is solid
-          ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(x,y,w,21);
-          ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(x+0.5,y+0.5,w-1,20);
-          ctx.fillStyle="#ffffff";ctx.fillText("YEST:",x+7,y+4); // YEST: white, the day type in its own color
-          var t=yestBadge.text.slice(5),i=t.indexOf("inside"),hd=i<0?t:t.slice(0,i),tx=x+7+ctx.measureText("YEST:").width;
-          ctx.fillStyle=yestBadge.col;ctx.fillText(hd,tx,y+4);
-          if(i>=0){ctx.fillStyle="#8ab4ff";ctx.fillText("inside",tx+ctx.measureText(hd).width,y+4);} // FRD / FGD "inside": the INSIDE blue, same as the day labels
-          ctx.restore();
-        });
-      }};}}];}});
 
       // ── First candle of every 4H / 8H bar (1h and lower): corner brackets round the whole candle, wicks included. Grey = a new 4H, lime = a new 8H (which is a 4H start too, only the lime ones are drawn).
       // NQ / futures: 4H = 18:00, 22:00, 02:00, 06:00, 10:00, 14:00 ET, 8H = 18:00, 02:00, 10:00 (forex: from 17:00, BTC: 00:00 UTC), the same buckets as the 4h / 8h charts.
@@ -15695,14 +15649,6 @@ function chartTab(){
           });
         };
         if(showHtf) htfEnsure();
-        // Have all four HTF timeframes ready before the HTF button or a chip is pressed, one at a time.
-        setTimeout(function(){
-          var p=Promise.resolve();
-          ["4H","1H","8H","D"].forEach(function(k){p=p.then(function(){
-            if(myLoadToken!==_chartLoadToken||State.tab!=="chart"||document.hidden) return;
-            return htfGet(k,true);
-          });});
-        },1500);
       })();
 
       // ── Trade entry markers ────────────────────────────────
@@ -24486,9 +24432,9 @@ function newsFeedFetch(force,onOpen){
   if(_nf.loading) return Promise.resolve();
   _nf.loading=true; _nfPaintMeta();
   var id=encodeURIComponent(getSyncId()+"__news");
-  // EGRESS: the whole list is only downloaded when its fetchedAt moved. An old copy is refreshed by the function first, so one refresh is one download.
-  var row="edge_data?user_id=eq."+id+"&select=";
-  function pull(){return supaFetch("GET",row+"settings").then(function(r){
+  // REFRESH button: ask the market-news Edge Function to re-pull the feeds first, then read the row it saves
+  var pre=force?fetch(SUPA_URL+"/functions/v1/market-news",{cache:"no-store",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}}).catch(_dbg):Promise.resolve();
+  return pre.then(function(){return supaFetch("GET","edge_data?user_id=eq."+id+"&select=settings");}).then(function(r){
     if(!r.ok) throw new Error("HTTP "+r.status);
     return r.json();
   }).then(function(rows){
@@ -24497,18 +24443,14 @@ function newsFeedFetch(force,onOpen){
       _nf.items=_nfDedupe(st.news);_nf.cal=st.calendar||[];_nf.fetchedAt=st.fetchedAt||0;_nf.errs=st.feedErrors||[];
       _nfLsSet("cache",{items:_nf.items,cal:_nf.cal,fetchedAt:_nf.fetchedAt,errs:_nf.errs});
     }
-  });}
-  function stamp(){return supaFetch("GET",row+"fa:settings->fetchedAt").then(function(r){return r.ok?r.json():null;}).then(function(a){return Number(a&&a[0]&&a[0].fa)||0;}).catch(function(){return 0;});} // 0 = unknown: download
-  function pullNew(fa){return fa&&_nf.items.length&&fa===Number(_nf.fetchedAt)?null:pull();}
-  // ask the market-news Edge Function to re-pull the feeds, then read the row it saves
-  function refeed(){return fetch(SUPA_URL+"/functions/v1/market-news",{cache:"no-store",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}}).catch(_dbg).then(stamp).then(pullNew);}
-  return (force?refeed():(_nf.items.length?Promise.resolve():pull()).then(stamp).then(function(fa){
-    // On opening the tab / returning to the page: if the saved copy is >2 min old, have the function pull fresh feeds (at most once a minute)
-    if(onOpen&&Date.now()-(fa||_nf.fetchedAt||0)>2*60000&&Date.now()-(_nf.trigAt||0)>60000){_nf.trigAt=Date.now();return refeed();}
-    return pullNew(fa);
-  })).then(function(){_nf.failed=false;}).catch(function(__e){window._dbg&&_dbg(__e); _nf.failed=true; }).then(function(){
+    _nf.failed=false;
+  }).catch(function(__e){window._dbg&&_dbg(__e); _nf.failed=true; }).then(function(){
     _nf.loading=false;
     if(State.tab==="news"){ _nfPaintCal(); _nfPaintList(); _nfPaintMeta(); }
+    // On opening the tab / returning to the page: if the saved copy is >2 min old, have the function pull fresh feeds (at most once a minute)
+    if(onOpen&&!force&&Date.now()-(_nf.fetchedAt||0)>2*60000&&Date.now()-(_nf.trigAt||0)>60000){
+      _nf.trigAt=Date.now(); return newsFeedFetch(true);
+    }
   });
 }
 function _nfEt(ts,opts){try{return new Date(ts).toLocaleString("en-US",Object.assign({timeZone:"America/New_York"},opts));}catch(e){window._dbg&&_dbg(e);return "";}}
@@ -25664,7 +25606,6 @@ function k1GlobalLink(){
   _k1gBusy=true;
   var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);
   fetch("http://127.0.0.1:7882/k1dis",{method:"POST",body:localStorage.getItem("edge_k1_dis")||"{}",cache:"no-store",signal:ac.signal}).then(function(r){if(!r.ok)throw new Error("k1dis "+r.status);return r.json();}).then(function(g){
-    _gpuUpAt=Date.now();
     var cur={};try{cur=JSON.parse(localStorage.getItem("edge_k1_dis")||"{}")||{};}catch(e){}
     if(g&&g._ts>(cur._ts||0)){try{localStorage.setItem("edge_k1_dis",JSON.stringify(g));}catch(e){window._dbg&&_dbg(e);}syncToCloud();}
   }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);_k1gBusy=false;});
@@ -25717,34 +25658,6 @@ setTimeout(function(){
     tfs.forEach(function(t){p=p.then(function(){return chartPrefetchView(sy,t);});});
   });
 },3500);
-// Have the click-to-open panels ready before they are opened. Main window only, and never while it is hidden.
-// Sectors, VIX and VXN: a few seconds after launch, then every 2 min in market hours. Heat map: every 5 min. One last pull after the close.
-// Finnhub allows 60 calls a minute and sectors / heat map cost 16 each, so do not shorten these. An open sectors popup refreshes itself (30 s).
-// Currency Strength and TF Bias: once after launch (the panels refresh themselves while open).
-(function edgeWarm(){
-  if(window._edgeDetached) return;
-  var sec={t:0,live:false},hm={t:0,live:false},fx=false,tfb=false,t0=Date.now();
-  function mkt(){var c=edgeEtClock();return c.d>=1&&c.d<=5&&c.m>=565&&c.m<=965;}
-  function err(e){if(mkt()) _dbg(e);}
-  function due(o,live,every){
-    if(o.t&&!(live?Date.now()-o.t>=every:o.live)) return false;
-    o.t=Date.now();o.live=live;return true;
-  }
-  function tick(){
-    if(document.hidden||navigator.onLine===false||(navigator.connection&&navigator.connection.saveData)) return;
-    var live=mkt();
-    if(due(sec,live,120000)){
-      if(!document.getElementById("sec-pop")) secFetch(false).catch(err);
-      window.edgeVixGet(false).catch(err);vxnGet().catch(err);
-    }
-    if(due(hm,live,300000)) hmFetch(false).catch(err);
-    if(Date.now()-t0<8000||!fxTok()) return; // after the chart preload has started, and once the OANDA token has synced
-    if(!fx){fx=true;fxLoad(false).catch(_dbg);fxLoadTnx().then(function(t){if(t){_fxTnx=t;fxSave();}});}
-    if(!tfb){tfb=true;tfbSaved();tfbRefresh();}
-  }
-  setTimeout(tick,4000);setTimeout(tick,9000);setInterval(tick,15000);
-  document.addEventListener("visibilitychange",function(){if(!document.hidden) setTimeout(tick,500);});
-})();
 
 
 </script>
