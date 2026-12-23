@@ -2557,10 +2557,20 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         shared.lock().unwrap().htf = agg_m1(&m1, htf_secs(h.1), align_for(&sym), false);
                         htf_cur = Some((sym, h.1.to_string()));
                         ctx.request_repaint();
-                    } else if let Ok(b) = fetch(&base, &tok, inst_for(&sym), h.1, h.2, align_for(&sym)) {
-                        shared.lock().unwrap().htf = b;
-                        htf_cur = Some((sym, h.1.to_string()));
-                        ctx.request_repaint();
+                    } else {
+                        // candles already loaded in the background (prefetch) paint at once, then only the newest ones are fetched
+                        let seed = cached_get(&cache, &sym, h.1);
+                        if seed.last().map_or(false, |c| now_ms() / 1000 - c.t < 4 * 86400) {
+                            shared.lock().unwrap().htf = tail_n(seed.clone(), h.2 as usize);
+                            htf_cur = Some((sym.clone(), h.1.to_string()));
+                            ctx.request_repaint();
+                        }
+                        if let Ok(b) = load_series(&base, &tok, &sym, h.1, h.2, align_for(&sym), seed) {
+                            cache.lock().unwrap().insert((sym.clone(), h.1.to_string()), b.clone());
+                            shared.lock().unwrap().htf = tail_n(b, h.2 as usize);
+                            htf_cur = Some((sym, h.1.to_string()));
+                            ctx.request_repaint();
+                        }
                     }
                 }
             }
@@ -2665,7 +2675,10 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                             }
                         }
                         if let Some((hs, hg)) = &htf_cur {
-                            if let Ok(cs) = fetch(&base, &tok, inst_for(hs), hg, 3, align_for(hs)) {
+                            // everything since the last bar, so a refresh that failed earlier can't leave a hole
+                            let last = shared.lock().unwrap().htf.last().map_or(0, |c| c.t);
+                            let miss = if last > 0 { ((now_ms() / 1000 - last) / gran_secs(hg)).clamp(0, 497) as u32 + 3 } else { 3 };
+                            if let Ok(cs) = fetch(&base, &tok, inst_for(hs), hg, miss, align_for(hs)) {
                                 merge(&mut shared.lock().unwrap().htf, cs);
                             }
                         }
@@ -7137,22 +7150,6 @@ impl eframe::App for App {
                     }
                 }
             }
-            if let Some((txt, col, bw)) = &yest_badge {
-                let r = Rect::from_min_size(Pos2::new(plot.center().x - *bw / 2.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
-                clip.rect_filled(r, 0.0, hexc(*col, 0.09));
-                clip.rect_stroke(r, 0.0, Stroke::new(1.0, rgb(*col)), egui::StrokeKind::Inside);
-                // YEST: white, the day type in its own colour
-                let (head, tail) = txt.split_at("YEST:".len());
-                clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, head, FontId::monospace(13.0), Color32::WHITE);
-                let hw = text_w(&painter, head, &FontId::monospace(13.0));
-                // FRD / FGD "inside": the INSIDE blue, same as the day labels
-                let (day, ins) = tail.split_at(tail.find("inside").unwrap_or(tail.len()));
-                clip.text(Pos2::new(r.left() + 7.0 + hw, r.top() + 3.5), Align2::LEFT_TOP, day, FontId::monospace(13.0), rgb(*col));
-                if !ins.is_empty() {
-                    let dw = text_w(&painter, day, &FontId::monospace(13.0));
-                    clip.text(Pos2::new(r.left() + 7.0 + hw + dw, r.top() + 3.5), Align2::LEFT_TOP, ins, FontId::monospace(13.0), rgb(SIG_BLU));
-                }
-            }
 
             // ═════════ RTH shading (<=30m) ═════════
             let weekday_of = |e: i64| weekday(e.div_euclid(86400));
@@ -8698,6 +8695,25 @@ impl eframe::App for App {
                 let cr = Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 11.0), Vec2::new(text_w(&painter, &cd, &FontId::monospace(13.0)) + 8.0, 16.0));
                 tag_box(&painter, cr, hexc(0x040d1a, 0.9));
                 painter.text(cr.center(), Align2::CENTER_CENTER, cd, FontId::monospace(13.0), rgb(0x2ec4b6));
+            }
+
+            // ═════════ INTRADAY: the YEST badge, painted here so it sits on top of the candles and lines ═════════
+            if let Some((txt, col, bw)) = &yest_badge {
+                let r = Rect::from_min_size(Pos2::new(plot.center().x - *bw / 2.0, plot.top() + 2.0), Vec2::new(*bw, 21.0));
+                clip.rect_filled(r, 0.0, BG); // solid: nothing shows through
+                clip.rect_filled(r, 0.0, hexc(*col, 0.09));
+                clip.rect_stroke(r, 0.0, Stroke::new(1.0, rgb(*col)), egui::StrokeKind::Inside);
+                // YEST: white, the day type in its own colour
+                let (head, tail) = txt.split_at("YEST:".len());
+                clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, head, FontId::monospace(13.0), Color32::WHITE);
+                let hw = text_w(&painter, head, &FontId::monospace(13.0));
+                // FRD / FGD "inside": the INSIDE blue, same as the day labels
+                let (day, ins) = tail.split_at(tail.find("inside").unwrap_or(tail.len()));
+                clip.text(Pos2::new(r.left() + 7.0 + hw, r.top() + 3.5), Align2::LEFT_TOP, day, FontId::monospace(13.0), rgb(*col));
+                if !ins.is_empty() {
+                    let dw = text_w(&painter, day, &FontId::monospace(13.0));
+                    clip.text(Pos2::new(r.left() + 7.0 + hw + dw, r.top() + 3.5), Align2::LEFT_TOP, ins, FontId::monospace(13.0), rgb(SIG_BLU));
+                }
             }
 
             // ═════════ horizontal rays ═════════
