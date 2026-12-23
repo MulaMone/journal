@@ -2485,7 +2485,7 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
   var c=TFB_CACHE[k];if(c&&Date.now()-c.t<(k==="1K"?120000:45000)) return Promise.resolve(c.v);
   var p;
   if(k==="1K"){
-    p=rangeFetchAll().then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
+    p=(_rangeCache&&Date.now()-_rangeCache.t<120000?Promise.resolve(_rangeCache.rows):rangeFetchAll()).then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
   }else{
     var g={D:"D",W:"W","4H":"H4"}[k],key=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&dailyAlignment=18&alignmentTimezone="+encodeURIComponent("America/New_York")+(k==="W"?"&weeklyAlignment=Sunday":"");
     var cv=function(e){var cs=e&&e.data&&e.data.candles;if(!cs||cs.length<40)return null;return cs.filter(function(x){return x.complete!==false&&x.mid;}).map(function(x){return {high:+x.mid.h,low:+x.mid.l,close:+x.mid.c};});};
@@ -2495,6 +2495,7 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
   }
   return p.then(function(v){TFB_CACHE[k]={t:Date.now(),v:v};return v;});
 }
+function tfbSaved(){if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}}}
 function tfbRefresh(){
   if(TFB_ST.busy) return;TFB_ST.busy=true;
   Promise.all(TFB_TFS.map(function(k){return tfbBars(k).then(function(cs){var s=tfbStruct(cs,TFB_SW[k]);return [k,{s:s,r:tfbRsi(cs,s.bias)}];}).catch(function(e){window._dbg&&_dbg(e);return [k,{err:String((e&&e.message)||e).slice(0,40)}];});}))
@@ -2550,7 +2551,7 @@ function tfbToggle(anchor){
     el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);}); // desktop: drag by the header; phone: drag from anywhere on the panel (after a few px, so taps still press buttons); closing resets it to the symbol icon
   el.addEventListener("click",function(e){if(Date.now()<(TFB_ST.noClick||0)){e.stopPropagation();e.preventDefault();}},true); // the tap that ends a drag must not press a button
   if(typeof isMobile==="function"&&isMobile()){el.style.touchAction="none";el.style.padding="10px";} // phone: the screen is narrow, so less padding
-  if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
+  tfbSaved(); // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
     if(TFB_ST.anchor&&TFB_ST.anchor.isConnected)TFB_ST.gone=0;else if(++TFB_ST.gone>=4){tfbClose();return;} // left the NQ chart: close
@@ -5050,7 +5051,7 @@ function secFetch(force){
   }).catch(function(e){if(e&&(e.status===429||/429/.test(e.message||""))) _secBackoff=Date.now()+90000;throw e;}).then(function(v){_secInflight=null;return v;},function(e){_secInflight=null;throw e;});
 }
 function edgeSectorsPanel(embed){
-  var wrap=document.createElement("div"),dead=false,timer=0,last=_secCache.d,stale=!!last&&Date.now()-_secCache.t>=28000,failed=false,dirClose=false,dirNq=false;
+  var wrap=document.createElement("div"),dead=false,timer=0,last=_secCache.d,stale=!!last&&Date.now()-_secCache.t>=120000,failed=false,dirClose=false,dirNq=false;
   var head=document.createElement("div");
   head.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ca);";
   var ht=document.createElement("div");ht.style.cssText="font-size:13px;letter-spacing:3px;color:var(--accent);text-transform:uppercase;flex:1;min-width:0;";ht.textContent="S&P 500 Sectors vs SPY";
@@ -5186,7 +5187,7 @@ function edgeSectorsPanel(embed){
       },nextMs());
     });
   }
-  paint();if(last)setTimeout(function(){if(!dead&&stale&&!failed)paint();},0);load(false); // repaint once attached so the direction banner fills from saved quotes
+  paint();if(last)setTimeout(function(){if(!dead&&!failed)paint();},0);load(false); // repaint once attached so the direction banner fills from saved quotes
   return wrap;
 }
 // ─── S&P 500 HEATMAP (TradingView free widget, ~15 min delayed for non-subscribers) ───
@@ -5289,7 +5290,11 @@ function hmOwn(host,hpx,nt){
     hmFetch(false).then(function(j){if(j!==data){data=j;tiles=[];paint();}}).catch(function(__e){window._dbg&&_dbg(__e);if(data)data.live=0;nt.textContent="Refresh failed: showing the last data. Retrying.";});
   }
   var iv=setInterval(function(){if(dead||!host.isConnected){dead=true;clearInterval(iv);return;}tick();},60000);
-  return hmFetch(true).then(function(j){data=j;tiles=[];paint();});
+  if(_hmCache.d){data=_hmCache.d;paint();} // already fetched in the background (edgeWarm): paint it now, the fetch below refreshes it
+  return hmFetch(true).then(function(j){data=j;tiles=[];paint();}).catch(function(e){
+    if(!data) throw e;
+    window._dbg&&_dbg(e);nt.textContent="Refresh failed: showing the last data. Retrying.";
+  });
 }
 function edgeHeatmapPanel(embed){
   var wrap=document.createElement("div");
@@ -14307,13 +14312,13 @@ function chartTab(){
   var dailyAlign=FUTURES_ALIGN_SYMS.indexOf(sym)>-1?18:17;
   // HTF FVG candles: fetched in parallel with the chart (not after it) and kept in memory, so a rebuild (timeframe switch, chip click) paints at once and only catches up.
   var htfP=null,htfLoad=null,htfGR=null,htfKey="",htfStore=(window._htfStore=window._htfStore||{});
-  var htfUrl=function(n,fromU){return OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+htfGR+"&price=M"+(fromU?"&from="+encodeURIComponent(new Date(fromU*1000).toISOString()):"")+"&count="+n+"&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York");};
+  var htfUrl=function(n,fromU,gr){return OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+(gr||htfGR)+"&price=M"+(fromU?"&from="+encodeURIComponent(new Date(fromU*1000).toISOString()):"")+"&count="+n+"&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York");};
   if(htfOn){
-    htfGR={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[htfTf];htfKey=oandaInst+"|"+htfGR+"|"+dailyAlign;
-    htfLoad=function(){ // resolves {bars,cached} or null on failure
-      var st=htfStore[htfKey];
-      if(st&&Date.now()-st.at<3600000) return Promise.resolve({bars:st.bars.slice(),cached:true});
-      return chartFetchJson(htfUrl({"1H":1500,"4H":1000,"8H":700,"D":500}[htfTf])).then(function(d){
+    var htfGet=function(k,bg){ // k = 1H / 4H / 8H / D. Resolves {bars,cached} or null on failure; one request per timeframe at a time
+      var gr={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[k],key=oandaInst+"|"+gr+"|"+dailyAlign,st=htfStore[key],bz=(window._htfBusy=window._htfBusy||{});
+      if(st&&Date.now()-st.at<43200000) return Promise.resolve({bars:st.bars.slice(),cached:true}); // patch() catches these up right after they paint
+      if(bz[key]) return bz[key].then(function(r){return r&&{bars:r.bars.slice(),cached:r.cached};});
+      return bz[key]=chartFetchJson(htfUrl({"1H":1500,"4H":1000,"8H":700,"D":500}[k],0,gr)+(bg&&sym==="BTC"?"&bg=1":"")).then(function(d){
         var out=[];
         ((d&&d.candles)||[]).forEach(function(c){
           if(!c.mid) return;
@@ -14321,10 +14326,12 @@ function chartTab(){
           if(!out.length||t>out[out.length-1].t) out.push({t:t,u:u,h:parseFloat(c.mid.h),l:parseFloat(c.mid.l),done:c.complete!==false});
         });
         if(out.length<3) return null;
-        htfStore[htfKey]={bars:out,at:Date.now()};
+        htfStore[key]={bars:out,at:Date.now()};
         return {bars:out.slice(),cached:false};
-      }).catch(function(e){_dbg(e);return null;});
+      }).catch(function(e){_dbg(e);return null;}).then(function(r){delete bz[key];return r;});
     };
+    htfGR={"1H":"H1","4H":"H4","8H":"H8","D":"D"}[htfTf];htfKey=oandaInst+"|"+htfGR+"|"+dailyAlign;
+    htfLoad=function(){return htfGet(htfTf);};
     if(showHtf) htfP=htfLoad();
   }
   var url=OANDA_ENV_BASE+"/v3/instruments/"+oandaInst+"/candles?granularity="+gran+"&price=M&dailyAlignment="+dailyAlign+"&alignmentTimezone="+encodeURIComponent("America/New_York")+(tf==="1w"?"&weeklyAlignment=Sunday":"");
@@ -14939,7 +14946,7 @@ function chartTab(){
       // The Wednesday that is still being traded is NOT shaded until its session closes (it keeps its plain day label).
       var wedBands=[],liveWedT0=null;
       // FRD / FGD / INSIDE day labels (30m and lower, INTRADAY on or off) and the "YEST:" badge (INTRADAY only, 2m to 1h). Filled in later, once the shared daily candles are in.
-      var sigLabels=[],yestBadge=null;
+      var sigLabels=[],yestBadge=null,yestPos=null; // yestPos: where the badge goes, worked out in the background pass, painted by its own primitive on top of the candles
       if(tf==="30m"){
         var lastWk=null,curW=null,nowDk=Math.floor(dayT(candles[candles.length-1])/86400);
         candles.forEach(function(c){
@@ -15028,6 +15035,7 @@ function chartTab(){
                 drawBackground:function(target){
                   target.useMediaCoordinateSpace(function(scope){
                     var ctx=scope.context,paneW=scope.mediaSize.width,paneH=scope.mediaSize.height;
+                    yestPos=null;
                     var vis=[];
                     if(lnOn) lateLines();
                     sessionMarks.forEach(function(m){
@@ -15143,17 +15151,7 @@ function chartTab(){
                         if(w2){ctx.font="11px 'Courier New',monospace";ctx.fillStyle=s.l2.col;ctx.fillText(s.l2.txt,lx,2+(sn+1)*12+2);}
                       });
                     }
-                    // Intraday: boxed badge top-left telling what YESTERDAY was (FRD / FGD / INSIDE)
-                    if(yestBadge){
-                      ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";
-                      ctx.globalAlpha=1;
-                      ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(badgeX,badgeY,badgeW,21);
-                      ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(badgeX+0.5,badgeY+0.5,badgeW-1,20);
-                      ctx.fillStyle="#ffffff";ctx.fillText("YEST:",badgeX+7,badgeY+4); // YEST: white, the day type in its own color
-                      var ybT=yestBadge.text.slice(5),ybI=ybT.indexOf("inside"),ybH=ybI<0?ybT:ybT.slice(0,ybI),ybX=badgeX+7+ctx.measureText("YEST:").width;
-                      ctx.fillStyle=yestBadge.col;ctx.fillText(ybH,ybX,badgeY+4);
-                      if(ybI>=0){ctx.fillStyle="#8ab4ff";ctx.fillText("inside",ybX+ctx.measureText(ybH).width,badgeY+4);} // FRD / FGD "inside": the INSIDE blue, same as the day labels
-                    }
+                    if(yestBadge) yestPos=[badgeX,badgeY,badgeW];
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
                       dayLabels.forEach(function(d){
@@ -15173,6 +15171,23 @@ function chartTab(){
         }
       };
       series.attachPrimitive(sessionPrimitive);
+      // Intraday: boxed badge telling what YESTERDAY was (FRD / FGD / INSIDE). Solid, and painted over the candles so nothing shows through it.
+      series.attachPrimitive({updateAllViews:function(){},paneViews:function(){return [{zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
+        if(!yestBadge||!yestPos) return;
+        target.useMediaCoordinateSpace(function(scope){
+          var ctx=scope.context,x=yestPos[0],y=yestPos[1],w=yestPos[2];
+          ctx.save();
+          ctx.font="bold 13px 'Courier New',monospace";ctx.textBaseline="top";ctx.textAlign="left";ctx.globalAlpha=1;
+          ctx.fillStyle="#040d1a";ctx.fillRect(x,y,w,21); // the chart background, so the box is solid
+          ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(x,y,w,21);
+          ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(x+0.5,y+0.5,w-1,20);
+          ctx.fillStyle="#ffffff";ctx.fillText("YEST:",x+7,y+4); // YEST: white, the day type in its own color
+          var t=yestBadge.text.slice(5),i=t.indexOf("inside"),hd=i<0?t:t.slice(0,i),tx=x+7+ctx.measureText("YEST:").width;
+          ctx.fillStyle=yestBadge.col;ctx.fillText(hd,tx,y+4);
+          if(i>=0){ctx.fillStyle="#8ab4ff";ctx.fillText("inside",tx+ctx.measureText(hd).width,y+4);} // FRD / FGD "inside": the INSIDE blue, same as the day labels
+          ctx.restore();
+        });
+      }};}}];}});
 
       // ── First candle of every 4H / 8H bar (1h and lower): corner brackets round the whole candle, wicks included. Grey = a new 4H, lime = a new 8H (which is a 4H start too, only the lime ones are drawn).
       // NQ / futures: 4H = 18:00, 22:00, 02:00, 06:00, 10:00, 14:00 ET, 8H = 18:00, 02:00, 10:00 (forex: from 17:00, BTC: 00:00 UTC), the same buckets as the 4h / 8h charts.
@@ -15634,6 +15649,14 @@ function chartTab(){
           });
         };
         if(showHtf) htfEnsure();
+        // Have all four HTF timeframes ready before the HTF button or a chip is pressed, one at a time.
+        setTimeout(function(){
+          var p=Promise.resolve();
+          ["4H","1H","8H","D"].forEach(function(k){p=p.then(function(){
+            if(myLoadToken!==_chartLoadToken||State.tab!=="chart"||document.hidden) return;
+            return htfGet(k,true);
+          });});
+        },1500);
       })();
 
       // ── Trade entry markers ────────────────────────────────
@@ -25643,6 +25666,34 @@ setTimeout(function(){
     tfs.forEach(function(t){p=p.then(function(){return chartPrefetchView(sy,t);});});
   });
 },3500);
+// Have the click-to-open panels ready before they are opened. Main window only, and never while it is hidden.
+// Sectors, VIX and VXN: a few seconds after launch, then every 2 min in market hours. Heat map: every 5 min. One last pull after the close.
+// Finnhub allows 60 calls a minute and sectors / heat map cost 16 each, so do not shorten these. An open sectors popup refreshes itself (30 s).
+// Currency Strength and TF Bias: once after launch (the panels refresh themselves while open).
+(function edgeWarm(){
+  if(window._edgeDetached) return;
+  var sec={t:0,live:false},hm={t:0,live:false},fx=false,tfb=false,t0=Date.now();
+  function mkt(){var c=edgeEtClock();return c.d>=1&&c.d<=5&&c.m>=565&&c.m<=965;}
+  function err(e){if(mkt()) _dbg(e);}
+  function due(o,live,every){
+    if(o.t&&!(live?Date.now()-o.t>=every:o.live)) return false;
+    o.t=Date.now();o.live=live;return true;
+  }
+  function tick(){
+    if(document.hidden||navigator.onLine===false||(navigator.connection&&navigator.connection.saveData)) return;
+    var live=mkt();
+    if(due(sec,live,120000)){
+      if(!document.getElementById("sec-pop")) secFetch(false).catch(err);
+      window.edgeVixGet(false).catch(err);vxnGet().catch(err);
+    }
+    if(due(hm,live,300000)) hmFetch(false).catch(err);
+    if(Date.now()-t0<8000||!fxTok()) return; // after the chart preload has started, and once the OANDA token has synced
+    if(!fx){fx=true;fxLoad(false).catch(_dbg);fxLoadTnx().then(function(t){if(t){_fxTnx=t;fxSave();}});}
+    if(!tfb){tfb=true;tfbSaved();tfbRefresh();}
+  }
+  setTimeout(tick,4000);setTimeout(tick,9000);setInterval(tick,15000);
+  document.addEventListener("visibilitychange",function(){if(!document.hidden) setTimeout(tick,500);});
+})();
 
 
 </script>
