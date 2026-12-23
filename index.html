@@ -6381,10 +6381,13 @@ function _ntPickSync(){
     return r.json();
   }).then(function(rows){
     if(!Array.isArray(rows)) throw new Error("bad NinjaTrader picks read"); // never write over the cloud copy after a failed read
-    var cs=(rows.length&&rows[0].settings)||{},out={chip:cs.chip||"",chipAt:cs.chipAt||0,panel:cs.panel||null},push=false;
+    var cs=(rows.length&&rows[0].settings)||{},out={chip:cs.chip||"",chipAt:cs.chipAt||0,panel:cs.panel||null,pnl:cs.pnl||"1",pnlAt:cs.pnlAt||0},push=false;
     var chip=localStorage.getItem("edge_nt_acct")||"",at=Number(localStorage.getItem("edge_nt_acct_at"))||(chip?1:0);
     if(out.chipAt>at){localStorage.setItem("edge_nt_acct",out.chip);localStorage.setItem("edge_nt_acct_at",String(out.chipAt));renderAcctChip();}
     else if(at>out.chipAt){out.chip=chip;out.chipAt=at;push=true;}
+    var pAt=Number(localStorage.getItem("edge_nt_pnl_at"))||0; // the live P&L switch
+    if(out.pnlAt>pAt){localStorage.setItem("edge_nt_pnl",out.pnl);localStorage.setItem("edge_nt_pnl_at",String(out.pnlAt));renderAcctChip();_ntPnlTick();}
+    else if(pAt>out.pnlAt){out.pnl=_ntPnlOn()?"1":"0";out.pnlAt=pAt;push=true;}
     var tp=window.edgeTradePicks,mine=tp&&tp.get(),theirs=out.panel;
     if(tp){
       if(theirs&&theirs.ts>mine.ts) tp.set(theirs);
@@ -6396,6 +6399,72 @@ function _ntPickSync(){
 setTimeout(_ntPickSync,5000);
 setInterval(function(){if(!document.hidden) _ntPickSync();},15000);
 document.addEventListener("visibilitychange",function(){if(!document.hidden) _ntPickSync();});
+// ── Live P&L in the account chip while a trade is open (switch: last row of the chip's menu, starts ON). Same math as the chart's LONG / SHORT label:
+// (last futures price - average entry) x direction x dollars per point x contracts, before commissions. Follows the account that is in the trade: the picked one if it is in, else the first that is.
+// Positions come from EdgeFeed /orders for NQ, the chart's symbol, and any symbol already seen in a trade. Prices come from /pstream (one stream per page, shared with the chart), or the newest bar when no tick came for 3 s.
+var _ntPos={},_ntPx={},_ntPosFail={},_ntPnlBusy=false,_ntPnlAgain=false,_ntPnlRaf=0,_ntPsErr=0;
+function _ntPnlOn(){try{return localStorage.getItem("edge_nt_pnl")!=="0";}catch(e){window._dbg&&_dbg(e);return true;}}
+function _ntPnlSyms(){return Object.keys(_ntPos).filter(function(s){return _ntPos[s].length;});}
+function _ntPnlCur(){ // {key,name,label,usd} of the trade to show, or null (flat, switched off, or no price yet)
+  if(!_ntPnlOn()) return null;
+  var by={},ks=[];
+  _ntPnlSyms().forEach(function(s){_ntPos[s].forEach(function(q){var k=String(q[0]).trim().toLowerCase();if(!by[k]){by[k]=[];ks.push(k);}by[k].push({s:s,q:q});});});
+  if(!ks.length) return null;
+  var sel=_ntSel(),k=by[sel]?sel:ks[0],usd=0,ok=true,l=by[k];
+  l.forEach(function(r){var p=_ntPx[r.s],q=r.q;if(!p){ok=false;return;}usd+=(p.p-q[3])*q[1]*q[4]*q[2];});
+  if(!ok||!isFinite(usd)) return null;
+  return {key:k,name:_ntName[k]||String(l[0].q[0]),label:l.length>1?l.length+" TRADES":(l[0].q[1]>0?"LONG ":"SHORT ")+l[0].q[2],usd:Math.round(usd*100)/100};
+}
+function _ntPnlTxt(v){return (v<0?"-":"+")+_acctFmt(Math.abs(v));}
+function _ntPnlPaint(){ // every tick: only the number changes; the chip is rebuilt just when a trade opens, closes or changes size
+  if(_ntPnlRaf) return;
+  _ntPnlRaf=requestAnimationFrame(function(){
+    _ntPnlRaf=0;
+    var el=document.getElementById("topbar-acct"),c=el&&el.querySelector(".ac-chip");if(!c) return;
+    var cur=_ntPnlCur(),sig=cur?cur.key+"|"+cur.label:"";
+    if((c.getAttribute("data-pl")||"")!==sig){renderAcctChip();return;}
+    if(!cur) return;
+    var b=c.querySelector("b"),tx=_ntPnlTxt(cur.usd),old=b.textContent;if(tx===old) return;
+    b.textContent=tx;b.style.color=c.style.borderLeftColor=cur.usd<0?"var(--red)":"var(--green)";
+    if(tx.length!==old.length) positionAcctChip();
+  });
+}
+function _ntPxMsg(d){var s=String(d).split("|"),p=parseFloat(s[2]);if(!(p>0)) return;_ntPx[s[1]]={p:p,t:Date.now()};if(_ntPos[s[1]]&&_ntPos[s[1]].length) _ntPnlPaint();}
+function _ntPxOpen(){ // the page's one live price stream: feeds the chart's order labels and this chip (browsers allow only ~6 connections to this address)
+  if(window._edgePs) return;
+  var e3=new EventSource("http://127.0.0.1:7881/pstream");window._edgePs=e3;
+  e3.onmessage=function(ev){if(!ev.data) return;var g=window._edgeOnPx;if(g) g(ev.data);_ntPxMsg(ev.data);};
+  e3.onerror=function(){_ntPsErr=Date.now();try{e3.close();}catch(x){window._dbg&&_dbg(x);}if(window._edgePs===e3) window._edgePs=null;setTimeout(function(){if((window._edgeOnPx||_ntPxNeed())&&!window._edgePs) _ntPxOpen();},5000);};
+}
+function _ntPxNeed(){return _ntPnlOn()&&Object.keys(_ntBal).length>0&&_ntPnlSyms().length>0;}
+function _ntPxCheck(){
+  if(_ntPxNeed()){if(!window._edgePs&&Date.now()-_ntPsErr>5000) _ntPxOpen();}
+  else if(window._edgePs&&!window._edgeOnPx){try{window._edgePs.close();}catch(e){window._dbg&&_dbg(e);}window._edgePs=null;} // flat and no chart using it
+}
+function _ntPnlTick(){
+  if(isMobile()||window._edgeDetached) return;
+  if(!_ntPnlOn()||!Object.keys(_ntBal).length){_ntPos={};_ntPxCheck();_ntPnlPaint();return;}
+  if(document.hidden) return;
+  if(_ntPnlBusy){_ntPnlAgain=true;return;}
+  _ntPnlBusy=true;
+  var now=Math.floor(Date.now()/1000),ac=new AbortController(),tmo=setTimeout(function(){ac.abort();},2500),syms=_ntPnlSyms();
+  ["NQ",State.chart_symbol].forEach(function(s){if(["NQ","ES","CL","GC","NG"].indexOf(s)>=0&&syms.indexOf(s)<0) syms.push(s);});
+  Promise.all(syms.map(function(s){
+    return fetch("http://127.0.0.1:7881/orders?sym="+s+"&from="+(now-259200)+"&to="+(now+120),{signal:ac.signal}).then(function(r){if(!r.ok) throw new Error("o");return r.json();}).then(function(j){
+      _ntPosFail[s]=0;_ntPos[s]=((j&&j.pos)||[]).filter(function(q){return q[2]>0;});
+      if(!_ntPos[s].length||(_ntPx[s]&&Date.now()-_ntPx[s].t<3000)) return;
+      return fetch("http://127.0.0.1:7881/bars?sym="+s+"&n=1",{signal:ac.signal}).then(function(r){if(!r.ok){var x=new Error("b");x._edgeLogged=r.status===404;throw x;}return r.json();}).then(function(b){
+        var k=b&&b.bars&&b.bars[0];if(k&&k[4]>0&&!(_ntPx[s]&&Date.now()-_ntPx[s].t<3000)) _ntPx[s]={p:k[4],t:0}; // t 0: a live tick always replaces it
+      }).catch(function(e){window._dbg&&_dbg(e);});
+    }).catch(function(e){window._dbg&&_dbg(e);if((_ntPosFail[s]=(_ntPosFail[s]||0)+1)>=3) _ntPos[s]=[];});
+  })).then(function(){
+    clearTimeout(tmo);_ntPnlBusy=false;
+    _ntPxCheck();_ntPnlPaint();
+    if(_ntPnlAgain){_ntPnlAgain=false;setTimeout(_ntPnlTick,0);}
+  });
+}
+setInterval(_ntPnlTick,2000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden) _ntPnlTick();});
 function renderAcctChip(){
   var el=document.getElementById("topbar-acct");if(!el) return;
   if(el.querySelector(".ac-menu")) return; // dropdown open: don't rebuild it under the cursor
@@ -6403,7 +6472,9 @@ function renderAcctChip(){
   if(isMobile()||!names.length){el.style.display="none";el.innerHTML="";return;}
   var sel=_ntSel();
   el.style.display="block";
-  el.innerHTML='<div class="ac-chip" title="Switch NinjaTrader account"><small>'+_acctEsc(_ntName[sel]||sel)+' \u25BE</small><b>'+_acctFmt(_ntBal[sel])+'</b></div>';
+  var pl=_ntPnlCur(),plc=pl?(pl.usd<0?"var(--red)":"var(--green)"):"";
+  if(pl) el.innerHTML='<div class="ac-chip" data-pl="'+_acctEsc(pl.key+"|"+pl.label).replace(/"/g,"&quot;")+'" style="border-left-color:'+plc+'" title="Switch NinjaTrader account"><small>'+_acctEsc(pl.name)+'<span class="ac-tr"> \u00B7 '+pl.label+'</span> \u25BE</small><b style="color:'+plc+'">'+_ntPnlTxt(pl.usd)+'</b></div>';
+  else el.innerHTML='<div class="ac-chip" title="Switch NinjaTrader account"><small>'+_acctEsc(_ntName[sel]||sel)+' \u25BE</small><b>'+_acctFmt(_ntBal[sel])+'</b></div>';
   positionAcctChip();
   el.querySelector(".ac-chip").onclick=function(e){
     e.stopPropagation();
@@ -6416,6 +6487,10 @@ function renderAcctChip(){
       r.onclick=function(ev){ev.stopPropagation();try{localStorage.setItem("edge_nt_acct",k);localStorage.setItem("edge_nt_acct_at",String(Date.now()));}catch(x){window._dbg&&_dbg(x);}m.remove();renderAcctChip();_ntPickSoon();};
       m.appendChild(r);
     });
+    var on=_ntPnlOn(),w=document.createElement("div");w.className="ac-row";
+    w.innerHTML='LIVE P&amp;L IN A TRADE<span style="font-weight:700;color:var(--'+(on?"green":"text3")+')">'+(on?"ON":"OFF")+'</span>';
+    w.onclick=function(ev){ev.stopPropagation();try{localStorage.setItem("edge_nt_pnl",on?"0":"1");localStorage.setItem("edge_nt_pnl_at",String(Date.now()));}catch(x){window._dbg&&_dbg(x);}m.remove();renderAcctChip();_ntPnlTick();_ntPickSoon();};
+    m.appendChild(w);
     el.appendChild(m);
   };
 }
@@ -6428,6 +6503,7 @@ function positionAcctChip(){
   // narrow window: if the chip would run into the logo / NT badges on the left, hide it rather than overlap
   var left=0;
   document.querySelectorAll("#topbar-left > *").forEach(function(n){if(n.offsetWidth>0){var r=n.getBoundingClientRect();if(r.right>left) left=r.right;}});
+  var tr=el.querySelector(".ac-tr");if(tr){tr.style.display="";if(el.getBoundingClientRect().left<left+10) tr.style.display="none";} // live P&L: drop "LONG 2" first
   if(el.getBoundingClientRect().left<left+10) el.style.visibility="hidden";
 }
 document.addEventListener("click",function(){var m=document.querySelector("#topbar-acct .ac-menu");if(m)m.remove();});
@@ -11869,14 +11945,10 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
             try{
               window._edgeOnMsg=onMsg;window._edgeOnPx=onPx;
               // live price on its own stream (EdgeFeed /pstream): the open-trade PnL follows every tick instead of the 2 s poll
-              if(!window._edgePs) (function openPx(){
-                var e3=new EventSource("http://127.0.0.1:7881/pstream");window._edgePs=e3;
-                e3.onmessage=function(ev){var g=window._edgeOnPx;if(g&&ev.data) g(ev.data);};
-                e3.onerror=function(){try{e3.close();}catch(x){window._dbg&&_dbg(x);}if(window._edgePs===e3) window._edgePs=null;setTimeout(function(){if(window._edgeOnPx&&!window._edgePs) openPx();},5000);};
-              })();
+              _ntPxOpen(); // shared with the account chip's live P&L
               if(!window._edgeEs) (function open(){
                 var e2=new EventSource("http://127.0.0.1:7881/stream");window._edgeEs=e2;
-                e2.onmessage=function(){var f=window._edgeOnMsg;if(f) f();};
+                e2.onmessage=function(){var f=window._edgeOnMsg;if(f) f();_ntPnlTick();};
                 e2.onerror=function(){try{e2.close();}catch(x){window._dbg&&_dbg(x);}if(window._edgeEs===e2) window._edgeEs=null;setTimeout(function(){if(window._edgeOnMsg&&!window._edgeEs) open();},5000);};
               })();
             }catch(e){window._dbg&&_dbg(e);}
