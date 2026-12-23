@@ -7993,6 +7993,12 @@ impl eframe::App for App {
                         clip.rect_filled(rect_px(l, v0, l + lw, v1), 0.0, col);
                         clip.rect_filled(rect_px(r - lw, v0, r, v1), 0.0, col);
                     }
+                    // the OPEN side of the body in the same colour (bottom of a green candle, top of a red one): 2px, never past the body
+                    let top = (y_of(c.o.max(c.c)) * ppp).round() as i32;
+                    let bot = ((y_of(c.o.min(c.c)) * ppp).round() as i32).max(top + 1);
+                    let eh = ((2.0 * ppp).round() as i32).clamp(1, bot - top);
+                    let (e0, e1) = if c.c >= c.o { (bot - eh, bot) } else { (top, top + eh) };
+                    clip.rect_filled(rect_px(cx - bw / 2, e0, cx - bw / 2 + bw, e1), 0.0, col);
                 }
             }
 
