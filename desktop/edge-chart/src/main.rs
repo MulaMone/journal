@@ -7133,7 +7133,13 @@ impl eframe::App for App {
                 let (head, tail) = txt.split_at("YEST:".len());
                 clip.text(Pos2::new(r.left() + 7.0, r.top() + 3.5), Align2::LEFT_TOP, head, FontId::monospace(13.0), Color32::WHITE);
                 let hw = text_w(&painter, head, &FontId::monospace(13.0));
-                clip.text(Pos2::new(r.left() + 7.0 + hw, r.top() + 3.5), Align2::LEFT_TOP, tail, FontId::monospace(13.0), rgb(*col));
+                // FRD / FGD "inside": the INSIDE blue, same as the day labels
+                let (day, ins) = tail.split_at(tail.find("inside").unwrap_or(tail.len()));
+                clip.text(Pos2::new(r.left() + 7.0 + hw, r.top() + 3.5), Align2::LEFT_TOP, day, FontId::monospace(13.0), rgb(*col));
+                if !ins.is_empty() {
+                    let dw = text_w(&painter, day, &FontId::monospace(13.0));
+                    clip.text(Pos2::new(r.left() + 7.0 + hw + dw, r.top() + 3.5), Align2::LEFT_TOP, ins, FontId::monospace(13.0), rgb(SIG_BLU));
+                }
             }
 
             // ═════════ RTH shading (<=30m) ═════════

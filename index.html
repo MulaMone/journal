@@ -15150,7 +15150,9 @@ function chartTab(){
                       ctx.fillStyle=yestBadge.col+"18";ctx.fillRect(badgeX,badgeY,badgeW,21);
                       ctx.strokeStyle=yestBadge.col;ctx.lineWidth=1;ctx.strokeRect(badgeX+0.5,badgeY+0.5,badgeW-1,20);
                       ctx.fillStyle="#ffffff";ctx.fillText("YEST:",badgeX+7,badgeY+4); // YEST: white, the day type in its own color
-                      ctx.fillStyle=yestBadge.col;ctx.fillText(yestBadge.text.slice(5),badgeX+7+ctx.measureText("YEST:").width,badgeY+4);
+                      var ybT=yestBadge.text.slice(5),ybI=ybT.indexOf("inside"),ybH=ybI<0?ybT:ybT.slice(0,ybI),ybX=badgeX+7+ctx.measureText("YEST:").width;
+                      ctx.fillStyle=yestBadge.col;ctx.fillText(ybH,ybX,badgeY+4);
+                      if(ybI>=0){ctx.fillStyle="#8ab4ff";ctx.fillText("inside",ybX+ctx.measureText(ybH).width,badgeY+4);} // FRD / FGD "inside": the INSIDE blue, same as the day labels
                     }
                     if(dayLabels.length){
                       ctx.font="9px 'Courier New',monospace";ctx.textBaseline="bottom";ctx.fillStyle="#ffb020";ctx.globalAlpha=0.85;
