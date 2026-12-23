@@ -5990,10 +5990,14 @@ function renderTabs(){
   });
   el.appendChild(tabsWrap);
   var clkWrap=div();clkWrap.id="tab-clock";
-  clkWrap.style.cssText="font-family:monospace;padding:0 16px;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;white-space:nowrap;flex-shrink:0;gap:2px;background:var(--bg3);";
+  clkWrap.style.cssText="font-family:monospace;padding:0 16px;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;white-space:nowrap;flex-shrink:0;gap:2px;background:var(--bg3);position:relative;";
   var clkTime=div();clkTime.id="clk-time";clkTime.style.cssText="font-size:15px;font-weight:700;color:#ffffff;letter-spacing:2px;";
   var clkCd=div();clkCd.id="clk-countdown";clkCd.style.cssText="font-size:11px;font-weight:700;color:#ff4444;letter-spacing:1px;";
-  clkWrap.appendChild(clkTime);clkWrap.appendChild(clkCd);
+  clkTime.innerHTML='<span></span><span></span><span></span>'; // hour | minutes | seconds: only the minutes change colour
+  // 30-minute bar: full at :00 and :30, drains to the left over the 30 minutes
+  var clkBar=div();clkBar.style.cssText="position:absolute;left:16px;right:16px;bottom:0;height:3px;pointer-events:none;";
+  var clkFill=div();clkFill.id="clk-bar30";clkFill.style.cssText="height:3px;width:0;background:var(--amber);";clkBar.appendChild(clkFill);
+  clkWrap.appendChild(clkTime);clkWrap.appendChild(clkCd);clkWrap.appendChild(clkBar);
   var sess=span();sess.id="clk-sess";
   sess.style.cssText="display:none;align-self:center;align-items:center;gap:6px;flex-shrink:0;margin-left:8px;border:1px solid;border-radius:3px;padding:2px 8px;font-size:11px;font-weight:700;letter-spacing:1px;white-space:nowrap;";
   el.appendChild(sess);
@@ -6252,7 +6256,11 @@ function startClock(){
     var hh=en.h,mm=en.mi,ss2=en.s; // header clock always shows New York time
     var ampm=hh>=12?"PM":"AM";
     var hh12=hh%12||12;
-    tEl.textContent=(hh12<10?"0":"")+hh12+":"+(mm<10?"0":"")+mm+":"+(ss2<10?"0":"")+ss2+" "+ampm;
+    var tp=tEl.children,in30=(mm%30)*60+ss2; // seconds since the last :00 / :30
+    tp[0].textContent=(hh12<10?"0":"")+hh12+":";
+    tp[1].textContent=(mm<10?"0":"")+mm;tp[1].style.color=in30<600?"var(--amber)":""; // amber for the first 10 minutes
+    tp[2].textContent=":"+(ss2<10?"0":"")+ss2+" "+ampm;
+    var b30=document.getElementById("clk-bar30");if(b30) b30.style.width=((1800-in30)/18).toFixed(2)+"%";
 
     // Get ET time for market countdown
     var etStr=new Date().toLocaleString("en-US",{timeZone:"America/New_York",hour12:false,hour:"2-digit",minute:"2-digit",second:"2-digit"});
