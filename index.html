@@ -6624,7 +6624,7 @@ var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#99282
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP","V"],["Zoom in / out","+ / −"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP","V"],["Numbers (#)","N"],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -13420,7 +13420,7 @@ function rangeChartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){zb.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(zb);
     (function(){ // "#": show / hide the round-number lines (same setting as the other NQ charts), next to the zoom buttons where ROLL sits elsewhere
-      var nb=h("button",{className:"btn num-btn"});nb.textContent="#";
+      var nb=h("button",{className:"btn num-btn"});nb.textContent="#";nb.dataset.ck="n";
       nb.style.cssText="position:absolute;left:"+(8+sz+6)+"px;bottom:34px;z-index:6;width:"+sz+"px;height:"+sz+"px;padding:0;font-size:"+(isMobile()?16:14)+"px;font-weight:700;line-height:1;background:#040d1acc;touch-action:manipulation;";
       function st(){nb.style.borderColor=hideNums?"var(--border2)":"var(--accent)";nb.style.color=hideNums?"var(--text3)":"var(--accent)";nb.title=hideNums?"Show round numbers":"Hide round numbers";}
       st();
@@ -13975,7 +13975,7 @@ function chartTab(){
       numBtn.style.cssText="display:flex;align-items:center;justify-content:center;padding:6px 12px;font-weight:700;"+(hideNums?"border-color:var(--border);color:var(--text3);":"border-color:var(--accent);color:var(--accent);");
       numBtn.title=hideNums?"Show round numbers":"Hide round numbers";
     };
-    numBtn.textContent="#";styleNumBtn();
+    numBtn.textContent="#";numBtn.dataset.ck="n";styleNumBtn();
     numBtn.addEventListener("click",function(){
       hideNums=!hideNums;State.chart_hide_nums=hideNums;styleNumBtn();
       if(applyNumVisibility)applyNumVisibility();
@@ -26050,10 +26050,10 @@ window.addEventListener("keydown",function(e){
   }
 },true);
 }catch(err){window._dbg&&_dbg(err);}})();
-// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, V the MA or VWAP button (never both on one chart), + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
+// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, V the MA or VWAP button (never both on one chart), N the # button (round numbers), + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
 // without that button ignores the key. Plain press only: Alt+R / Alt+F (reverse, flatten) and Ctrl keys never get here.
 (function(){try{
-var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v"};
+var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v",KeyN:"n"};
 window.addEventListener("keydown",function(e){
   if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||State.tab!=="chart") return;
   var k=(e.key==="+"||e.key==="=")?"+":e.key==="-"?"-":(e.shiftKey||e.repeat)?"":/^[3-9]$/.test(e.key)?e.key:LET[e.code]; // a held + or - keeps zooming

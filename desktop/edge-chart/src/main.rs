@@ -5221,7 +5221,7 @@ struct App {
     vdrag: f32,
     fling: f32,                 // pan momentum, bars per second
     zoom_t: Option<(f32, f32)>, // eased wheel zoom: (target spacing, anchor x)
-    hk: Option<char>, // chart key pressed this frame: i d w f p o v, 3 to 8 = timeframes (it presses that button), + - zoom
+    hk: Option<char>, // chart key pressed this frame: i d w f p o v n, 3 to 8 = timeframes (it presses that button), + - zoom
     xh_last: Option<Pos2>,      // last crosshair position, kept while it fades out
     xh_off: bool,               // a click on the chart hides / shows the crosshair lines (like the web chart)
     show_wk_d: bool,            // D: a vertical line at the start of each week (off by default)
@@ -6124,7 +6124,7 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
-        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, V the MA or VWAP button (never both on one chart), + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, V the MA or VWAP button (never both on one chart), N the # button (round numbers), + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
         self.hk = None;
         if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.hk = ctx.input(|i| {
@@ -6146,6 +6146,7 @@ impl eframe::App for App {
                         egui::Key::P => Some('p'),
                         egui::Key::O => Some('o'),
                         egui::Key::V => Some('v'),
+                        egui::Key::N => Some('n'),
                         _ => None,
                     },
                     _ => None,
@@ -6469,7 +6470,7 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
+                if (self.sym == "NQ" || self.sym == "BTC") && (ui.selectable_label(!self.hide_nums, "#").clicked() || self.hk == Some('n')) {
                     self.hide_nums = !self.hide_nums;
                 }
                 if TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up {
