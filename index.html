@@ -4275,6 +4275,47 @@ function raySetList(sym,list){
   rayCloudSoon();
 }
 function rayTomb(id){var d=ls("chart_rays_del",[]);if(!Array.isArray(d))d=[];d.push(id);try{localStorage.setItem("edge_chart_rays_del",JSON.stringify(d.slice(-300)));}catch(e){_dbg(e);}}
+// ── Undo for rays (Ctrl+Z, and the UNDO pop-up after a delete): moves (drag, arrow keys, typed price) and deletes made in this window, newest first, until reload. Not saved or synced;
+// the undo itself syncs like any edit. A deleted id stays deleted on every device (its tombstone), so a ray that comes back gets a new id.
+var _rayUndo=[],_rayStepN=0;
+function rayPos(r){return {t:r.t,p:r.p,c:r.c,g:r.g,gt:r.gt};}
+function raySamePos(a,b){var ac=typeof a.c==="number",bc=typeof b.c==="number";return a.t===b.t&&ac===bc&&Math.abs(ac?a.c-b.c:a.p-b.p)<1e-6;}
+function rayStep(s){s.n=++_rayStepN;_rayUndo.push(s);if(_rayUndo.length>50)_rayUndo.shift();return s;}
+function rayMoved(sym,r,was,key){ // was = rayPos() before the move. key: arrow taps close together count as one move
+  if(raySamePos(r,was)) return;
+  var L=_rayUndo[_rayUndo.length-1],now=Date.now();
+  if(key&&L&&L.key&&L.sym===sym&&L.id===r.id&&now-L.at<1500&&raySamePos(L.to,was)){L.to=rayPos(r);L.at=now;return;}
+  rayStep({sym:sym,id:r.id,was:was,to:rayPos(r),key:!!key,at:now});
+}
+function rayGone(sym,list){ // after a delete: remember copies and offer UNDO
+  if(!list.length) return;
+  var s=rayStep({sym:sym,del:JSON.parse(JSON.stringify(list))});
+  undoToast(list.length>1?list.length+" rays deleted":"Ray deleted",function(){rayUndoLast(sym,s.n);});
+  var t=document.getElementById("edge-undo");if(t) t._ray=s.n;
+}
+function rayUndoLast(sym,n){ // n = one certain step (the pop-up's button), else the newest one of this symbol. true = something was undone
+  for(var i=_rayUndo.length-1;i>=0;i--){
+    var s=_rayUndo[i];if(s.sym!==sym||(n&&s.n!==n)) continue;
+    var list=rayList(sym).slice(),now=Date.now();
+    if(s.del){
+      s.del.forEach(function(r,k){
+        var id=now.toString(36)+k.toString(36)+Math.random().toString(36).slice(2,5),old=r.id;
+        list.push(Object.assign({},r,{id:id,u:now}));
+        _rayUndo.forEach(function(q){if(q.id===old) q.id=id;}); // earlier moves of this ray can still be undone
+      });
+    }else{
+      var r=list.filter(function(q){return q.id===s.id;})[0];
+      if(r&&r.lk) continue; // locked rays stay put
+      if(!r||!raySamePos(r,s.to)){_rayUndo.splice(i,1);continue;} // deleted or moved somewhere else since
+      ["t","p","c","g","gt"].forEach(function(k){if(s.was[k]===undefined) delete r[k];else r[k]=s.was[k];});r.u=now;
+    }
+    _rayUndo.splice(i,1);
+    var t=document.getElementById("edge-undo");if(t&&t._ray===s.n) t.remove();
+    raySetList(sym,list);rayNotify();rayCloudNow();
+    return true;
+  }
+  return false;
+}
 // Rays are stored on FUTURES prices. A CFD chart adds the futures->CFD gap: RAYBAS {SYM:{v,u}} (v = CFD minus futures, u = ms measured), newest wins.
 // The native GPU chart measures it live (NinjaTrader and CFD feeds side by side) and it travels with the rays.
 var _rbRaw=null,_rbVal={};
@@ -4529,6 +4570,7 @@ function edgeRaysAttach(o){
   try{series.attachPrimitive(rayPrim);}catch(e){window._dbg&&_dbg(e);}
   function save(){raySetList(sym,rays);}
   function touch(r){r.u=Date.now();save();}
+  function delRay(r){rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;rHover=null;save();rayCloudNow();rayGone(sym,[r]);}
   function toChartT(t){return t-etOffsetHoursAt(t*1000)*3600;} // Edge shows ET wall-clock on the chart's UTC axis
   function toRealT(tm){var u=tm+etOffsetHoursAt((tm+5*3600)*1000)*3600;return tm+etOffsetHoursAt(u*1000)*3600;}
   function snap(p){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){window._dbg&&_dbg(e);}if(!o.cfd&&RAY_TICK[sym])mm=RAY_TICK[sym];return +(Math.round(p/mm)*mm).toFixed(8);}
@@ -4685,7 +4727,7 @@ function edgeRaysAttach(o){
     m._commit=function(){ // apply a typed price; unchanged or unreadable text leaves the ray alone
       if(pin.value===m._shown) return;
       var v=parseFloat(pin.value.replace(/,/g,""));
-      if(isFinite(v)&&v>0&&!r.lk&&rays.indexOf(r)>-1){setShown(r,v);touch(r);}
+      if(isFinite(v)&&v>0&&!r.lk&&rays.indexOf(r)>-1){var w0=rayPos(r);setShown(r,v);touch(r);rayMoved(sym,r,w0);}
       pin.value=m._shown=priceStr(r);
     };
     m._sync=function(){if(document.activeElement!==pin) pin.value=m._shown=priceStr(r);};
@@ -4695,7 +4737,7 @@ function edgeRaysAttach(o){
     function stepPx(d){ // Up/Down in the box: one tick, the ray follows
       if(r.lk||rays.indexOf(r)<0) return;
       m._commit(); // anything typed but not applied yet is the starting point
-      place(r,snap(shown(r)+d*tick()));touch(r);pin.value=m._shown=priceStr(r);
+      var w0=rayPos(r);place(r,snap(shown(r)+d*tick()));touch(r);rayMoved(sym,r,w0,true);pin.value=m._shown=priceStr(r);
     }
     ["keydown","keyup","keypress"].forEach(function(ev){pin.addEventListener(ev,function(e){
       e.stopPropagation();if(ev!=="keydown") return;
@@ -4726,7 +4768,7 @@ function edgeRaysAttach(o){
     paintLock();
     m._drag=true;
     var armed=false,dl=m.querySelector(".del");
-    dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;save();rayCloudNow();hideMenu();});
+    dl.addEventListener("click",function(){var s=dl.querySelector("span");if(!armed){armed=true;s.textContent="Tap again to confirm";return;}delRay(r);hideMenu();});
     openEl(m,x,y);
   }
   function context(e){
@@ -4749,7 +4791,7 @@ function edgeRaysAttach(o){
     if(r&&r.id===rSel&&!r.lk){
       rayFlag=true;chartDiv._rayGrab=true;raySwallow=Date.now();e.stopPropagation();e.preventDefault();
       if(isT) chartDiv.style.touchAction="none";
-      rDrag={r:r,x:q[0],y:q[1],moved:false,touch:isT,sx:r.ext?null:rayX(r)};
+      rDrag={r:r,x:q[0],y:q[1],moved:false,touch:isT,sx:r.ext?null:rayX(r),was:rayPos(r)};
       return;
     }
     rTap={r:r,x:q[0],y:q[1],at:Date.now()}; // decided on release: a tap selects / unselects, a drag is a chart pan
@@ -4788,18 +4830,32 @@ function edgeRaysAttach(o){
     }
     if(!rDrag) return;
     var d=rDrag;rDrag=null;
-    if(d.moved) touch(d.r);
+    if(d.moved){touch(d.r);rayMoved(sym,d.r,d.was);}
     else if(d.touch&&!dead&&e.type==="pointerup"){var q=rel(e);editMenu(d.r,q[0],q[1]);} // tapping the selected ray again opens its menu (touch has no right-click)
+  }
+  // Backspace / Delete deletes the selected ray (not a locked one), Ctrl+Z undoes the last ray move or delete of this symbol. true = the key was one of these
+  function delKey(e){
+    var del=(e.key==="Backspace"||e.key==="Delete")&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey,z=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.code==="KeyZ";
+    if(!del&&!z) return false;
+    if(dead||e.repeat||rDrag||(del&&!rSel)||!chartDiv.offsetParent||(o.isDead&&o.isDead())) return true;
+    var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return true; // typing: the box keeps the key
+    var ov=document.body.children;for(var i=0;i<ov.length;i++){var n=ov[i],cs=getComputedStyle(n);if(cs.position==="fixed"&&cs.display!=="none"&&cs.visibility!=="hidden"&&n.offsetWidth>=innerWidth*0.9&&n.offsetHeight>=innerHeight*0.9) return true;} // lock screen, Settings or another full window is up
+    if(del){var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r||r.lk) return true;hideMenu();delRay(r);}
+    else{hideMenu();rayUndoLast(sym);}
+    e.preventDefault();e.stopPropagation();return true;
   }
   // Arrow keys move the selected ray (Up/Down one tick, Left/Right one bar). Capture phase + stopPropagation, so the chart's own Left/Right panning stays put.
   function onKey(e){
     if(e.key==="Escape"){rSel=null;return;}
+    if(delKey(e)) return;
     var k=e.key,ud=k==="ArrowUp"?1:k==="ArrowDown"?-1:0,lr=k==="ArrowRight"?1:k==="ArrowLeft"?-1:0;
     if(dead||(!ud&&!lr)||!rSel||rDrag||e.ctrlKey||e.metaKey||e.altKey||!chartDiv.offsetParent||(o.isDead&&o.isDead())) return; // offsetParent: this chart is on screen
     var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return;
     var lk=document.getElementById("edge-lock");if(lk&&getComputedStyle(lk).display!=="none") return;
     var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r||r.lk) return; // locked: the chart keeps the arrows
+    var w0=rayPos(r);
     if(ud){place(r,snap(shown(r)+ud*tick()));touch(r);}else if(!nudgeBar(r,lr)) return;
+    rayMoved(sym,r,w0,true);
     if(menu&&menu._sync) menu._sync();
     e.preventDefault();e.stopPropagation();
   }
@@ -4811,7 +4867,7 @@ function edgeRaysAttach(o){
     count:function(){return rays.length;},
     clearAll:function(){ // every ray of this symbol: tombstones for the cloud sync, like deleting one ray at a time
       if(dead||!rays.length) return 0;
-      var n=rays.length;rays.forEach(function(q){rayTomb(q.id);});rays=[];rSel=null;rHover=null;rDrag=null;save();rayCloudNow();draw();return n;
+      var n=rays.length,was=rays;rays.forEach(function(q){rayTomb(q.id);});rays=[];rSel=null;rHover=null;rDrag=null;save();rayCloudNow();draw();rayGone(sym,was);return n;
     },
     reload:function(){if(dead) return;if(rDrag||menu){stale=true;return;}rays=rayList(sym);}, // not while one is being dragged or edited
     stop:function(){
@@ -6568,7 +6624,7 @@ var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#99282
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["Zoom in / out","+ / −"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP","V"],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -18487,7 +18543,7 @@ function expiryEvents(sym){
         // MA: NQ, 2m to 1h. Just above ROLL. Shows the timeframe MAs (5m 20 / 5m 50 on the 5m chart only, 2m 14 on 2m, D 14 / D 31, 4h 21) and the 1k 13 / 1k 50 lines; INTRADAY mode shows them all by itself.
         if(sym==="NQ"&&!eodOnly&&INTRA_TFS.indexOf(tf)>-1) (function(){
           var mb=h("button",{className:"btn ma-btn",title:intraday?"Show / hide the weekly and session VWAP":"Show / hide the moving averages (4h 21, daily, 5m, 1k) and the VWAPs","aria-label":intraday?"VWAP":"Moving averages"});
-          mb.textContent=intraday?(mob?"V":"VWAP"):"MA"; // INTRADAY already shows every MA, so there the button switches the VWAPs only
+          mb.dataset.ck="v";mb.textContent=intraday?(mob?"V":"VWAP"):"MA"; // INTRADAY already shows every MA, so there the button switches the VWAPs only
           var mbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
           function paintMb(){var on=intraday?vwOn():maOn(),bt=mb.style.bottom;mb.style.cssText=mbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) mb.style.bottom=bt;}
           mb.addEventListener("click",function(e){e.stopPropagation();if(intraday) vwFlip(); else maFlip();paintMb();try{if(window._maRepaint) window._maRepaint();}catch(er){window._dbg&&_dbg(er);}});
@@ -18497,7 +18553,7 @@ function expiryEvents(sym){
         // VWAP (daily chart, any symbol with volume): the monthly VWAP. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
         if((tf==="1d"||tf==="8h")&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
           var vb=h("button",{className:"btn vwap-btn vwd-btn",title:tf==="8h"?"Show / hide the monthly, quarterly and weekly VWAP":"Show / hide the monthly VWAP (2 std bands)","aria-label":"VWAP"});
-          vb.textContent=mob?"V":"VWAP";
+          vb.textContent=mob?"V":"VWAP";vb.dataset.ck="v";
           var vbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
           function paintVb(){var on=window._vwdSess===true,bt=vb.style.bottom;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) vb.style.bottom=bt;}
           vb.addEventListener("click",function(e){e.stopPropagation();window._vwdSess=!(window._vwdSess===true);paintVb();try{if(window._hvRepaint) window._hvRepaint();}catch(er){window._dbg&&_dbg(er);}});
@@ -25992,10 +26048,10 @@ window.addEventListener("keydown",function(e){
   }
 },true);
 }catch(err){window._dbg&&_dbg(err);}})();
-// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
+// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, V the MA or VWAP button (never both on one chart), + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
 // without that button ignores the key. Plain press only: Alt+R / Alt+F (reverse, flatten) and Ctrl keys never get here.
 (function(){try{
-var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r"};
+var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v"};
 window.addEventListener("keydown",function(e){
   if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||State.tab!=="chart") return;
   var k=(e.key==="+"||e.key==="=")?"+":e.key==="-"?"-":(e.shiftKey||e.repeat)?"":/^[3-9]$/.test(e.key)?e.key:LET[e.code]; // a held + or - keeps zooming

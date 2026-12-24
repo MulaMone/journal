@@ -1698,6 +1698,26 @@ struct RayDb {
     del: Vec<String>,
     bas: BTreeMap<String, (f64, i64, String)>, // (gap, ms measured, source "nt" or "web"); symbol -> (CFD price minus futures price, ms measured): rays are stored on futures prices, CFD charts add this
 }
+/// One step Ctrl+Z can undo: a move (`was` -> `to`) or a delete (`del` = the rays that went). Kept in this window only; the undo itself syncs like any edit.
+struct RayStep {
+    n: u64,
+    sym: String,
+    id: String,
+    was: Option<Ray>,
+    to: Option<Ray>,
+    del: Vec<Ray>,
+    key: bool,
+    at: std::time::Instant,
+}
+/// Same place? (the price the ray owns, and its start)
+fn ray_same_pos(a: &Ray, b: &Ray) -> bool {
+    a.t == b.t
+        && match (a.c, b.c) {
+            (Some(x), Some(y)) => (x - y).abs() < 1e-6,
+            (None, None) => (a.p - b.p).abs() < 1e-6,
+            _ => false,
+        }
+}
 struct RayMenu {
     id: String,
     pos: Pos2,
@@ -5201,7 +5221,7 @@ struct App {
     vdrag: f32,
     fling: f32,                 // pan momentum, bars per second
     zoom_t: Option<(f32, f32)>, // eased wheel zoom: (target spacing, anchor x)
-    hk: Option<char>, // chart key pressed this frame: i d w f p o, 3 to 8 = timeframes (it presses that button), + - zoom
+    hk: Option<char>, // chart key pressed this frame: i d w f p o v, 3 to 8 = timeframes (it presses that button), + - zoom
     xh_last: Option<Pos2>,      // last crosshair position, kept while it fades out
     xh_off: bool,               // a click on the chart hides / shows the crosshair lines (like the web chart)
     show_wk_d: bool,            // D: a vertical line at the start of each week (off by default)
@@ -5226,6 +5246,10 @@ struct App {
     rays_chk: std::time::Instant,                       // last time we looked at the file
     ray_geo: Vec<(String, f32, f32)>,                   // last frame's rays on screen: (id, start x, y), for hit tests
     ray_drag: Option<String>,                           // the ray being dragged
+    ray_was: Option<Ray>,                               // that ray as it was when the drag began
+    ray_undo: Vec<RayStep>,                             // what Ctrl+Z can undo, newest last
+    ray_step_n: u64,
+    ray_toast: Option<(String, u64, std::time::Instant)>, // "Ray deleted  UNDO" pop-up: text, its step, since when
     ray_sel: Option<String>,                            // the selected ray (only this one can be dragged)
     ray_gn: f64,                                        // gap a ray placed on this chart saves: live CFD price minus this chart's own last price (the futures chart), else ray_bas
     ray_bas: f64,                                       // latest futures->CFD gap for this chart's symbol (rays not yet aligned use it)
@@ -5360,6 +5384,10 @@ impl App {
             rays_chk: std::time::Instant::now(),
             ray_geo: Vec::new(),
             ray_drag: None,
+            ray_was: None,
+            ray_undo: vec![],
+            ray_step_n: 0,
+            ray_toast: None,
             ray_sel: None,
             ray_bas: 0.0,
             ray_gn: 0.0,
@@ -5699,7 +5727,106 @@ impl App {
         self.rays.map.entry(self.sym.clone()).or_default().push(r);
         self.rays_save();
     }
+    fn ray_get(&self, id: &str) -> Option<Ray> {
+        self.rays.map.get(&self.sym).and_then(|l| l.iter().find(|r| r.id == id)).cloned()
+    }
+    fn ray_step(&mut self, id: String, was: Option<Ray>, to: Option<Ray>, del: Vec<Ray>, key: bool) -> u64 {
+        self.ray_step_n += 1;
+        self.ray_undo.push(RayStep { n: self.ray_step_n, sym: self.sym.clone(), id, was, to, del, key, at: std::time::Instant::now() });
+        if self.ray_undo.len() > 50 {
+            self.ray_undo.remove(0);
+        }
+        self.ray_step_n
+    }
+    /// Remember a move for Ctrl+Z (`was` = the ray before it). `key`: arrow taps close together count as one move.
+    fn ray_moved(&mut self, was: Ray, key: bool) {
+        let Some(now) = self.ray_get(&was.id) else { return };
+        if ray_same_pos(&now, &was) {
+            return;
+        }
+        if let Some(l) = self.ray_undo.last_mut() {
+            if key && l.key && l.sym == self.sym && l.id == was.id && l.at.elapsed() < Duration::from_millis(1500) && l.to.as_ref().map_or(false, |t| ray_same_pos(t, &was)) {
+                l.to = Some(now);
+                l.at = std::time::Instant::now();
+                return;
+            }
+        }
+        self.ray_step(was.id.clone(), Some(was), Some(now), vec![], key);
+    }
+    /// After a delete: remember the rays and offer UNDO.
+    fn ray_gone(&mut self, gone: Vec<Ray>) {
+        if gone.is_empty() {
+            return;
+        }
+        let txt = if gone.len() > 1 { format!("{} rays deleted", gone.len()) } else { "Ray deleted".to_string() };
+        let n = self.ray_step(String::new(), None, None, gone, false);
+        self.ray_toast = Some((txt, n, std::time::Instant::now()));
+    }
+    /// Undo one certain step (the pop-up's button) or the newest one of this symbol. A deleted id stays deleted everywhere (its tombstone), so a ray that comes back gets a new id.
+    fn ray_undo_last(&mut self, only: Option<u64>) {
+        let mut i = self.ray_undo.len();
+        while i > 0 {
+            i -= 1;
+            if only.map_or(self.ray_undo[i].sym != self.sym, |n| self.ray_undo[i].n != n) {
+                continue;
+            }
+            if self.ray_undo[i].del.is_empty() {
+                let cur = self.ray_get(&self.ray_undo[i].id);
+                if cur.as_ref().map_or(false, |r| r.lk) {
+                    continue; // locked rays stay put
+                }
+                let s = self.ray_undo.remove(i);
+                let (Some(cur), Some(was), Some(to)) = (cur, s.was, s.to) else { continue };
+                if !ray_same_pos(&cur, &to) {
+                    continue; // moved somewhere else since
+                }
+                if let Some(r) = self.rays.map.get_mut(&self.sym).and_then(|l| l.iter_mut().find(|r| r.id == s.id)) {
+                    (r.t, r.p, r.c, r.g, r.gt) = (was.t, was.p, was.c, was.g, was.gt);
+                }
+                self.ray_touch(&s.id);
+                return;
+            }
+            let s = self.ray_undo.remove(i);
+            let now = now_ms();
+            for (k, r) in s.del.into_iter().enumerate() {
+                let id = format!("g{:x}{:x}{:x}", now, k, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) & 0xfff);
+                for q in self.ray_undo.iter_mut().filter(|q| q.id == r.id) {
+                    q.id = id.clone(); // earlier moves of this ray can still be undone
+                }
+                self.rays.map.entry(s.sym.clone()).or_default().push(Ray { id, u: now, ..r });
+            }
+            if self.ray_toast.as_ref().map_or(false, |t| t.1 == s.n) {
+                self.ray_toast = None;
+            }
+            self.rays_save();
+            return;
+        }
+    }
+    /// "Ray deleted  [UNDO]", bottom centre, 10 seconds (same look as the web chart's).
+    fn ray_toast_ui(&mut self, ctx: &egui::Context) {
+        let Some((txt, n, at)) = self.ray_toast.clone() else { return };
+        if at.elapsed() >= Duration::from_secs(10) {
+            self.ray_toast = None;
+            return;
+        }
+        let mut undo = false;
+        egui::Area::new(egui::Id::new("ray_undo")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -96.0)).show(ctx, |u| {
+            egui::Frame::new().fill(rgb(0x112444)).stroke(Stroke::new(1.0, rgb(0xff8c00))).corner_radius(6.0).inner_margin(egui::Margin::symmetric(14, 10)).show(u, |u| {
+                u.horizontal(|u| {
+                    u.spacing_mut().item_spacing.x = 14.0;
+                    u.label(egui::RichText::new(&txt).monospace().size(12.0).color(rgb(0xe8f0ff)));
+                    undo = u.add(egui::Button::new(egui::RichText::new("UNDO").monospace().size(11.0).color(rgb(0xff8c00))).fill(rgb(0x112444)).stroke(Stroke::new(1.0, rgb(0xff8c00)))).clicked();
+                });
+            });
+        });
+        if undo {
+            self.ray_undo_last(Some(n));
+            self.ray_toast = None;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
     fn ray_delete(&mut self, id: &str) {
+        let gone: Vec<Ray> = self.ray_get(id).into_iter().collect();
         if let Some(l) = self.rays.map.get_mut(&self.sym) {
             l.retain(|r| r.id != id);
         }
@@ -5708,11 +5835,12 @@ impl App {
             self.rays.del.push(id.to_string());
         }
         self.rays_save();
+        self.ray_gone(gone);
     }
     /// delete every ray of the current symbol (a tombstone each, so the other windows and the web chart drop them too)
     fn ray_clear_all(&mut self) {
         let ids: Vec<String> = self.rays.map.get(&self.sym).map(|l| l.iter().map(|r| r.id.clone()).collect()).unwrap_or_default();
-        self.rays.map.remove(&self.sym);
+        let gone = self.rays.map.remove(&self.sym).unwrap_or_default();
         for id in ids {
             if !self.rays.del.iter().any(|d| *d == id) {
                 self.rays.del.push(id);
@@ -5722,6 +5850,7 @@ impl App {
         self.ray_menu = None;
         self.ray_drag = None;
         self.rays_save();
+        self.ray_gone(gone);
     }
     fn ray_menu_ui(&mut self, ctx: &egui::Context) {
         let Some(mut m) = self.ray_menu.take() else { return };
@@ -5900,6 +6029,7 @@ impl App {
                 *r = nr;
             }
             self.ray_touch(&id);
+            self.ray_moved(r0, px_in && !px_done); // price box: Up / Down steps count as one move, a typed price is its own
         }
         if keep {
             self.ray_menu = Some(m);
@@ -5994,7 +6124,7 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
-        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, V the MA or VWAP button (never both on one chart), + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
         self.hk = None;
         if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.hk = ctx.input(|i| {
@@ -6015,11 +6145,35 @@ impl eframe::App for App {
                         egui::Key::F => Some('f'),
                         egui::Key::P => Some('p'),
                         egui::Key::O => Some('o'),
+                        egui::Key::V => Some('v'),
                         _ => None,
                     },
                     _ => None,
                 })
             });
+        }
+        // Backspace / Delete deletes the selected ray (not a locked one); Ctrl+Z undoes the last ray move or delete of this symbol. Not while typing.
+        if self.ray_drag.is_none() && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+            let (del, undo) = ctx.input(|i| {
+                let (mut d, mut z) = (false, false);
+                for e in &i.events {
+                    if let egui::Event::Key { key, pressed: true, repeat: false, modifiers: m, .. } = e {
+                        d |= matches!(key, egui::Key::Backspace | egui::Key::Delete) && m.is_none();
+                        z |= *key == egui::Key::Z && (m.ctrl || m.command) && !m.alt && !m.shift;
+                    }
+                }
+                (d, z)
+            });
+            if del {
+                if let Some(id) = self.ray_sel.clone().filter(|id| self.ray_get(id).map_or(false, |r| !r.lk)) {
+                    self.ray_menu = None;
+                    self.ray_sel = None;
+                    self.ray_delete(&id);
+                }
+            } else if undo {
+                self.ray_menu = None;
+                self.ray_undo_last(None);
+            }
         }
         self.tp_cmd_now = self.tp_cmd.take();
         // the title bar turns green while the futures (NinjaTrader) feed is the one on screen
@@ -6184,10 +6338,10 @@ impl eframe::App for App {
                 if self.sym == "NQ" && INTRA_TFS.contains(&self.tf.as_str()) {
                     if self.intraday {
                         // INTRADAY already shows every MA, so there the button switches the VWAPs only
-                        if ui.selectable_label(self.show_vwap, "VWAP").on_hover_text("Show / hide the weekly (2 std) and session (1 std) VWAP").clicked() {
+                        if ui.selectable_label(self.show_vwap, "VWAP").on_hover_text("Show / hide the weekly (2 std) and session (1 std) VWAP").clicked() || self.hk == Some('v') {
                             self.show_vwap = !self.show_vwap;
                         }
-                    } else if ui.selectable_label(self.show_ma, "MA").on_hover_text("Moving averages: 5m 20 / 5m 50 (5m chart), 2m 14 (2m chart), D 14 / D 31, 4h 21 and the 1k 13 / 1k 50 lines, plus the weekly / session VWAP").clicked() {
+                    } else if ui.selectable_label(self.show_ma, "MA").on_hover_text("Moving averages: 5m 20 / 5m 50 (5m chart), 2m 14 (2m chart), D 14 / D 31, 4h 21 and the 1k 13 / 1k 50 lines, plus the weekly / session VWAP").clicked() || self.hk == Some('v') {
                         self.show_ma = !self.show_ma;
                     }
                 }
@@ -6262,7 +6416,7 @@ impl eframe::App for App {
                     }
                 }
                 if (self.tf == "D" || self.tf == "8h") && !self.intraday && self.shared.lock().unwrap().vol_seen {
-                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly, quarterly and weekly VWAP (from the latest MONTH / QUARTER line, weekly from Sunday 18:00 ET)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line)" }).clicked() {
+                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly, quarterly and weekly VWAP (from the latest MONTH / QUARTER line, weekly from Sunday 18:00 ET)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line)" }).clicked() || self.hk == Some('v') {
                         self.show_vwap_d = !self.show_vwap_d;
                     }
                 }
@@ -6652,6 +6806,7 @@ impl eframe::App for App {
                     (Some(id), Some(p)) => self.ray_geo.iter().find(|g| &g.0 == id).map_or(0.0, |g| p.x - g.1),
                     _ => 0.0,
                 };
+                self.ray_was = on_ray.as_ref().and_then(|id| self.ray_get(id));
                 self.ray_drag = on_ray;
                 self.meas = None;
                 self.meas_w = 0.0;
@@ -6721,6 +6876,7 @@ impl eframe::App for App {
                 if plain && (l || r || u || d) && self.ray_drag.is_none() && !ctx.egui_wants_keyboard_input() {
                     let step = tick_size(&self.sym);
                     let sel = self.ray_sel.clone();
+                    let was = sel.as_ref().and_then(|id| self.ray_get(id));
                     let mut moved: Option<String> = None;
                     if let Some(ray) = self.rays.map.get_mut(&self.sym).and_then(|list| list.iter_mut().find(|x| !x.lk && sel.as_deref() == Some(x.id.as_str()))) {
                         if u != d {
@@ -6753,6 +6909,9 @@ impl eframe::App for App {
                     }
                     if let Some(id) = moved {
                         self.ray_touch(&id);
+                        if let Some(w) = was {
+                            self.ray_moved(w, true);
+                        }
                     }
                 }
                 let k = if sh { 5.0 } else { 1.0 };
@@ -8926,6 +9085,9 @@ impl eframe::App for App {
                 if resp.drag_stopped() {
                     if let Some(id) = self.ray_drag.take() {
                         self.ray_touch(&id);
+                        if let Some(w) = self.ray_was.take() {
+                            self.ray_moved(w, false);
+                        }
                     }
                     self.drag_mode = 0;
                 }
@@ -9011,6 +9173,7 @@ impl eframe::App for App {
                 clip.set(ray_slot, egui::Shape::Vec(ray_lines));
             }
             self.ray_menu_ui(&ctx);
+            self.ray_toast_ui(&ctx);
             self.ray_add_ui(&ctx);
 
             // ═════════ live orders from NinjaTrader (EdgeFeed /orders), on the futures prices of the NT candles ═════════
