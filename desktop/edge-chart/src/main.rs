@@ -5802,10 +5802,10 @@ impl App {
             return;
         }
     }
-    /// "Ray deleted  [UNDO]", bottom centre, 10 seconds (same look as the web chart's).
+    /// "Ray deleted  [UNDO]", bottom centre, 5 seconds (same look as the web chart's).
     fn ray_toast_ui(&mut self, ctx: &egui::Context) {
         let Some((txt, n, at)) = self.ray_toast.clone() else { return };
-        if at.elapsed() >= Duration::from_secs(10) {
+        if at.elapsed() >= Duration::from_secs(5) {
             self.ray_toast = None;
             return;
         }

@@ -1039,7 +1039,7 @@ function _migMark(k){try{localStorage.setItem("edge_mig_"+k,String(_MIG_V));}cat
 
 // ─── UNDO TOAST ───────────────────────────────────────────────────
 var _undoTimer=null;
-function undoToast(msg,restore){
+function undoToast(msg,restore,ms){ // ms = how long it stays up (default 10 s)
   var old=document.getElementById("edge-undo");if(old) old.remove();
   clearTimeout(_undoTimer);
   var t=document.createElement("div");t.id="edge-undo";
@@ -1049,7 +1049,7 @@ function undoToast(msg,restore){
   b.style.cssText="background:none;border:1px solid #ff8c00;color:#ff8c00;font-family:inherit;font-size:11px;letter-spacing:1px;padding:5px 12px;border-radius:4px;cursor:pointer;flex-shrink:0;";
   b.onclick=function(){clearTimeout(_undoTimer);t.remove();try{restore();}catch(e){_dbg(e);}};
   t.appendChild(m);t.appendChild(b);document.body.appendChild(t);
-  _undoTimer=setTimeout(function(){t.remove();},10000);
+  _undoTimer=setTimeout(function(){t.remove();},ms||10000);
 }
 // Delete trades by id with an undo that puts them back in their old positions.
 function deleteTrades(ids,label){
@@ -4290,7 +4290,7 @@ function rayMoved(sym,r,was,key){ // was = rayPos() before the move. key: arrow 
 function rayGone(sym,list){ // after a delete: remember copies and offer UNDO
   if(!list.length) return;
   var s=rayStep({sym:sym,del:JSON.parse(JSON.stringify(list))});
-  undoToast(list.length>1?list.length+" rays deleted":"Ray deleted",function(){rayUndoLast(sym,s.n);});
+  undoToast(list.length>1?list.length+" rays deleted":"Ray deleted",function(){rayUndoLast(sym,s.n);},5000);
   var t=document.getElementById("edge-undo");if(t) t._ray=s.n;
 }
 function rayUndoLast(sym,n){ // n = one certain step (the pop-up's button), else the newest one of this symbol. true = something was undone
