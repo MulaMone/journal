@@ -6469,8 +6469,7 @@ impl eframe::App for App {
                         }
                     }
                 }
-                // NQ: only where it does something (its regular numbers are always on)
-                if ((self.sym == "NQ" && (self.intraday || self.tf == "400R")) || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
+                if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
                     self.hide_nums = !self.hide_nums;
                 }
                 if TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up {
@@ -7993,7 +7992,7 @@ impl eframe::App for App {
             }
 
             // ═════════ NQ round numbers ═════════
-            // INTRADAY and 400R: every 250, switched by "#". The regular numbers (yellow, orange) show on the other charts, and in INTRADAY while "#" hides its own; the dim ones are always on there.
+            // INTRADAY and 400R: every 250, switched by "#". The regular numbers (yellow, orange, dim) are on the other charts, also switched by "#"; in INTRADAY the yellow and orange ones show while "#" hides its own, and the dim ones are always on.
             if self.sym == "NQ" {
                 if (intraday || is_range) && !self.hide_nums {
                     let mut p = (lo / 250.0).ceil() * 250.0;
@@ -8026,7 +8025,7 @@ impl eframe::App for App {
                         }
                         p += 250.0;
                     }
-                } else if !is_range && secs <= 604800 {
+                } else if !is_range && secs <= 604800 && (intraday || !self.hide_nums) {
                     let mut p = (lo / 2500.0).ceil() * 2500.0;
                     while p < hi {
                         let y = y_of(p);
@@ -8047,7 +8046,7 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if !is_range {
+                if !is_range && (intraday || !self.hide_nums) {
                     // 8h and lower: the middle between each yellow and orange line (26875 / 28125 / 29375...), dim orange, no price tag.
                     // Dotted here (the web chart uses dashes) because the yellow and orange lines on this chart are already dashed.
                     if secs <= 28800 {
