@@ -2327,6 +2327,7 @@ var DEFAULT_LEVELS=[{l:"VAH/VAL/POC",imp:"high",sess:"",builtin:true},{l:"PDH/PD
 // ─── STATE ───────────────────────────────────────────────────────────
 function debounce(fn,ms){var t;return function(){clearTimeout(t);t=setTimeout(fn,ms);};}
 var _syncDebounced=debounce(syncToCloud,2000);
+var EDGE_TF_KEY={"5m":"3","30m":"4","1h":"5","4h":"6","8h":"7","1d":"d","1w":"w","400R":"8","1000R":"9"}; // timeframe -> its chart key (the GPU chart uses the same ones)
 function setIntraday(v){State.chart_intraday=!!v;}
 // 2m is only offered with INTRADAY on, the trade eye on, a trade opened from the trade log, or when the chart already is on 2m
 function edge2mOk(tf){return State.chart_intraday===true||State.chart_show_trades===true||!!State.chart_focus_ts||tf==="2m";}
@@ -2400,7 +2401,7 @@ function orFlip(){
 window.addEventListener("storage",function(ev){if(ev.key!=="edge_or_cfg") return;orRepaint();if(window._edgeDesktop&&!window._edgeDetached){syncToCloud();rsiGpuSync();}});
 function orBtnMake(css){
   var b=h("button",{className:"btn or-btn"});
-  b.textContent="OR";b.setAttribute("aria-label","Opening ranges");b.style.cssText=css;orBtnPaint(b);
+  b.textContent="OR";b.dataset.ck="o";b.setAttribute("aria-label","Opening ranges");b.style.cssText=css;orBtnPaint(b);
   b.addEventListener("click",function(e){e.stopPropagation();orFlip();});
   ["pointerdown","touchstart","dblclick"].forEach(function(ev){b.addEventListener(ev,function(e){e.stopPropagation();});});
   return b;
@@ -6566,7 +6567,7 @@ var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#99282
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"],["INTRADAY on / off","I"],["Daily","D"],["Weekly","W"],["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["400R","8"],["1k","9"],["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -12110,12 +12111,13 @@ function rangeChartTab(){
     var b=h("button",{className:"btn"});b.textContent=t==="1d"?"D":t==="1w"?"W":t;
     b.style.cssText=/R$/.test(t)?"border-color:#00e676;color:#00e676;padding:6px 10px;":"border-color:var(--red);color:var(--red);padding:6px 10px;";
     if(t==="1000R")edge1kBtn(b,is1k);
+    if(EDGE_TF_KEY[t])b.dataset.ck=EDGE_TF_KEY[t];
     b.addEventListener("click",function(){_chartKeepView=null;if(["2m","5m","30m","1h"].indexOf(t)<0)setIntraday(false);State.chart_interval=t;render();});
     if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";starBtn=b;}
     ctrl.appendChild(b);
   });
   if(!useWheels){
-    var idb=h("button",{className:"btn"});idb.textContent="INTRADAY";idb.title="Intraday mode: zoom in close + prev day/week/month levels (2m\u20131h only)";
+    var idb=h("button",{className:"btn"});idb.textContent="INTRADAY";idb.dataset.ck="i";idb.title="Intraday mode: zoom in close + prev day/week/month levels (2m\u20131h only)";
     idb.style.cssText="border-color:var(--border);color:var(--text3);padding:6px 10px;";
     idb.addEventListener("click",function(){_chartKeepView=null;setIntraday(true);State.chart_interval="30m";render();});
     ctrl.appendChild(idb);
@@ -13314,7 +13316,7 @@ function rangeChartTab(){
     var xb=h("button",{className:"btn"});xb.textContent="EXTEND";xb.title="Big swing lines keep running until price hits them (off: only the latest swing line, like NinjaTrader)";
     function sty(){xb.style.cssText=bs+(swingExt?"background:#ffb020;border-color:#ffb020;color:#1a1200;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty();xb.addEventListener("click",function(){swingExt=!swingExt;State.range_swing_ext=swingExt;sty();ovRefresh();});
-    var fb=h("button",{className:"btn"});fb.textContent="FVG";fb.title="Show open 3-candle fair value gaps";
+    var fb=h("button",{className:"btn"});fb.textContent="FVG";fb.dataset.ck="f";fb.title="Show open 3-candle fair value gaps";
     function sty2(){fb.style.cssText=bs+(showFvg?"border-color:#ff2bd6;color:#ff2bd6;background:#ff2bd618;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");}
     sty2();fb.addEventListener("click",function(){showFvg=!showFvg;State[is1k?"chart_show_fvg":"range_fvg"]=showFvg;sty2();if(fvgRepaint)fvgRepaint();if(rsiApply)rsiApply();});
     var kb=h("button",{className:"btn"});kb.textContent="1K";
@@ -13329,7 +13331,7 @@ function rangeChartTab(){
     chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
     var zb=div(),sz=isMobile()?40:30;zb.className="zoom-bar";zb.style.cssText="position:absolute;left:8px;bottom:34px;display:flex;flex-direction:column;gap:4px;z-index:6;";
-    function zbtn(t,ti,fn){var b=h("button",{className:"btn"});b.textContent=t;b.title=ti;b.style.cssText="width:"+sz+"px;height:"+sz+"px;padding:0;font-size:"+(isMobile()?20:16)+"px;font-weight:700;line-height:1;background:#040d1acc;border-color:var(--border2);color:var(--text);touch-action:manipulation;";b.addEventListener("click",function(e){e.stopPropagation();fn();});zb.appendChild(b);}
+    function zbtn(t,ti,fn){var b=h("button",{className:"btn"});b.textContent=t;b.title=ti;b.dataset.ck=t==="+"?"+":"-";b.style.cssText="width:"+sz+"px;height:"+sz+"px;padding:0;font-size:"+(isMobile()?20:16)+"px;font-weight:700;line-height:1;background:#040d1acc;border-color:var(--border2);color:var(--text);touch-action:manipulation;";b.addEventListener("click",function(e){e.stopPropagation();fn();});zb.appendChild(b);}
     function zoomBy(k){try{var ts=chart.timeScale(),r=ts.getVisibleLogicalRange();if(!r)return;var last=RB.length-1,an=(last>=r.from&&last<=r.to)?last:(r.from+r.to)/2,nf=an-(an-r.from)*k,nt=an+(r.to-an)*k;if(nt-nf<5){var m=(nf+nt)/2;nf=m-2.5;nt=m+2.5;}ts.setVisibleLogicalRange({from:nf,to:nt});}catch(e){_dbg(e);}}
     zbtn("+","Zoom in",function(){zoomBy(0.7);});zbtn("\u2212","Zoom out",function(){zoomBy(1/0.7);});
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){zb.addEventListener(ev,function(e){e.stopPropagation();});});
@@ -13482,14 +13484,21 @@ function rangeChartTab(){
     })();
     // bottom-right strip (as on the GPU chart): ticks filled / 400, fill bar, percent, bar timer
     clk=div();clk.style.cssText="position:absolute;right:86px;bottom:30px;z-index:6;display:flex;align-items:center;gap:8px;padding:3px 8px;background:#040d1abf;font:13px 'Courier New',monospace;white-space:nowrap;pointer-events:none;";
-    var narrow=chartDiv.clientWidth<420,bT=span(),bB=span(),bF=span(),bP=span(),bC=span();
-    bT.style.color="#c9d6e6";bB.style.cssText="display:block;height:8px;background:#12233a;width:"+(narrow?40:90)+"px;";bF.style.cssText="display:block;height:8px;width:0;background:#3b82f6;";bB.appendChild(bF);
+    var narrow=chartDiv.clientWidth<420,bT=span(),bB=span(),bF=span(),bP=span(),bC=span(),bM=span();
+    bT.style.color="#c9d6e6";bB.style.cssText="display:block;position:relative;height:8px;background:#12233a;width:"+(narrow?40:90)+"px;";bF.style.cssText="position:absolute;left:0;top:0;height:8px;width:0;background:#3b82f6;";bB.appendChild(bF);
+    // where price is inside the bar = the white tick. 400R: left end of the blue = the bar's low, right end = its high.
+    // 1k: red end = where the bar closes down (high - 1000), green end = where it closes up (low + 1000), blue = the range so far.
+    function bMark(m,c,side){m.style.cssText="position:absolute;top:-3px;width:2px;height:14px;background:"+c+";"+side;bB.appendChild(m);}
+    if(is1k){bMark(span(),"#ff5252","left:0;");bMark(span(),"#00e676","right:0;");}
+    bMark(bM,"#ffffff","left:0;");
     bP.style.color="#00e676";bC.style.cssText="color:#00e5ff;font-weight:700;font-size:14px;border-left:1px solid #2a3d57;padding-left:8px;";
     (useWheels?[bB,bP,bC]:[hlEl,bB,bP,bC]).forEach(function(x){clk.appendChild(x);});chartDiv.appendChild(clk);
     chart.subscribeCrosshairMove(function(pm){var t=pm&&pm.time!=null?pm.time:null;if(t!==hlT){hlT=t;hlPaint();}});
     // the bar timer counts open-market time only: it freezes (and stays up) over the 5-6 PM break, weekends and holidays
     function clkPaint(){var now=Math.floor(Date.now()/1000),mk=mktTime(lastRawT,now),d=mk.secs,L=RB[RB.length-1];clk.style.display=(!L||(mk.open&&Date.now()-chgAt>600000))?"none":"flex";if(!L)return;hlPaint();
-      var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bF.style.width=(tk*100/full)+"%";bP.textContent=pc+"%";
+      var full=is1k?4000:400,tk=Math.max(0,Math.min(full,Math.round((L.high-L.low)/0.25))),pc=Math.round(tk*100/full);bT.textContent=tk+"/"+full;bP.textContent=pc+"%";
+      var used=tk/full,at=Math.max(0,Math.min(used,(L.close-L.low)/(full*0.25))),span0=is1k?2-used:1,x0=is1k?(1-used)/span0:0,bw=narrow?40:90; // shares of the meter's width
+      bF.style.left=(x0*100)+"%";bF.style.width=(used*100/span0)+"%";bM.style.left=Math.max(0,Math.min(bw-2,(x0+at/span0)*bw-1))+"px";
       if(is1k&&d>=86400)bC.innerHTML='<span style="color:#fff">'+Math.floor(d/86400)+"d</span> "+Math.floor(d%86400/3600)+"h "+Math.floor(d%3600/60)+'m <span style="color:#fff">'+(d%60)+"s</span>";
       else bC.textContent=("0"+Math.floor(d/3600)).slice(-2)+":"+("0"+Math.floor(d%3600/60)).slice(-2)+":"+("0"+d%60).slice(-2);}
     // header label: green LIVE while bars come from NinjaTrader (directly, or through the cloud), blue LIVE from TradingView minutes, otherwise the delayed feed
@@ -13807,6 +13816,7 @@ function chartTab(){
       : "border-color:"+tfBase+";color:"+tfBase+";padding:6px 10px;";
     b.textContent=TF_LBL(t);
     if(t==="1000R")edge1kBtn(b,tf===t);
+    if(EDGE_TF_KEY[t])b.dataset.ck=EDGE_TF_KEY[t];
     if(t==="400R"){b.textContent="\u2605";b.style.fontSize="14px";b.style.lineHeight="1";}
     b.addEventListener("click",function(){
       // If the user zoomed/panned, carry that time range into the new timeframe.
@@ -13821,7 +13831,7 @@ function chartTab(){
   var idToggle=null;
   if(!eodOnly){
     var idBtn=h("button",{className:"btn"});
-    idBtn.textContent="INTRADAY";
+    idBtn.textContent="INTRADAY";idBtn.dataset.ck="i";
     idBtn.title=intraday?"Exit intraday mode (back to 30m)":"Intraday mode: zoom in close + prev day/week/month levels (2m–1h only)";
     idBtn.style.cssText=intraday
       ? "border-color:#ffb38a;color:#ffb38a;font-weight:700;padding:6px 10px;background:#ffb38a18;"
@@ -13900,7 +13910,7 @@ function chartTab(){
   var pivAbs=useWheels&&!intraday&&!eodOnly&&(tf==="1d"||tf==="1w"); // phone, 1d / 1w: no INTRADAY button, so the whole top-left row starts at the left edge: PIV, PQ / PM / PY, FVG
   var fvgBox=div();fvgBox.style.cssText="position:absolute;left:"+(useWheels?(pivAbs?8:146):(numBtnMobile?48:8))+"px;top:8px;z-index:6;display:flex;align-items:center;gap:4px;";
   var fvgBtn=h("button",{className:"btn"});
-  fvgBtn.textContent="FVG";
+  fvgBtn.textContent="FVG";fvgBtn.dataset.ck="f";
   fvgBtn.title="Show open 3-candle fair value gaps";
   var styleFvg=function(){
     var on=showFvg,bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
@@ -14011,7 +14021,7 @@ function chartTab(){
   var pivLow=["2m","5m","15m","30m"].indexOf(tf)>=0; // 30m and lower: today's pivots from the prior day's H / L / C (also the D set in INTRADAY mode)
   if((tf==="1d"||tf==="1w"||tf==="4h"||tf==="1h"||pivLow||intraday)&&!eodOnly){
     pivBtn=h("button",{className:"btn"});
-    pivBtn.textContent="PIV";
+    pivBtn.textContent="PIV";pivBtn.dataset.ck="p";
     pivBtn.title=intraday?"Show / hide the "+(pivLow?"daily, ":"")+"weekly, monthly and quarterly pivots (tagged "+(pivLow?"D / ":"")+"W / M / Q; R3 / S3 appear once that set's R2 or S2 trades)":"Show / hide "+(pivLow?"today":"this "+(tf==="1d"?"month":tf==="1w"?"quarter":"week"))+"'s pivots (P, R1, R2, S1, S2; R3 / S3 appear once R2 or S2 trades)";
     var stylePiv=function(){
       var bs="padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;";
@@ -14124,7 +14134,7 @@ function chartTab(){
   window.addEventListener("resize",_lt);
   if(useWheels&&idToggle&&!pivAbs){
     var idMob=h("button",{className:"btn"});
-    idMob.textContent="INTRADAY";
+    idMob.textContent="INTRADAY";idMob.dataset.ck="i";
     idMob.style.cssText="position:absolute;left:8px;top:8px;z-index:6;padding:6px 10px;font-size:11px;font-weight:700;touch-action:manipulation;"+(intraday
       ? "border-color:#ffb38a;color:#ffb38a;background:#ffb38a30;"
       : "border-color:var(--border2);color:var(--text3);background:#040d1acc;");
@@ -18409,7 +18419,7 @@ function expiryEvents(sym){
         bar.style.cssText="position:absolute;left:8px;bottom:34px;display:flex;flex-direction:column;gap:4px;z-index:6;";
         function zb(txt,title,fn){
           var b=h("button",{className:"btn"});
-          b.textContent=txt;b.title=title;
+          b.textContent=txt;b.title=title;b.dataset.ck=txt==="+"?"+":"-";
           b.style.cssText="width:"+sz+"px;height:"+sz+"px;padding:0;font-size:"+(mob?20:16)+"px;font-weight:700;line-height:1;background:#040d1acc;border-color:var(--border2);color:var(--text);touch-action:manipulation;";
           b.addEventListener("click",function(e){e.stopPropagation();fn();});
           bar.appendChild(b);
@@ -18436,7 +18446,7 @@ function expiryEvents(sym){
         if(["ES","NQ","DXY","CL","GC","NG","BTC","US10Y"].indexOf(sym)>-1) (function(){
           var rb=h("button",{className:"btn",title:"Show / hide the contract roll and expiry lines","aria-label":"Roll lines"});
           rb.textContent=mob?"R":"ROLL";
-          rb.classList.add("roll-btn");
+          rb.classList.add("roll-btn");rb.dataset.ck="r";
           rb.style.cssText="position:absolute;left:"+(8+sz+6)+"px;bottom:34px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
           function paintRb(){
             var off=!!window._rollOff;
@@ -25933,6 +25943,24 @@ window.addEventListener("keydown",function(e){
   if(State.tab===id) return;
   e.preventDefault();switchTab(id);
 },true);
+}catch(err){window._dbg&&_dbg(err);}})();
+// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
+// without that button ignores the key. Plain press only: Alt+R / Alt+F (reverse, flatten) and Ctrl keys never get here.
+(function(){try{
+var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r"};
+window.addEventListener("keydown",function(e){
+  if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||State.tab!=="chart") return;
+  var k=(e.key==="+"||e.key==="=")?"+":e.key==="-"?"-":(e.shiftKey||e.repeat)?"":/^[3-9]$/.test(e.key)?e.key:LET[e.code]; // a held + or - keeps zooming
+  if(!k) return;
+  var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="OPTION"||(tn==="SELECT"&&!t.closest(".etp"))||(t&&t.isContentEditable)) return; // the trade panel's boxes keep focus after a pick: the keys still work there, and must not change the pick
+  var lk=document.getElementById("edge-lock");if((lk&&lk.style.display!=="none")||document.getElementById("edge-signin")) return;
+  var ov=document.body.children;for(var i=0;i<ov.length;i++){var n=ov[i];if(n.nodeType!==1) continue;var cs=getComputedStyle(n);if(cs.position==="fixed"&&cs.display!=="none"&&cs.visibility!=="hidden"&&n.offsetWidth>=innerWidth*0.9&&n.offsetHeight>=innerHeight*0.9) return;}
+  if(tn==="SELECT") e.preventDefault();
+  if(k===EDGE_TF_KEY[State.chart_interval]) return; // already there
+  var b=Array.prototype.find.call(document.querySelectorAll('[data-ck="'+k+'"]'),function(x){return x.offsetParent!==null;});
+  if(!b) return;
+  e.preventDefault();b.click();
+});
 }catch(err){window._dbg&&_dbg(err);}})();
 (function(){
 try{

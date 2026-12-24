@@ -5201,6 +5201,7 @@ struct App {
     vdrag: f32,
     fling: f32,                 // pan momentum, bars per second
     zoom_t: Option<(f32, f32)>, // eased wheel zoom: (target spacing, anchor x)
+    hk: Option<char>, // chart key pressed this frame: i d w f p o, 3 to 8 = timeframes (it presses that button), + - zoom
     xh_last: Option<Pos2>,      // last crosshair position, kept while it fades out
     xh_off: bool,               // a click on the chart hides / shows the crosshair lines (like the web chart)
     show_wk_d: bool,            // D: a vertical line at the start of each week (off by default)
@@ -5334,6 +5335,7 @@ impl App {
             vdrag: 0.0,
             fling: 0.0,
             zoom_t: None,
+            hk: None,
             xh_last: None,
             xh_off: false,
             show_wk_d: false,
@@ -5992,6 +5994,33 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        self.hk = None;
+        if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+            self.hk = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, repeat, modifiers: m, .. } if !m.ctrl && !m.alt && !m.command && !m.mac_cmd => match key {
+                        egui::Key::Plus | egui::Key::Equals => Some('+'), // a held + or - keeps zooming
+                        egui::Key::Minus => Some('-'),
+                        _ if *repeat || m.shift => None,
+                        egui::Key::Num3 => Some('3'),
+                        egui::Key::Num4 => Some('4'),
+                        egui::Key::Num5 => Some('5'),
+                        egui::Key::Num6 => Some('6'),
+                        egui::Key::Num7 => Some('7'),
+                        egui::Key::Num8 => Some('8'),
+                        egui::Key::I => Some('i'),
+                        egui::Key::D => Some('d'),
+                        egui::Key::W => Some('w'),
+                        egui::Key::F => Some('f'),
+                        egui::Key::P => Some('p'),
+                        egui::Key::O => Some('o'),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            });
+        }
         self.tp_cmd_now = self.tp_cmd.take();
         // the title bar turns green while the futures (NinjaTrader) feed is the one on screen
         let nt_on = self.shared.lock().unwrap().src == "NT";
@@ -6129,16 +6158,26 @@ impl eframe::App for App {
                     if *t == "2m" && !self.intraday && self.tf != "2m" {
                         continue; // 2m only with INTRADAY on (as on the web chart); kept while it is the chart on screen
                     }
-                    if ui.selectable_label(self.tf == *t, *t).clicked() && self.tf != *t {
+                    let tk = match *t { "5m" => '3', "30m" => '4', "1h" => '5', "4h" => '6', "8h" => '7', "400R" => '8', "D" => 'd', "W" => 'w', _ => ' ' };
+                    let key = self.hk == Some(tk);
+                    if (ui.selectable_label(self.tf == *t, *t).clicked() || key) && self.tf != *t {
                         self.tf = t.to_string();
                         changed = true;
                     }
                 }
                 if !INTRA_TFS.contains(&self.tf.as_str()) {
                     self.intraday = false;
+                    if self.hk == Some('i') {
+                        // I on a chart without the INTRADAY button (4h and up, 400R): 30m INTRADAY, like the web chart's button
+                        self.hk = None;
+                        self.tf = "30m".to_string();
+                        self.intraday = true;
+                        self.seen_version = u64::MAX;
+                        changed = true;
+                    }
                 }
                 ui.separator();
-                if INTRA_TFS.contains(&self.tf.as_str()) && ui.selectable_label(self.intraday, "INTRADAY").clicked() {
+                if INTRA_TFS.contains(&self.tf.as_str()) && (ui.selectable_label(self.intraday, "INTRADAY").clicked() || self.hk == Some('i')) {
                     self.intraday = !self.intraday;
                     self.seen_version = u64::MAX; // re-apply the default zoom for the new mode
                 }
@@ -6152,7 +6191,7 @@ impl eframe::App for App {
                         self.show_ma = !self.show_ma;
                     }
                 }
-                if ui.selectable_label(self.show_fvg, "FVG").clicked() {
+                if ui.selectable_label(self.show_fvg, "FVG").clicked() || self.hk == Some('f') {
                     self.show_fvg = !self.show_fvg;
                 }
                 if self.tf == "400R" {
@@ -6206,7 +6245,7 @@ impl eframe::App for App {
                     };
                     let flag = if self.intraday { &mut self.show_piv_i } else { &mut self.show_piv };
                     let piv_txt = egui::RichText::new(lbl).color(if *flag { Color32::from_rgb(0xcc, 0x55, 0x00) } else { Color32::from_rgb(150, 165, 195) });
-                    if ui.selectable_label(*flag, piv_txt).on_hover_text(tip).clicked() {
+                    if ui.selectable_label(*flag, piv_txt).on_hover_text(tip).clicked() || self.hk == Some('p') {
                         *flag = !*flag;
                     }
                 }
@@ -6757,6 +6796,14 @@ impl eframe::App for App {
                     let cur = self.zoom_t.map_or(self.spacing, |t| t.0);
                     self.zoom_t = Some(((cur * (scroll * 0.0025).exp()).clamp(3.0, 140.0), anchor));
                 }
+            }
+            // + / - keys: the web chart's zoom step, holding the newest bar in place (the middle of the chart when that bar is off screen)
+            if matches!(self.hk, Some('+') | Some('-')) {
+                let nx = plot.right() - (self.right_idx - (n - 1) as f32) * self.spacing;
+                let anchor = if nx >= plot.left() && nx <= plot.right() { nx } else { plot.center().x };
+                let cur = self.zoom_t.map_or(self.spacing, |t| t.0);
+                self.fling = 0.0;
+                self.zoom_t = Some(((if self.hk == Some('+') { cur / 0.7 } else { cur * 0.7 }).clamp(3.0, 140.0), anchor));
             }
             if let Some((tgt, anchor)) = self.zoom_t {
                 let dt = ctx.input(|i| i.stable_dt).min(0.05);
@@ -8750,6 +8797,11 @@ impl eframe::App for App {
                 let bar = Rect::from_min_size(Pos2::new(x, cy - 4.0), Vec2::new(bar_w, 8.0));
                 clip.rect_filled(bar, 0.0, rgb(0x12233a));
                 clip.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar_w * (done_t as f32 / RANGE_TICKS as f32), 8.0)), 0.0, rgb(0x3b82f6));
+                // white tick = price inside the bar: left end of the blue is the bar's low, right end its high (same as the web chart)
+                let lb = &cs[cs.len() - 1];
+                let used = bar_w * (done_t as f32 / RANGE_TICKS as f32);
+                let at = (bar_w * ((lb.c - lb.l) / tick_size(&self.sym) / RANGE_TICKS) as f32).clamp(0.0, used);
+                clip.rect_filled(Rect::from_min_size(Pos2::new(bar.left() + (at - 1.0).clamp(0.0, bar_w - 2.0), cy - 7.0), Vec2::new(2.0, 14.0)), 0.0, Color32::WHITE);
                 x += bar_w + gap;
                 clip.text(Pos2::new(x, cy), Align2::LEFT_CENTER, t_pct, small13, rgb(0x00e676));
                 x += w_pct + gap;
@@ -9702,7 +9754,7 @@ impl eframe::App for App {
             if !is_range {
                 let br = Rect::from_min_size(Pos2::new(plot.left() + 8.0, plot.bottom() - 18.0 - 28.0), Vec2::new(34.0, 28.0));
                 let bsp = ui.interact(br, egui::Id::new("or_btn"), Sense::click()).on_hover_text("Opening ranges: year (first quarter), quarter, first month of the quarter, month, week");
-                if bsp.clicked() {
+                if bsp.clicked() || self.hk == Some('o') {
                     let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
                     self.or_on = !self.or_on;
                     self.or_ts = now_ms().max(self.or_ts + 1).max(or_read().0 + 1);
