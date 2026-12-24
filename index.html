@@ -998,7 +998,7 @@ function _dbgLocal(url,method,msg,key){
   };
 })();
 function _dbgShow(){
-  var ov=document.createElement("div");
+  var ov=document.createElement("div");ov.id="err-log";
   ov.style.cssText="position:fixed;inset:0;background:rgba(4,13,26,.96);z-index:10001;padding:16px;overflow:auto;font-family:'Courier New',monospace;";
   if(document.documentElement.classList.contains("edge-tb")) ov.style.top="32px"; // desktop app: start below the custom title bar
   var x=document.createElement("button");x.textContent="CLOSE";x.className="btn";x.style.cssText="position:sticky;top:0;float:right;";
@@ -4610,7 +4610,7 @@ function edgeRaysAttach(o){
   function openEl(m,x,y){
     hideMenu();if(o.onOpen)o.onOpen();alCss();
     ["pointerdown","mousedown","touchstart","wheel"].forEach(function(ev){m.addEventListener(ev,function(e){e.stopPropagation();},{passive:true});});
-    chartDiv.appendChild(m);
+    chartDiv.appendChild(m);m._close=hideMenu;
     m.style.left=Math.max(4,Math.min(x,chartDiv.clientWidth-m.offsetWidth-4))+"px";
     m.style.top=Math.max(4,Math.min(y,chartDiv.clientHeight-m.offsetHeight-4))+"px";
     menu=m;
@@ -4990,7 +4990,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     if(mn.length>1){
       var dr=row(AL_BELL,"Delete all "+sym+" alerts ("+mn.length+")",function(){mn.forEach(function(x){alDel(x.id);});sync();},true);
     }
-    chartDiv.appendChild(m);menu=m;
+    chartDiv.appendChild(m);menu=m;m._close=hideMenu;
     var off=function(e){if(menu&&!menu.contains(e.target)){hideMenu();}document.removeEventListener("pointerdown",off,true);};
     setTimeout(function(){document.addEventListener("pointerdown",off,true);},0);
   }
@@ -6568,7 +6568,7 @@ var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#99282
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["Zoom in / out","+ / −"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -25953,6 +25953,27 @@ window.addEventListener("keydown",function(e){
   var ov=document.body.children;for(var i=0;i<ov.length;i++){var n=ov[i];if(n.nodeType!==1) continue;var cs=getComputedStyle(n);if(cs.position==="fixed"&&cs.display!=="none"&&cs.visibility!=="hidden"&&n.offsetWidth>=innerWidth*0.9&&n.offsetHeight>=innerHeight*0.9) return;}
   if(State.tab===id) return;
   e.preventDefault();switchTab(id);
+},true);
+}catch(err){window._dbg&&_dbg(err);}})();
+// Esc closes the popup on top, one per press (the others close themselves: Margs, Alerts, Sectors, FX, TF Bias, KEY card, news, order ticket, pictures). New popup without its own Esc: add it to ESC_POPS, top one first.
+(function(){try{
+var ESC_POPS=[ // [selector, how it closes]
+  ["#pc-modal"],["#err-log"],["#settings-modal",function(){closeSettings();}],
+  ["#pb-lightbox",function(){State.pb_lightbox=null;render();}],["#ot-modal",function(n){n.style.display="none";}],["#liq-info-modal"],["#voi-cheatsheet-modal"],
+  [".al-menu",function(n){if(n._close) n._close();else n.remove();}],["#topbar-acct .ac-menu"]
+];
+function shown(s){return Array.prototype.find.call(document.querySelectorAll(s),function(n){return n.getClientRects().length>0;});}
+window.addEventListener("keydown",function(e){
+  if(e.key!=="Escape"||e.isComposing) return;
+  if(shown("#edge-lock,#edge-signin,#al-ov,#sec-pop,#fx-pop,#margs-modal,#en-pic-modal,#ntk-lb")) return; // on top of everything here, and they handle Esc
+  for(var i=0;i<ESC_POPS.length;i++){
+    var n=shown(ESC_POPS[i][0]);if(!n) continue;
+    var t=e.target;if(ESC_POPS[i][0]===".al-menu"&&t&&t.tagName==="INPUT"&&n.contains(t)) return; // the ray menu's own boxes: Esc there puts the old price back, then closes
+    e.preventDefault();e.stopImmediatePropagation();if(e.repeat) return; // a held Esc closes one popup only
+    if(n.contains(document.activeElement)) document.activeElement.blur(); // a box being typed in saves first, as with a click on the X
+    if(ESC_POPS[i][1]) ESC_POPS[i][1](n);else n.remove();
+    return;
+  }
 },true);
 }catch(err){window._dbg&&_dbg(err);}})();
 // Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
