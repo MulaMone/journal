@@ -10031,15 +10031,27 @@ impl eframe::App for App {
                 FontId::proportional(13.0),
                 Color32::from_rgb(120, 140, 175),
             );
-            // 4H / 8H close: amber glow round the chart for the last 5 minutes, a cyan flash at the close, then the pop-up for 8 s
+            // 4H / 8H close: amber glow round the whole chart (price scale, bottom lane and time row too) for the last 5 minutes, a cyan flash at the close, then the pop-up for 8 s
             {
                 let ca = self.ca_now();
                 let glow = |a: f32, col: u32, depth: f32| {
-                    painter.rect_stroke(plot.shrink(1.0), 4.0, Stroke::new(2.0, hexc(col, a)), egui::StrokeKind::Inside);
-                    for i in 1..=8 {
-                        let f = 1.0 - i as f32 / 9.0;
-                        painter.rect_stroke(plot.shrink(1.0 + i as f32 * depth), 4.0, Stroke::new(depth, hexc(col, a * 0.22 * f * f)), egui::StrokeKind::Inside);
+                    // the fade: rings joined into one smooth mesh, so the corners have no steps
+                    let mut m = egui::Mesh::default();
+                    for i in 0..=8u32 {
+                        let (r, f) = (full.shrink(1.0 + i as f32 * depth), 1.0 - i as f32 / 8.0);
+                        for p in [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()] {
+                            m.colored_vertex(p, hexc(col, a * 0.22 * f * f));
+                        }
+                        if i > 0 {
+                            for k in 0..4u32 {
+                                let (o, q, n) = ((i - 1) * 4, i * 4, (k + 1) % 4);
+                                m.add_triangle(o + k, o + n, q + k);
+                                m.add_triangle(o + n, q + n, q + k);
+                            }
+                        }
                     }
+                    painter.add(egui::Shape::mesh(m));
+                    painter.rect_stroke(full.shrink(1.0), 4.0, Stroke::new(2.0, hexc(col, a)), egui::StrokeKind::Inside);
                 };
                 if ca.0 == 3 {
                     let ts = (now_ms() % 2000) as f32 / 1000.0; // 2 s breathing
