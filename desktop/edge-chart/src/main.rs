@@ -6469,7 +6469,8 @@ impl eframe::App for App {
                         }
                     }
                 }
-                if (self.sym == "NQ" || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
+                // NQ: only where it does something (its regular numbers are always on)
+                if ((self.sym == "NQ" && (self.intraday || self.tf == "400R")) || self.sym == "BTC") && ui.selectable_label(!self.hide_nums, "#").clicked() {
                     self.hide_nums = !self.hide_nums;
                 }
                 if TRADE_SYMS.contains(&self.sym.as_str()) && self.shared.lock().unwrap().tp_up {
@@ -7992,8 +7993,9 @@ impl eframe::App for App {
             }
 
             // ═════════ NQ round numbers ═════════
-            if self.sym == "NQ" && !self.hide_nums {
-                if intraday || is_range {
+            // INTRADAY and 400R: every 250, switched by "#". The regular numbers (yellow, orange) show on the other charts, and in INTRADAY while "#" hides its own; the dim ones are always on there.
+            if self.sym == "NQ" {
+                if (intraday || is_range) && !self.hide_nums {
                     let mut p = (lo / 250.0).ceil() * 250.0;
                     while p < hi {
                         let m = (p as i64).rem_euclid(1000);
@@ -8010,7 +8012,7 @@ impl eframe::App for App {
                         }
                         let title = if m < 100 { format!("0{m}") } else { m.to_string() };
                         let tw = text_w(&painter, &title, &lv_font) + 8.0;
-                        let inv = (p as i64) % 2500 == 0; // 20000 / 22500 / 25000...: dark fill, coloured text + outline
+                        let inv = (p as i64) % 1250 == 0; // the regular charts' numbers (25000 / 26250 / 27500 / 28750...): dark fill, coloured text + outline
                         let tr = Rect::from_min_size(Pos2::new(plot.right() - tw - 1.0, y - 8.0), Vec2::new(tw, 16.0));
                         let ar = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                         for (r, txt) in [(tr, title.clone()), (ar, fmt_price(p, step))] {
@@ -8024,7 +8026,7 @@ impl eframe::App for App {
                         }
                         p += 250.0;
                     }
-                } else if secs <= 604800 {
+                } else if !is_range && secs <= 604800 {
                     let mut p = (lo / 2500.0).ceil() * 2500.0;
                     while p < hi {
                         let y = y_of(p);
@@ -8044,6 +8046,8 @@ impl eframe::App for App {
                             p += 2500.0;
                         }
                     }
+                }
+                if !is_range {
                     // 8h and lower: the middle between each yellow and orange line (26875 / 28125 / 29375...), dim orange, no price tag.
                     // Dotted here (the web chart uses dashes) because the yellow and orange lines on this chart are already dashed.
                     if secs <= 28800 {
