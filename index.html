@@ -6562,12 +6562,13 @@ function openSettings(){
 }
 // Hotkey list shown in Settings → Shortcuts. ADD EVERY NEW HOTKEY HERE (the page draws itself from this list).
 // [label, keys] · keys are split on spaces · "/" separates alternatives · desk:true = desktop app only (group or row)
+// {strip:[[label, key], ...]} = several keys side by side in one row, label over key (the timeframes)
 // row: [label, keys, desktopOnly, color] · color is a name from EDGE_KEY_COLORS (none = white)
 var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#992828","#040d1a"],exit:["#ffab00","#9a6700","#040d1a"],be:["#00d4d4","#007f7f","#040d1a"],profit:["#1b8a4a","#0f5a2f","#ffffff"],white:["#e8f0ff","#8a99b8","#040d1a"],mint:["#8ff0b4","#4a9e6e","#040d1a"]};
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"],["INTRADAY on / off","I"],["Daily","D"],["Weekly","W"],["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["400R","8"],["1k","9"],["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["Zoom in / out","+ / −"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Clear / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -6579,6 +6580,16 @@ function edgeKeysPage(body){
     var card=document.createElement("div");card.style.cssText="background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
     rows.forEach(function(r,i){
       var row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 10px;font-size:12px;color:var(--text);"+(i?"border-top:1px solid var(--border);":"");
+      if(r.strip){
+        row.style.padding="7px 8px";row.style.gap="2px";
+        r.strip.forEach(function(p){
+          var c=document.createElement("span"),k=document.createElement("span"),w=EDGE_KEY_COLORS.white;
+          c.style.cssText="display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;";c.textContent=p[0];
+          k.textContent=p[1];k.style.cssText="min-width:12px;text-align:center;padding:0 5px;font-weight:700;line-height:18px;background:"+w[0]+";color:"+w[2]+";border-bottom:3px solid "+w[1]+";border-radius:3px;";
+          c.appendChild(k);row.appendChild(c);
+        });
+        card.appendChild(row);return;
+      }
       var lbl=document.createElement("span");lbl.textContent=r[0];
       var keys=document.createElement("span");keys.style.cssText="white-space:nowrap;";
       r[1].split(" ").forEach(function(k){
