@@ -13290,17 +13290,33 @@ function rangeChartTab(){
     var sig=lvKey(gD)+"|"+lvKey(gW);
     if(sig!==lvS.sig){
       lvS.d.concat(lvS.w).forEach(function(x){try{chart.removeSeries(x.s);}catch(e){window._dbg&&_dbg(e);}});lvS.d=[];lvS.w=[];lvS.sig=sig;
+      // Candles first: only the periods in view (plus a margin) get their lines now. The older ones, hundreds of lines on a full history, follow newest first in short turns,
+      // so opening the chart is not held up by lines that are off screen (it was a black box for about 0.3 s).
+      var lvLo=RB.length-45,lvQ=[];try{var lvV=series&&chart.timeScale().getVisibleLogicalRange();if(lvV&&lvV.to>lvV.from)lvLo=Math.min(lvLo,lvV.from);}catch(e){window._dbg&&_dbg(e);}
+      lvLo-=60;
+      var lvMake=function(t,gi){
+        var g=t[1][gi];
+        (t[0]==="w"?[["c","#8a3ffc",t[2]+"C"],["h","#a3e635",t[2]+"H"],["l","#ff7a59",t[2]+"L"]]:[["c","#b8c4d9",t[2]+"C"],["h","#00b862",t[2]+"H"],["l","#ff4444",t[2]+"L"]]).forEach(function(fl){
+          if(g[fl[0]]==null||!isFinite(g[fl[0]]))return;
+          var cur=gi===t[1].length-1;
+          var sr=chart.addLineSeries({color:fl[1],lineWidth:t[3],lineStyle:LightweightCharts.LineStyle.Dashed,title:cur?fl[2]:"",lastValueVisible:cur,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
+          sr.setData(segData(t[1],gi,fl[0]));lvS[t[0]].push({s:sr,gi:gi,f:fl[0],g:t[1]});
+        });
+      };
       [["w",gW,"PW",1],["d",gD,"PD",1]].forEach(function(t){
         t[1].forEach(function(g,gi){
-          if(gi===0&&false)return;
-          (t[0]==="w"?[["c","#8a3ffc",t[2]+"C"],["h","#a3e635",t[2]+"H"],["l","#ff7a59",t[2]+"L"]]:[["c","#b8c4d9",t[2]+"C"],["h","#00b862",t[2]+"H"],["l","#ff4444",t[2]+"L"]]).forEach(function(fl){
-            if(g[fl[0]]==null||!isFinite(g[fl[0]]))return;
-            var cur=gi===t[1].length-1;
-            var sr=chart.addLineSeries({color:fl[1],lineWidth:t[3],lineStyle:LightweightCharts.LineStyle.Dashed,title:cur?fl[2]:"",lastValueVisible:cur,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}});
-            sr.setData(segData(t[1],gi,fl[0]));lvS[t[0]].push({s:sr,gi:gi,f:fl[0],g:t[1]});
-          });
+          if(gi===t[1].length-1||g.idx[g.idx.length-1]>=lvLo)lvMake(t,gi);
+          else lvQ.push({at:g.idx[g.idx.length-1],t:t,gi:gi});
         });
       });
+      lvQ.sort(function(x,y){return x.at-y.at;}); // taken from the end: newest first
+      var lvTurn=function(){
+        if(myTok!==_chartLoadToken||!chartDiv.isConnected||lvS.sig!==sig||!lvQ.length)return; // (not gone(): that name is a T / M / B helper in here) chart closed, or the lines were worked out again meanwhile
+        var t0=performance.now();
+        try{do{var q=lvQ.pop();lvMake(q.t,q.gi);}while(lvQ.length&&performance.now()-t0<8);}catch(e){_dbg(e);return;}
+        setTimeout(lvTurn,16);
+      };
+      if(lvQ.length)setTimeout(lvTurn,120);
     }else{ // same periods: only the newest one grows with new bars
       [["d",gD],["w",gW]].forEach(function(t){lvS[t[0]].forEach(function(x){if(x.gi===t[1].length-1){x.g=t[1];try{x.s.setData(segData(t[1],x.gi,x.f));}catch(e){window._dbg&&_dbg(e);}}});}); // with today's bar list, not the one from when the line was made
     }
