@@ -599,7 +599,7 @@ function _dbgClean(u){return String(u).replace(/[?#].*$/,"");}
 function _dbgWhich(u){
   try{
     var q=new URL(String(u),location.href).searchParams,out=[];
-    ["symbol","sym","ticker","instrument","instruments","cat","$where","rng","id","user_id"].forEach(function(n){var v=q.get(n); if(v!==null&&!/^(gt|gte|lt|lte)\./.test(v)) out.push(n.replace("$","")+"="+v);});
+    ["symbol","sym","ticker","instrument","instruments","cat","$where","rng","id","user_id"].forEach(function(n){var v=q.get(n); if(n==="user_id"&&v&&v.indexOf("in.")===0) v="sync check"; if(v!==null&&!/^(gt|gte|lt|lte)\./.test(v)) out.push(n.replace("$","")+"="+v);});
     return out.length?"  ["+out.join(" ").slice(0,160)+"]":"";
   }catch(x){return "";}
 }
@@ -1361,7 +1361,7 @@ var _syncBad={},_syncBusyN=0,_syncOkAt=0;
 try{_syncOkAt=Number(localStorage.getItem("edge_sync_ok_at"))||0;}catch(e){}
 function _syncTrack(method,path,body,p){
   var row=body&&body.user_id;
-  if(!row){var m=path.match(/user_id=eq\.([^&]+)/);row=m?decodeURIComponent(m[1]):path;}
+  if(!row){var m=path.match(/user_id=eq\.([^&]+)/);row=m?decodeURIComponent(m[1]):path.indexOf("user_id=in.")>-1?"check":path;} // the combined check asks for a changing list of rows: one name for all of them
   var k=method+" "+row;
   _syncBusyN++;
   return p.then(function(r){
@@ -4417,20 +4417,28 @@ function rayBasStatus(){ // console: when it last tried, what came of it, and th
   var l=window._rayBasLast,b=rayBasAll().NQ,o={lastTry:l?new Date(l.t).toString():"never",result:l?l.r:"not run yet",gap:b||"none",gapAgeMin:b&&b.u?Math.round((Date.now()-b.u)/60000):null};
   console.log(JSON.stringify(o,null,1));return o;
 }
+// Closed 400R bars of the last 3 days as [time,close], from the saved copy plus the newest bars. Never rejects.
+function rayBasBars(){
+  var from=Math.floor(Date.now()/1000)-259200;
+  return rangeFetchAll().then(function(rows){
+    var old=_rangeCache,n=rows.length;
+    if(n&&(!old||rows[n-1].id>old.rows[old.rows.length-1].id||!old.full)) rangeStore(rows);
+    return rows.filter(function(r){return r.done&&+r.t>=from;}).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
+  }).catch(function(e){window._dbg&&_dbg(e);return [];});
+}
 function rayBasMeasure(){
   if(navigator.onLine===false){rayBasNote("skipped: offline");return;}
   if(_rayBasBusy&&Date.now()-_rayBasBusy<60000)return;
   var tk="";try{tk=ls("oanda_token","")||"";}catch(e){window._dbg&&_dbg(e);}if(!tk){rayBasNote("skipped: no OANDA token saved");return;}
   var my=++_rayBasRun;_rayBasBusy=Date.now();
-  var H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},now=Math.floor(Date.now()/1000);
   Promise.all([
-    rayFetchT(SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=t,c&done=eq.true&t=gte."+(now-259200)+"&order=t.asc&limit=1000",{headers:H},15000).then(function(r){if(!r.ok)throw new Error("rb "+r.status);return r.json();}).catch(function(e){window._dbg&&_dbg(e);return [];}), // only the fallback
     rayFetchT("https://api-fxpractice.oanda.com/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000",{headers:{Authorization:"Bearer "+tk}},15000).then(function(r){if(!r.ok)throw new Error("oanda "+r.status);return r.json();})
   ]).then(function(a){
-    var F=(Array.isArray(a[0])?a[0]:[]).map(function(r){return [+r.t,parseFloat(r.c)];}).filter(function(q){return q[0]>0&&isFinite(q[1]);});
-    var C=((a[1]&&a[1].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
+    var C=((a[0]&&a[0].candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];});
     return rayBasFromNT(C).then(function(nt){
-      var f=nt,src="nt";
+      return nt?[nt,[]]:rayBasBars().then(function(F){return [null,F];}); // the 400R bars are only the fallback: not downloaded while NinjaTrader answers
+    }).then(function(x){
+      var f=x[0],F=x[1],src="nt";
       if(!f){f=rayBasFit(rayBasCut(F,C),C);src="web";}
       if(!f){rayBasNote("no reading: EdgeFeed unreachable or too few matching minutes, and the bar fit had too little");return;}
       var m=JSON.parse(JSON.stringify(rayBasAll())),now=Date.now();
@@ -4523,23 +4531,55 @@ function rayCloudSync(){
     return supaFetch("POST","edge_data",{user_id:id,trades:[],levels:[],week_levels:[],settings:{rays:merged,del:del,bas:cbas},updated_at:new Date().toISOString()});
   }).catch(_dbg).then(function(){_rayBusy=false;if(_rayAgain){_rayAgain=false;if(_rayNowAfter){_rayNowAfter=false;rayCloudSync();}else rayCloudSoon();}});
 }
-// Every device checks every 5s (and the moment you come back). The desktop app keeps checking while minimized or on another tab, because the GPU chart
-// gets its rays from here. Phones only check while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
+// Every device checks every 5s (and the moment you come back) through syncCheck. The desktop app keeps checking while minimized or on another tab, because the GPU chart
+// gets its rays from here. Phones only check rays while Edge is open on a chart. The tick runs in a worker: page timers slow to once a minute in a hidden window.
 var _rayTickAt=0;
 function rayTick(){
-  var desk=!!window._edgeDesktop;
-  if(!_edgeSessGet()) return; // signed out: these checks must never bring up the sign-in screen
-  if(!desk&&(document.hidden||!_rayAtt.length)) return;
-  if(Date.now()-_rayTickAt<4500) return;
-  _rayTickAt=Date.now();rayCloudSync();
-  if(desk&&document.hidden) rayLinkSync();
+  syncCheck(false);
+  if(!window._edgeDesktop||!document.hidden||!_edgeSessGet()||Date.now()-_rayTickAt<4500) return;
+  _rayTickAt=Date.now();rayLinkSync();
 }
+// ── ONE CHECK FOR EVERYTHING THAT SYNCS (Supabase logs every request, free plan = 1 GB of logs a month) ──
+// Rays, active account, trades, headlines seen and NinjaTrader picks each used to ask the cloud on their own timer. Now one request every 5s asks for the time stamps of all their rows,
+// and only a row whose stamp moved runs its own sync. A row also runs when its last read or save failed, after being offline, and every 5 min in case something slipped through.
+// A new synced row belongs in the list below, not on a new timer. Local changes are still sent at once by each part itself.
+var _chk={at:0,busy:0,seen:{},ran:{},off:false,load:0};
+function _chkEditing(){return !!(State.adding||State.editing||State.pb_adding||State.pb_editing!==undefined);}
+function syncCheck(now){
+  var desk=!!window._edgeDesktop,t=Date.now(),hid=document.hidden,main=getSyncId();
+  if(hid&&!desk) return;
+  if(navigator.onLine===false){_chk.off=true;return;}
+  if(!_edgeSessGet()){if(!hid&&!_chkEditing()) _edgeShowSignIn();return;}
+  if(t-_chk.at<(now?1000:4500)||(_chk.busy&&t-_chk.busy<20000)) return;
+  if(_chk.off){_chk.off=false;_chk.seen={};} // edits made while offline still have to go up
+  _chk.at=_chk.busy=t;
+  var jobs=[];
+  if(desk||_rayAtt.length) jobs.push([getSyncId()+"__rays",rayCloudSync]);
+  if(!hid) jobs.push([getActiveSyncId(),function(){if(_chkEditing()||_activePushing) return false;pollActiveAccount();}]);
+  if(!hid&&!window._edgeDetached&&_hf.btn) jobs.push([hfSeenId(),hfSeenSync]);
+  if(!hid&&!isMobile()&&location.protocol!=="file:") jobs.push([getSyncId()+"__nt",_ntPickSync]);
+  var list="("+[main].concat(jobs.map(function(j){return j[0];})).map(function(x){return '"'+x+'"';}).join(",")+")";
+  supaFetch("GET","edge_data?user_id=in."+encodeURIComponent(list)+"&select=user_id,updated_at").then(function(r){
+    if(!r.ok) throw new Error("sync check HTTP "+r.status);
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows)) throw new Error("bad sync check");
+    var at={};rows.forEach(function(x){at[x.user_id]=x.updated_at;});
+    pollCloud(at[main]);
+    jobs.forEach(function(j){
+      var k=j[0],ts=at[k]||"none";
+      if(ts===_chk.seen[k]&&!_syncBad["GET "+k]&&!_syncBad["POST "+k]&&t-(_chk.ran[k]||0)<300000) return;
+      try{if(j[1]()===false) return;}catch(e){_dbg(e);return;}
+      _chk.seen[k]=ts;_chk.ran[k]=t;
+    });
+  }).catch(_dbg).then(function(){if(_chk.busy===t) _chk.busy=0;});
+}
+window.addEventListener("offline",function(){_chk.off=true;});
 (function(){
   try{var w=new Worker(URL.createObjectURL(new Blob(["setInterval(function(){postMessage(0)},1000)"],{type:"text/javascript"})));w.onmessage=rayTick;}
   catch(e){_dbg(e);setInterval(rayTick,1000);}
 })();
-function rayWake(){if(document.hidden){rayFlush();return;}if(_edgeSessGet()&&(_rayAtt.length||window._edgeDesktop)){_rayTickAt=Date.now();rayCloudSync();}}
-document.addEventListener("visibilitychange",rayWake);window.addEventListener("focus",rayWake);window.addEventListener("pageshow",rayWake);window.addEventListener("pagehide",rayFlush);
+document.addEventListener("visibilitychange",function(){if(document.hidden)rayFlush();});window.addEventListener("pagehide",rayFlush);
 // o: {chart,series,chartDiv,sym,getBars,onOpen,isDead,simple}. simple=true: this chart has no other right-click menu, so right-click opens a one-row "Add horizontal ray" menu.
 function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
@@ -5459,7 +5499,7 @@ var _hf={seen:0,btn:null,pop:null,timer:0,placeT:0};
 function hfSeenLoad(){try{_hf.seen=+(localStorage.getItem("edge_hf_seen")||0)||0;}catch(e){window._dbg&&_dbg(e);}}
 function hfSeenSave(){try{localStorage.setItem("edge_hf_seen",String(_hf.seen));}catch(e){window._dbg&&_dbg(e);}}
 // Cross-device "seen" marker: its own tiny cloud row (<sync id>__hfseen), highest timestamp wins. Opening the headlines on one
-// device raises it; every other device adopts it on its next check (12 s, and on resume) and drops the icon, so it never alerts twice.
+// device raises it; every other device adopts it on its next check (5 s, and on resume) and drops the icon, so it never alerts twice.
 function hfSeenId(){return getSyncId()+"__hfseen";}
 function hfSeenSync(){
   if(window._edgeDetached) return Promise.resolve();
@@ -5581,10 +5621,7 @@ function hfInit(){
   _hf.timer=setInterval(hfPoll,150000);
   _hf.placeT=setInterval(function(){if(_hf.btn&&_hf.btn.style.display!=="none")hfPlace();},3000);
   window.addEventListener("resize",hfPlace);
-  document.addEventListener("visibilitychange",function(){if(!document.hidden){hfPoll();hfSeenSync();}});
-  window.addEventListener("focus",function(){if(!document.hidden)hfSeenSync();});
-  window.addEventListener("pageshow",function(){hfSeenSync();}); // iOS home-screen PWAs often skip visibilitychange
-  setInterval(function(){if(!document.hidden)hfSeenSync();},12000);
+  document.addEventListener("visibilitychange",function(){if(!document.hidden)hfPoll();}); // the seen marker itself comes in through syncCheck
 }
 window.addEventListener("load",function(){setTimeout(hfInit,1500);});
 // ─── FX: risk gauge + currency strength + cross-rate grid (popup opened by the globe icon on the Analyst tab) ───
@@ -6454,8 +6491,7 @@ function _ntPickSync(){
   }).catch(_dbg).then(function(){_ntPickBusy=false;if(_ntPickAgain){_ntPickAgain=false;_ntPickSoon();}});
 }
 setTimeout(_ntPickSync,5000);
-setInterval(function(){if(!document.hidden) _ntPickSync();},15000);
-document.addEventListener("visibilitychange",function(){if(!document.hidden) _ntPickSync();});
+// after that syncCheck runs it when the row changes
 // ── Live P&L in the account chip while a trade is open (switch: last row of the chip's menu, starts ON). Same math as the chart's LONG / SHORT label:
 // (last futures price - average entry) x direction x dollars per point x contracts, before commissions. Follows the account that is in the trade: the picked one if it is in, else the first that is.
 // Positions come from EdgeFeed /orders for NQ, the chart's symbol, and any symbol already seen in a trade. Prices come from /pstream (one stream per page, shared with the chart), or the newest bar when no tick came for 3 s.
@@ -12029,12 +12065,42 @@ var _ntSaved=null; // NinjaTrader's 400R bars from the last time a range chart w
 function rangeCacheMerge(rows){
   if(!_rangeCache) return;
   var first=rows[0].id,had=_rangeCache.rows[_rangeCache.rows.length-1];
-  _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000)};
+  _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000),full:_rangeCache.full};
   if(had&&rows[rows.length-1].id>had.id) chartIdbPut(RANGE_CACHE_KEY,_rangeCache); // a new bar opened: keep the disk copy current too
 }
-function rangeStore(rows){_rangeCache={t:Date.now(),rows:rows};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+function rangeStore(rows){_rangeCache={t:Date.now(),rows:rows,full:rows._full===true};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
 // Up to 6000 rows, oldest first. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
+// EGRESS (Supabase free plan = 5 GB a month): the full 6000 rows are about 550 KB, so they are only downloaded when there is no complete saved copy, or when the stored bars were rewritten
+// (NinjaTrader import, contract roll). Otherwise only the bars from the last few saved ones on are asked for. One download at a time, shared by everything that asks.
+var _rangeBusy=null,_rangeBusyAt=0;
 function rangeFetchAll(onFirst){
+  if(_rangeBusy&&Date.now()-_rangeBusyAt<45000) return _rangeBusy; // one that hangs is dropped after 45 s
+  _rangeBusyAt=Date.now();
+  var p=_rangeBusy=rangeSaved(3).then(function(c){return c?rangeFetchNew(c.rows):null;}).then(function(rows){return rows||rangeFetchFull(onFirst);}),end=function(){if(_rangeBusy===p) _rangeBusy=null;};
+  p.then(end,end);return p;
+}
+// The complete saved copy, or null. The disk read gives up after 0.4 s, so a slow phone gets a few tries before everything is downloaded again.
+function rangeSaved(n){
+  if(_rangeCache) return Promise.resolve(_rangeCache.full&&_rangeCache.rows.length>20?_rangeCache:null);
+  return chartIdbGet(RANGE_CACHE_KEY).then(function(c){return c?(c.full&&c.rows&&c.rows.length>20?c:null):n>1?rangeSaved(n-1):null;});
+}
+// Saved rows plus everything newer. null = the saved bars no longer match the server (or are too far behind): download them all.
+function rangeFetchNew(base){
+  var Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done",keep=base.length-5,tail=base.slice(keep);
+  function get(from,acc,n){
+    return rayFetchT(Q+"&order=id.asc&id=gte."+from+"&limit=1000",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},cache:"no-store"},25000).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(p){
+      acc=acc.concat(n?p.slice(1):p); // a later page starts with the last row of the one before
+      return p.length<1000?acc:n>=3?null:get(p[p.length-1].id,acc,n+1);
+    });
+  }
+  return get(tail[0].id,[],0).then(function(rows){
+    if(!rows||rows.length<tail.length) return null;
+    var same=tail.every(function(a,i){var b=rows[i];return a.id===b.id&&+a.t===+b.t&&+a.o===+b.o&&(!a.done||(+a.h===+b.h&&+a.l===+b.l&&+a.c===+b.c));}); // a bar that was still forming may have grown
+    if(!same) return null;
+    var out=base.slice(0,keep).concat(rows).slice(-6000);out._full=true;return out;
+  });
+}
+function rangeFetchFull(onFirst){
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
   var ps=[0,1,2,3,4,5].map(function(i){return fetch(Q+"&order=id.desc&limit=1000&offset="+(i*1000),{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);});});
   ps.forEach(function(p){p.catch(function(__e){window._dbg&&_dbg(__e);});});
@@ -12043,7 +12109,7 @@ function rangeFetchAll(onFirst){
     var acc=p0.slice(),chain=Promise.resolve(p0.length===1000),short=false;
     ps.slice(1).forEach(function(pp){chain=chain.then(function(more){if(!more)return false;return pp.then(function(p){acc=acc.concat(p);return p.length===1000;},function(__e){window._dbg&&_dbg(__e);short=true;return false;});});}); // an older page that fails just means less history
     return chain.then(function(){var seen={},out=acc.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;}).reverse();
-      if(!short||!out.length) return out;
+      if(!short||!out.length){out._full=!short&&out.length>0;return out;}
       return chartIdbGet(RANGE_CACHE_KEY).then(function(c){ // a page failed: keep the older bars already saved (only when they overlap, never leaving a hole)
         var old=((_rangeCache||c)||{}).rows||[],f=out[0].id;
         return old.length&&old[old.length-1].id>=f?old.filter(function(r){return r.id<f;}).concat(out).slice(-6000):out;
@@ -13664,9 +13730,13 @@ function rangeChartTab(){
     if(ntOn&&livePaintFn)livePaintFn("nt");
     if(!isMobile())ntT=setInterval(ntTick,250);
   }
+  var pollAt=0;
   function poll(){
     if(gone()){clearInterval(timer);return;}
     if(document.hidden||!series||ntOn) return;
+    // delayed bars: ask every 15 s. LIVE bars: every 3 s. (Each request is a line in Supabase's logs, 1 GB a month on the free plan.)
+    if(!(_rangeLive.on&&Date.now()-_rangeLive.t<180000)&&Date.now()-pollAt<14500) return;
+    pollAt=Date.now();
     fetch(Q+"&id=gte."+Math.max(0,lastId)+"&order=id.asc&limit=200",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(rows){
       if(gone()||ntOn) return;
       if(!rows.length){if(lastId){clearInterval(timer);loadFresh();}return;}
@@ -24681,9 +24751,17 @@ function newsFeedFetch(force,onOpen){
   var id=encodeURIComponent(getSyncId()+"__news");
   // REFRESH button: ask the market-news Edge Function to re-pull the feeds first, then read the row it saves
   var pre=force?fetch(SUPA_URL+"/functions/v1/market-news",{cache:"no-store",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}}).catch(_dbg):Promise.resolve();
-  return pre.then(function(){return supaFetch("GET","edge_data?user_id=eq."+id+"&select=settings");}).then(function(r){
+  // the list is large: ask for its time stamp first and download it only when it is not the one already here
+  return pre.then(function(){return _nf.fetchedAt&&_nf.items.length?supaFetch("GET","edge_data?user_id=eq."+id+"&select=at:settings->fetchedAt"):null;}).then(function(r){
+    if(!r) return null;
     if(!r.ok) throw new Error("HTTP "+r.status);
     return r.json();
+  }).then(function(a){
+    if(a&&a[0]&&a[0].at&&String(a[0].at)===String(_nf.fetchedAt)) return null; // same list
+    return supaFetch("GET","edge_data?user_id=eq."+id+"&select=settings").then(function(r){
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      return r.json();
+    });
   }).then(function(rows){
     var st=rows&&rows[0]&&rows[0].settings;
     if(st&&st.news){
@@ -25821,30 +25899,29 @@ initAutoSync();
   }); // edgeAuthReady
 })();
 
-// Poll edge_data every 10 seconds to stay in sync across computers
+// Called by syncCheck every 5 seconds with the main row's time stamp, to stay in sync across computers
 // Guard: skip if user has a form open or a sync is in-flight to avoid wiping unsaved changes
 // Guard: skip entirely while the tab is hidden — no point pulling updates nobody can see
-// Guard: check updated_at first (cheap) and only pull the full row (trades/levels/settings)
-// when it actually changed — most polls previously re-fetched identical data. Playbook
+// Guard: only pull the full row (trades/levels/settings) when its time stamp moved, or
+// when the last load failed, and never two loads at once. Playbook
 // images are a separate row/poll now — see pollCloudImages below.
-function pollCloud(){
+function pollCloud(ts){
   if(document.hidden&&!window._edgeDesktop) return; // desktop: the GPU chart may be the window in front, but the phone's cleared 1k icons must still arrive
   if(State.adding||State.editing||State.pb_adding||State.pb_editing!==undefined) return;
   if(_syncInFlight) return; // don't overwrite while upload is pending
   var currentId=getSyncId();
-  checkCloudChanged(currentId,function(changed){
-    if(changed===false) return; // nothing new — skip the full fetch
-    // changed===true or changed===null (check failed) fall through to the real load,
-    // same as the old unconditional behavior, so a flaky check never blocks a real sync
+  if(!_lastKnownUpdatedAt&&performance.now()<10000) return; // the load at start-up is still on its way
+  if(!ts||(Date.parse(ts)===Date.parse(_lastKnownUpdatedAt||"")&&!_syncBad["GET "+currentId])) return; // nothing new — skip the full fetch
+  if(_chk.load&&Date.now()-_chk.load<20000) return;
+  _chk.load=Date.now();
     var snapBefore=JSON.stringify({trades:State.trades,levels:State.levels,weekLevels:State.weekLevels,accounts:State.accounts,cg:State.cg,nd:State.ntDet,aa:State.activeAccount,atr:[ls("atrsltp",null),ls("rbatr",null),ls("rsi_cfg",null)]});
     loadFromCloud(currentId,function(ok){
+      _chk.load=0;
       if(!ok) return;
       var snapAfter=JSON.stringify({trades:State.trades,levels:State.levels,weekLevels:State.weekLevels,accounts:State.accounts,cg:State.cg,nd:State.ntDet,aa:State.activeAccount,atr:[ls("atrsltp",null),ls("rbatr",null),ls("rsi_cfg",null)]});
       if(snapAfter!==snapBefore) renderSoft();
     });
-  });
 }
-setInterval(pollCloud,10000);
 // Cleared 1k icons <-> the GPU chart. This used to run only while a web chart was open and visible, so a clear made on the phone (or on the GPU chart)
 // never crossed while the desktop web page sat behind the GPU window. Same exchange as the chart's k1DisLink: the newest clear (_ts) wins.
 var _k1gBusy=false;
@@ -25858,12 +25935,11 @@ function k1GlobalLink(){
   }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);_k1gBusy=false;});
 }
 setInterval(k1GlobalLink,3000);setTimeout(k1GlobalLink,2500);
-// Catch up immediately when the tab becomes visible again, instead of waiting up to 10s
-function _resumeCatchUp(){ if(!document.hidden){ pollActiveAccount(); pollCloud(); } }
+// Catch up immediately when the tab becomes visible again, instead of waiting up to 5s
+function _resumeCatchUp(){ if(!document.hidden) syncCheck(true); }
 document.addEventListener("visibilitychange",_resumeCatchUp);
 window.addEventListener("pageshow",_resumeCatchUp); // iOS home-screen PWAs often skip visibilitychange
 window.addEventListener("focus",_resumeCatchUp);
-setInterval(pollActiveAccount,8000);
 
 // Images change far less often than trades/notes, so this polls on a much
 // slower cadence and only pulls the (potentially large) image blob when
