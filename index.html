@@ -12426,6 +12426,31 @@ function rangeAgg(rows,R){
 // 1k EMAs (13 and 50) for the timeframe charts: the same maths as the 400R chart's k1Calc (EMA of the 1k bar closes, first close as the seed), from the stored 400R rows. These are FUTURES prices
 // (the caller adds the futures->CFD gap). Refreshed at most once a minute; the big history is kept in memory, written to the saved copy only every 10 minutes.
 var _k1E={p13:null,p50:null,lv:null,t:0,busy:false,idb:0,sig:""}; // lv = the previous (last closed) 1k candle {h,l,m} + t = when the forming one opened (UTC s)
+// 1kH / 1kM / 1kL on the timeframe charts: the futures->CFD gap locked at the time the lines start (when the forming 1k bar opened), so they sit on the same candles as on the 400R chart. The gap
+// shrinks by about 3 points a day, so today's gap would push them off. Measured from the opens of the 24 400R bars nearest to that time against OANDA's 1-minute candles (rayBasFit), so it needs no
+// NinjaTrader and is the same on every device. Kept in localStorage "edge_k1_gap" {t,g,n}; measured again (every 30 min at most) until 12 later bars exist. Until measured: today's gap less the drift.
+// The 1k 13 / 50 lines stay on today's gap: they move with the live price.
+var K1_GAP_DAY=3,_k1G={v:(function(){try{var o=JSON.parse(localStorage.getItem("edge_k1_gap")||"null");return o&&isFinite(o.t)&&typeof o.g==="number"&&isFinite(o.g)?o:null;}catch(e){return null;}})(),at:0,for:0,busy:false,near:null};
+function k1LvGap(t){
+  if(_k1G.v&&_k1G.v.t===t) return _k1G.v.g;
+  var b=rayBasAll().NQ;return b&&typeof b.v==="number"&&isFinite(b.v)?b.v-K1_GAP_DAY*Math.max(0,(b.u||Date.now())/1000-t)/86400:null;
+}
+function k1GapNear(rows,t){ // [[time, open + drift since t]] of the 12 bars up to t and the 12 after it
+  var i=0;while(i<rows.length&&+rows[i].t<=t) i++;
+  return {t:t,n:Math.min(12,rows.length-i),F:rows.slice(Math.max(0,i-12),i+12).map(function(r){return [+r.t,parseFloat(r.o)+K1_GAP_DAY*(+r.t-t)/86400];})};
+}
+function k1GapMeasure(cb){
+  var N=_k1G.near,v=_k1G.v,now=Date.now();
+  if(!N||_k1G.busy||navigator.onLine===false||(v&&v.t===N.t&&(v.n>=12||v.n>=N.n))||(_k1G.for===N.t&&now-_k1G.at<1800000)) return;
+  var tk=ls("oanda_token","")||"";if(!tk) return;
+  _k1G.busy=true;_k1G.at=now;_k1G.for=N.t;
+  var to=Math.min(N.F[N.F.length-1][0]+1800,Math.floor(now/1000)-60);
+  rayFetchT(OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity=M1&price=M&count=5000&to="+encodeURIComponent(new Date(to*1000).toISOString()),{headers:{Authorization:"Bearer "+tk}},20000).then(function(r){if(!r.ok) throw new Error("oanda "+r.status);return r.json();}).then(function(j){
+    var C=((j&&j.candles)||[]).filter(function(c){return c.mid;}).map(function(c){return [Math.floor(new Date(c.time).getTime()/1000),parseFloat(c.mid.o),parseFloat(c.mid.c)];}),f=rayBasFit(N.F,C);
+    if(!f) return;
+    _k1G.v={t:N.t,g:+f.v.toFixed(2),n:N.n};localStorage.setItem("edge_k1_gap",JSON.stringify(_k1G.v));
+  }).catch(function(e){_k1G.at=Date.now()-1680000;window._dbg&&_dbg(e);}).then(function(){_k1G.busy=false;if(cb) cb();}); // failed: again in 2 minutes
+}
 function k1EmaRefresh(cb){
   if(_k1E.busy||Date.now()-_k1E.t<55000) return;
   _k1E.busy=true;_k1E.t=Date.now();
@@ -12442,10 +12467,11 @@ function k1EmaRefresh(cb){
     if(!kept&&Date.now()-_k1E.idb>600000){_k1E.idb=Date.now();chartIdbPut(RANGE_BIG_KEY,_bigCache);}
     var lr=rows[rows.length-1],sig=_rbFix.ts+"|"+rows.length+"|"+lr.id+"|"+lr.c+"|"+lr.h+"|"+lr.l;
     if(sig===_k1E.sig) return;
-    var bars=rangeAgg(rbPatch(rows),1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
+    var all=rbPatch(rows),bars=rangeAgg(all,1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
     _k1E.p13=r[0];_k1E.p50=r[1];_k1E.sig=sig;
     var nb=bars.length,pb=nb>1&&bars[nb-2].done?bars[nb-2]:null;_k1E.lv=pb?{h:pb.h,l:pb.l,m:Math.round((pb.h+pb.l)/2*4)/4,t:+bars[nb-1].t}:null; // same rule as the 400R chart's k1Lv
-  }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){_k1E.busy=false;if(cb) cb();});
+    if(_k1E.lv) _k1G.near=k1GapNear(all,_k1E.lv.t);
+  }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){_k1E.busy=false;if(cb) cb();k1GapMeasure(cb);});
 }
 // ── 400R star icons from the desktop app to the phone: cloud row "<syncId>__k1ic" = {ts, list:[{k:kind,s:"h"/"l",t:bar time,p:price}]}.
 // The desktop app writes it while its 400R is open (when the icons change, and once a minute to say it is still there); the phone reads it every 10 s while its 400R is open.
@@ -18196,7 +18222,7 @@ function expiryEvents(sym){
 
       // ── 1kH / 1kM / 1kL on NQ's timeframe charts: the previous 1k candle's high / mid / low, same look as on the 400R chart. ──
       // Shown with: INTRADAY (always) and the MA button on 2m to 1h, the RSI button on 4h, the VWAP button on 8h / D, the FVG button on W. The 400R chart keeps its own 1k button.
-      // Futures prices: the stored futures->CFD gap (the one the rays use) is added; no gap stored yet = not drawn. From the candle where the forming 1k bar opened to the right edge.
+      // Futures prices: the futures->CFD gap of the time the lines start is added (k1LvGap); no gap stored yet = not drawn. From the candle where the forming 1k bar opened to the right edge.
       window._k1TfRepaint=null;
       if(sym==="NQ"&&!eodOnly&&candles.length&&(INTRA_TFS.indexOf(tf)>-1||["4h","8h","1d","1w"].indexOf(tf)>-1)) (function(){
         var repaint=null,img=null;
@@ -18207,8 +18233,8 @@ function expiryEvents(sym){
           paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
             if(!on()||!candles.length) return;
             if(Date.now()-_k1E.t>60000) k1EmaRefresh(function(){if(repaint) repaint();});
-            var v=_k1E.lv,b=rayBasAll().NQ;
-            if(!v||!b||typeof b.v!=="number"||!isFinite(b.v)) return;
+            var v=_k1E.lv,gp=v?k1LvGap(v.t):null;
+            if(gp==null) return;
             target.useMediaCoordinateSpace(function(sc){
               var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,t0=v.t-etOff(v.t),lo=0,hi=candles.length;
               while(lo<hi){var md=(lo+hi)>>1;if(candles[md].time<=t0) lo=md+1;else hi=md;} // the candle the forming 1k bar opened in
@@ -18217,7 +18243,7 @@ function expiryEvents(sym){
               if(!img) img=vtxSprite();
               ctx.save();ctx.strokeStyle="#c4b5fd";ctx.fillStyle="#c4b5fd";ctx.lineWidth=1.5;
               [[v.h,"H",[9,3,2,3]],[v.m,"M",[2,4]],[v.l,"L",[9,3,2,3]]].forEach(function(d){
-                var y=series.priceToCoordinate(d[0]+b.v);if(y==null||y<-24||y>H+24) return;y=Math.round(y)+0.5;
+                var y=series.priceToCoordinate(d[0]+gp);if(y==null||y<-24||y>H+24) return;y=Math.round(y)+0.5;
                 var cut=tfTags.filter(function(t){return Math.abs(t[1]-y)<8&&t[0]+t[2]>x0;}).sort(function(p,q){return p[0]-q[0];}),xs=x0; // the line stops at an MA / VWAP tag and goes on after it
                 ctx.setLineDash(d[2]);ctx.beginPath();cut.forEach(function(t){if(t[0]-3>xs){ctx.moveTo(xs,y);ctx.lineTo(t[0]-3,y);}xs=Math.max(xs,t[0]+t[2]+3);});if(xs<W){ctx.moveTo(xs,y);ctx.lineTo(W,y);}ctx.stroke();ctx.setLineDash([]);
                 // mark: above the line near the price tags; when an MA / VWAP tag is there: below the line, else at the start of the line
