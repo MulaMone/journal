@@ -5294,8 +5294,8 @@ function edgeSectorsPanel(embed){
     all.forEach(function(r){
       var row=document.createElement("div"),p=r.v>=0,w=Math.round(Math.abs(r.v)/mx*100),col=p?G:R;
       row.style.cssText="display:grid;grid-template-columns:"+COLS+";align-items:center;gap:8px;"+(embed?"flex:1;min-height:30px;padding:0 4px;font-size:"+(mob?"13":"14")+"px;":"padding:5px 4px;font-size:12px;")+"border-bottom:1px solid var(--border);"+(r.b?"background:rgba(34,211,238,.09);border-left:2px solid "+CC+";":"");
-      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":r.t==="XLK"?"color:#ffffff;":"color:var(--text2,#9fb3d6);");nm.textContent=(mob&&r.b?"S&P 500":r.n)+" ";
-      var tk=document.createElement("span");tk.style.cssText="color:"+(r.t==="XLK"?"#ffffff":"var(--text3)")+";font-size:10px;font-weight:400;";tk.textContent=r.t;if(!mob)nm.appendChild(tk);
+      var nm=document.createElement("div");nm.style.cssText="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"+(r.b?"color:"+CC+";font-weight:700;":r.t==="XLK"?"color:#ffab00;":"color:var(--text2,#9fb3d6);");nm.textContent=(mob&&r.b?"S&P 500":r.n)+" ";
+      var tk=document.createElement("span");tk.style.cssText="color:"+(r.t==="XLK"?"#ffab00":"var(--text3)")+";font-size:10px;font-weight:400;";tk.textContent=r.t;if(!mob)nm.appendChild(tk);
       var pr=document.createElement("div");pr.style.cssText="text-align:right;color:var(--text2,#9fb3d6);font-variant-numeric:tabular-nums;";pr.textContent=alFmtS(r.c);
       var bw=document.createElement("div");bw.style.cssText=embed?"height:44%;max-height:22px;":"height:12px;";
       var seg=document.createElement("div");seg.style.cssText="width:"+w+"%;height:100%;background:"+(r.b?CC:col)+";border-radius:0 3px 3px 0;";bw.appendChild(seg);
@@ -5332,6 +5332,19 @@ function edgeSectorsPanel(embed){
 // ─── S&P 500 HEATMAP (TradingView free widget, ~15 min delayed for non-subscribers) ───
 var _hmState={open:false,mono:false};
 var _hmCache={t:0,d:null},_hmInflight=null;
+try{var _hmSaved=JSON.parse(localStorage.getItem("edge_hm_last"));if(_hmSaved&&_hmSaved.d&&_hmSaved.d.rows&&_hmSaved.d.rows.length)_hmCache=_hmSaved;}catch(e){window._dbg&&_dbg(e);} // the last heat map survives a restart
+// The sectors and the heat map are loaded while the Analyst tab (where their icon is) is on screen, before the icon is clicked: once when it opens, then once a minute in market hours, every 15 min otherwise.
+// Not on the other tabs: every read is a Supabase call. The open popup refreshes itself. After a failure the next try is 5 min later.
+var _secWarmBad=0;
+function secWarm(){
+  if(State.tab!=="analyst"||document.hidden||navigator.onLine===false||document.getElementById("sec-pop")||Date.now()<_secWarmBad) return;
+  var c=edgeEtClock(),sp=_secCache.d&&_secCache.d.quotes&&_secCache.d.quotes.SPY,shut=!!sp&&sp.age>3600&&c.m>=600&&Date.now()-_secCache.t<1800000;
+  var max=c.d>=1&&c.d<=5&&c.m>=565&&c.m<=965&&!shut?50000:900000,now=Date.now(),bad=function(e){window._dbg&&_dbg(e);_secWarmBad=Date.now()+300000;};
+  if(!_secCache.d||now-_secCache.t>=max) secFetch(false).catch(bad);
+  if(!_hmCache.d||now-_hmCache.t>=max) hmFetch(now-_hmCache.t<55000).catch(bad);
+}
+setInterval(secWarm,60000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden) setTimeout(secWarm,1500);});
 function hmFetch(force){
   if(_hmCache.d&&Date.now()-_hmCache.t<(force?8000:55000)) return Promise.resolve(_hmCache.d);
   if(_hmInflight) return _hmInflight;
@@ -5342,7 +5355,7 @@ function hmFetch(force){
       var et=_dbgET(),mins=et.getHours()*60+et.getMinutes();
       if(!j.live&&_dbgStockDay(et)&&mins>=575&&mins<960&&!getMarketHoliday(et.getMonth(),et.getDate(),et.getFullYear())) _dbg("Heat map live prices unavailable: showing delayed","heatmap");
       if(j.live) _dbgOk("heatmap");
-      _hmCache={t:Date.now(),d:j};return j;
+      _hmCache={t:Date.now(),d:j};try{localStorage.setItem("edge_hm_last",JSON.stringify(_hmCache));}catch(e){window._dbg&&_dbg(e);}return j;
     });
   }).then(function(v){_hmInflight=null;return v;},function(e){_hmInflight=null;throw e;});
 }
@@ -5429,6 +5442,11 @@ function hmOwn(host,hpx,nt){
     hmFetch(false).then(function(j){if(j!==data){data=j;tiles=[];paint();}}).catch(function(__e){window._dbg&&_dbg(__e);if(data)data.live=0;nt.textContent="Refresh failed: showing the last data. Retrying.";});
   }
   var iv=setInterval(function(){if(dead||!host.isConnected){dead=true;clearInterval(iv);return;}tick();},60000);
+  if(_hmCache.d){ // already loaded: draw it now, the fresh one replaces it
+    data=_hmCache.d;paint();
+    if(Date.now()-_hmCache.t>=120000) nt.textContent="Showing saved prices from "+new Date(_hmCache.t).toLocaleString("en-US",{timeZone:"America/New_York",weekday:"short",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET \u00b7 updating\u2026";
+    return hmFetch(true).then(function(j){data=j;tiles=[];paint();},function(e){window._dbg&&_dbg(e);nt.textContent="Refresh failed: showing the last data. Retrying.";});
+  }
   return hmFetch(true).then(function(j){data=j;tiles=[];paint();});
 }
 function edgeHeatmapPanel(embed){
@@ -23250,6 +23268,7 @@ function buildGoldOilRow(data,isM){
 function analystTab(){
   var isM=isMobile();
   var el=div("analyst-tab");
+  setTimeout(secWarm,1500); // sectors + heat map ready before their icon is clicked
   var sh=div("sh");sh.innerHTML="Analyst — <span style='color:#e8f0ff;'>The Fundamentals</span>";el.appendChild(sh);
 
   // ── Intermarket & Cross-Asset Correlations — DXY + 10Y side by side ──
