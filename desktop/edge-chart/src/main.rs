@@ -1970,6 +1970,13 @@ fn ray_http(mut st: std::net::TcpStream) {
         } else {
             format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
         }
+    } else if path == "/rbfix" && method == "POST" {
+        if trade_origin_ok(&head) {
+            let b = rb_fix_http(&body);
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{cors}Content-Length: {}\r\n\r\n{b}", b.len())
+        } else {
+            format!("HTTP/1.1 403 Forbidden\r\n{cors}Content-Length: 0\r\n\r\n")
+        }
     } else if path == "/k1dis" && method == "POST" {
         if trade_origin_ok(&head) {
             let b = k1_dis_http(&body);
@@ -2042,7 +2049,7 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
         }
         let mut clean = rows.clone();
         rb_drop_ghosts(&mut clean);
-        let cs: Vec<Candle> = clean.iter().map(|r| r.1).collect();
+        let cs: Vec<Candle> = rb_view(&clean);
         if cs.is_empty() {
             continue;
         }
@@ -2252,6 +2259,94 @@ fn cache_save(sym: &str, g: &str, cs: &[Candle]) {
         }
     }
 }
+// ── The same 400R / 1k bars as the web chart ──
+// Supabase's copy can have holes. The web page (desktop app) works out which NinjaTrader bars it lacks and POSTs them to 127.0.0.1:7882/rbfix; they are kept in a file every chart window reads.
+// Same rules as the web's rbPatch: in the time from s up to e the stored rows are replaced by b (drawing only, the stored rows stay as they are).
+struct RbSeg {
+    s: i64,
+    e: i64,
+    b: Vec<Candle>,
+    f: Option<Candle>, // the bar that was forming when NinjaTrader was last read
+}
+fn rb_fix_path() -> PathBuf {
+    cache_dir().join("rb400fix.json")
+}
+fn rb_fix_time() -> Option<SystemTime> {
+    std::fs::metadata(rb_fix_path()).and_then(|m| m.modified()).ok()
+}
+fn rb_fix_parse(v: &serde_json::Value) -> Option<(i64, Vec<RbSeg>)> {
+    let ts = v["ts"].as_f64()? as i64;
+    let bar = |a: &serde_json::Value, done: bool| -> Option<Candle> {
+        let a = a.as_array().filter(|a| a.len() == 5)?;
+        let n: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();
+        if n.len() != 5 {
+            return None;
+        }
+        let t = n[0] as i64;
+        Some(Candle { t, e: t + off(t), o: n[1], h: n[2], l: n[3], c: n[4], v: 0.0, done })
+    };
+    let mut out = vec![];
+    for g in v["seg"].as_array()? {
+        let (Some(s), Some(e), Some(b)) = (g["s"].as_f64(), g["e"].as_f64(), g["b"].as_array()) else { continue };
+        let b: Vec<Candle> = b.iter().filter_map(|x| bar(x, true)).collect();
+        if e > s && !b.is_empty() {
+            out.push(RbSeg { s: s as i64, e: e as i64, b, f: bar(&g["f"], true) });
+        }
+    }
+    Some((ts, out))
+}
+/// POST /rbfix: keep it when it is newer than the file.
+fn rb_fix_http(body: &[u8]) -> String {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((ts, _)) = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|v| rb_fix_parse(&v)) else { return "{\"ok\":false}".into() };
+    let have = std::fs::read(rb_fix_path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v["ts"].as_f64()).map_or(-1, |t| t as i64);
+    if ts > have {
+        let _ = std::fs::create_dir_all(cache_dir());
+        let tmp = rb_fix_path().with_extension("tmp");
+        if std::fs::write(&tmp, body).is_err() || std::fs::rename(&tmp, rb_fix_path()).is_err() {
+            return "{\"ok\":false}".into();
+        }
+    }
+    "{\"ok\":true}".into()
+}
+fn rb_fix_load() -> Vec<RbSeg> {
+    std::fs::read(rb_fix_path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| rb_fix_parse(&v)).map_or(vec![], |x| x.1)
+}
+fn rb_fix_apply(rows: Vec<Candle>, segs: &[RbSeg]) -> Vec<Candle> {
+    let mut out = rows;
+    for g in segs {
+        let Some(t0) = out.first().map(|c| c.t) else { break };
+        if g.e - 2 <= t0 {
+            continue; // older than what is loaded
+        }
+        let mut b: Vec<Candle> = g.b.iter().copied().filter(|c| g.s >= t0 || c.t >= t0).collect();
+        if b.is_empty() {
+            continue;
+        }
+        let i0 = out.iter().position(|c| c.t >= g.s).unwrap_or(out.len());
+        let i1 = (i0..out.len()).find(|&i| out[i].t >= g.e - 2).unwrap_or(out.len());
+        let (p, q) = (if i0 > 0 { Some(out[i0 - 1]) } else { None }, out.get(i1).copied());
+        let d1 = p.map_or(0.0, |p| b[0].o - p.c);
+        let d2 = q.map_or(0.0, |q| b[b.len() - 1].c - q.o);
+        let rolled = if p.is_some() && q.is_some() { d1 * d2 > 0.0 && d1.abs().min(d2.abs()) > 100.0 } else { d1.abs() > 400.0 };
+        if rolled {
+            continue; // off by the same amount on both sides: prices from before a contract roll
+        }
+        if let Some(f) = g.f {
+            if !q.map_or(false, |q| (q.t - f.t).abs() <= 2) {
+                b.push(Candle { done: q.is_some(), ..f });
+            }
+        }
+        out.splice(i0..i1, b);
+    }
+    out
+}
+/// Stored rows as they are drawn.
+fn rb_view(rows: &[(i64, Candle)]) -> Vec<Candle> {
+    rb_fix_apply(rows.iter().map(|r| r.1).collect(), &rb_fix_load())
+}
+
 /// The 400R bars saved from the last visit, so a new window paints them at once. Nothing if the file is over 3 days old.
 fn rb_saved() -> Vec<Candle> {
     let age = std::fs::metadata(cache_file("NQ", "400R")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
@@ -2401,6 +2496,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     let mut pf_done: HashSet<String> = HashSet::new();
     let mut m1raw: Vec<Candle> = vec![];
     let mut rb: Vec<(i64, Candle)> = vec![]; // NQ 400R rows from Supabase (id, bar)
+    let mut fix_seen = rb_fix_time(); // the /rbfix file the bars on screen were last drawn with
     let set_status = |s: &str| {
         shared.lock().unwrap().status = s.to_string();
         ctx.request_repaint();
@@ -2467,10 +2563,11 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 // 400R: the bars kept from the last visit show at once (then a small request catches up), like every other timeframe
                 let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                 let rb_warm = is_range && sym == "NQ" && rb.last().map_or(false, |r| now_s - r.1.t < 3600);
+                fix_seen = rb_fix_time();
                 let seed_main: Vec<Candle> = if rb_warm {
-                    rb.iter().map(|r| r.1).collect()
+                    rb_view(&rb)
                 } else if is_range && sym == "NQ" {
-                    let old = if rb.is_empty() { rb_saved() } else { rb.iter().map(|r| r.1).collect() };
+                    let old = if rb.is_empty() { rb_fix_apply(rb_saved(), &rb_fix_load()) } else { rb_view(&rb) };
                     rb.clear(); // only freshly loaded rows are ever polled: topping up old ones could leave a gap
                     old
                 } else if is_range {
@@ -2531,30 +2628,31 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 };
                 let mut early = false; // the 400R chart already opened on the newest bars (see rb_load)
                 let res = if is_range && sym == "NQ" && rb_warm {
-                    rb_poll(&mut rb).map(|_| rb.iter().map(|r| r.1).collect::<Vec<Candle>>())
+                    rb_poll(&mut rb).map(|_| rb_view(&rb))
                 } else if is_range && sym == "NQ" {
                     if !shown {
                         set_status("loading 400R bars…");
                     }
                     rb_load(|first| {
                         // newest bars are in: open the chart now, the older history swaps in behind it without moving the view
+                        let first = rb_view(first);
                         let mut s = shared.lock().unwrap();
                         if !shown {
-                            s.main = first.iter().map(|r| r.1).collect();
+                            s.main = first;
                             s.status.clear();
                             s.version += 1;
                             early = true;
-                        } else if let Some(f) = first.first().map(|r| r.1.t) {
+                        } else if let Some(f) = first.first().map(|c| c.t) {
                             // saved bars on screen: put the newest rows on top of them, but only when they overlap (never leave a hole)
                             if seed_main.last().map_or(false, |l| l.t >= f) {
-                                s.main = seed_main.iter().copied().filter(|c| c.t < f).chain(first.iter().map(|r| r.1)).collect();
+                                s.main = seed_main.iter().copied().filter(|c| c.t < f).chain(first.iter().copied()).collect();
                             }
                         }
                         drop(s);
                         ctx.request_repaint();
                     })
                     .map(|rows| {
-                        let bars: Vec<Candle> = rows.iter().map(|r| r.1).collect();
+                        let bars: Vec<Candle> = rb_view(&rows);
                         rb_save(&rows);
                         rb = rows;
                         bars
@@ -2731,13 +2829,25 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                                 if s.main.is_empty() {
                                     s.version += 1; // nothing was on screen yet: open on the newest bars
                                 }
-                                s.main = rb.iter().map(|r| r.1).collect();
+                                s.main = rb_view(&rb);
                                 s.status.clear();
+                            } else {
+                                // Supabase does not answer: the saved bars still take the web page's newest ones
+                                let (fixed, old) = (rb_fix_time(), rb_saved());
+                                if fixed != fix_seen && !old.is_empty() {
+                                    fix_seen = fixed;
+                                    let v = rb_fix_apply(old, &rb_fix_load());
+                                    shared.lock().unwrap().main = v;
+                                }
                             }
                         } else {
                             let last = rb.last().map(|r| r.0);
-                            if let Ok(true) = rb_poll(&mut rb) {
-                                shared.lock().unwrap().main = rb.iter().map(|r| r.1).collect();
+                            let fixed = rb_fix_time(); // the web page sent other bars for the holes: draw them even when no new row came in (or Supabase does not answer)
+                            let polled = matches!(rb_poll(&mut rb), Ok(true));
+                            if !rb.is_empty() && (polled || fixed != fix_seen) {
+                                fix_seen = fixed;
+                                let v = rb_view(&rb);
+                                shared.lock().unwrap().main = v;
                                 if rb.last().map(|r| r.0) != last {
                                     rb_save(&rb); // a new bar opened
                                 }

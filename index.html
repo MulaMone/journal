@@ -2507,7 +2507,7 @@ function tfbBars(k){ // closed bars, oldest first: [{high,low,close}]
   var c=TFB_CACHE[k];if(c&&Date.now()-c.t<(k==="1K"?120000:45000)) return Promise.resolve(c.v);
   var p;
   if(k==="1K"){
-    p=rangeFetchAll().then(function(rows){return rangeAgg(rows,1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
+    p=rangeFetchAll().then(function(rows){return rangeAgg(rbPatch(rows),1000).filter(function(b){return b.done;}).map(function(b){return {high:+b.h,low:+b.l,close:+b.c};});});
   }else{
     var g={D:"D",W:"W","4H":"H4"}[k],key=OANDA_ENV_BASE+"/v3/instruments/NAS100_USD/candles?granularity="+g+"&price=M&dailyAlignment=18&alignmentTimezone="+encodeURIComponent("America/New_York")+(k==="W"?"&weeklyAlignment=Sunday":"");
     var cv=function(e){var cs=e&&e.data&&e.data.candles;if(!cs||cs.length<40)return null;return cs.filter(function(x){return x.complete!==false&&x.mid;}).map(function(x){return {high:+x.mid.h,low:+x.mid.l,close:+x.mid.c};});};
@@ -4579,8 +4579,10 @@ function syncCheck(now){
   if(!hid) jobs.push([getActiveSyncId(),function(){if(_chkEditing()||_activePushing) return false;pollActiveAccount();}]);
   if(!hid&&!window._edgeDetached&&_hf.btn) jobs.push([hfSeenId(),hfSeenSync]);
   if(!hid&&!isMobile()&&location.protocol!=="file:") jobs.push([getSyncId()+"__nt",_ntPickSync]);
+  if(!hid) jobs.push([getSyncId()+"__rb400",rbFixPull]); // the 400R bars the PC filled in
   var list="("+[main].concat(jobs.map(function(j){return j[0];})).map(function(x){return '"'+x+'"';}).join(",")+")";
   supaFetch("GET","edge_data?user_id=in."+encodeURIComponent(list)+"&select=user_id,updated_at").then(function(r){
+    if(r.ok||r.status===402||r.status>=500) rbSbState(r.ok); // the 400R / 1k bars switch to the GitHub copy while Supabase is blocked
     if(!r.ok) throw new Error("sync check HTTP "+r.status);
     return r.json();
   }).then(function(rows){
@@ -4590,7 +4592,7 @@ function syncCheck(now){
     jobs.forEach(function(j){
       var k=j[0],ts=at[k]||"none";
       if(ts===_chk.seen[k]&&!_syncBad["GET "+k]&&!_syncBad["POST "+k]&&t-(_chk.ran[k]||0)<300000) return;
-      try{if(j[1]()===false) return;}catch(e){_dbg(e);return;}
+      _chk.cur=ts;try{if(j[1]()===false) return;}catch(e){_dbg(e);return;}
       _chk.seen[k]=ts;_chk.ran[k]=t;
     });
   }).catch(_dbg).then(function(){if(_chk.busy===t) _chk.busy=0;});
@@ -6870,7 +6872,7 @@ function settingsUI(host,onClose){
   tnxTokRow.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;";
   var tnxTokInfo=document.createElement("div");tnxTokInfo.style.cssText="min-width:0;";
   var tnxTokLbl=document.createElement("div");tnxTokLbl.style.cssText="font-size:12px;color:var(--text);margin-bottom:2px;";tnxTokLbl.textContent="GitHub Token (TNX)";
-  var tnxTokDesc=document.createElement("div");tnxTokDesc.style.cssText="font-size:10px;color:var(--text3);";tnxTokDesc.textContent="Repo-scoped, Actions: write — lets Trigger All Data Updates pull fresh data on demand";
+  var tnxTokDesc=document.createElement("div");tnxTokDesc.style.cssText="font-size:10px;color:var(--text3);";tnxTokDesc.textContent="Repo-scoped, Actions + Contents: write — lets Trigger All Data Updates pull fresh data on demand, and backs up the 400R bars";
   tnxTokInfo.appendChild(tnxTokLbl);tnxTokInfo.appendChild(tnxTokDesc);
   var tnxTokRight=document.createElement("div");tnxTokRight.style.cssText="display:flex;align-items:center;gap:6px;flex-shrink:0;";
   var tnxTokInp=document.createElement("input");
@@ -12080,6 +12082,202 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
             }catch(e){window._dbg&&_dbg(e);}
             iv=setInterval(tick,2000);tick();
 }
+// ── SAME 400R / 1k BARS ON EVERY DEVICE ──
+// Supabase's copy can have holes (it was blocked, or its collector missed bars). The PC compares it with NinjaTrader's own bars and keeps the ones Supabase is missing or has wrong:
+// _rbFix = {ts, seg:[{s,e,b:[[t,o,h,l,c],..],f}]}. In the time from s up to e the stored rows are replaced by b. f = the bar that was forming when NinjaTrader was last read (newest segment only).
+// Saved on the PC (localStorage "edge_rb400"), sent to the other devices (cloud row "<syncId>__rb400", newest ts wins) and to the GPU chart (127.0.0.1:7882/rbfix). The stored rows themselves are never changed:
+// rbPatch() lays the segments over them wherever they are drawn. So closing NinjaTrader changes nothing on screen, and the phone shows what the PC shows.
+var _rbFix=(function(){try{return rbFixOk(JSON.parse(localStorage.getItem("edge_rb400")||"null"));}catch(e){return null;}})()||{ts:0,seg:[]};
+var _rbFixHook=null,_rbK={rows:null,gen:null,at:0,busy:false,cat:0,seen:0,upAt:0,upBusy:false,down:false,gh:false,gpuTs:-1,gpuUp:0,pull:""};
+function rbFixOk(d){ // null when it is not a usable patch
+  if(!d||!Array.isArray(d.seg)||!isFinite(d.ts)) return null;
+  var ok=function(a){return Array.isArray(a)&&a.length===5&&a.every(function(v){return typeof v==="number"&&isFinite(v);});};
+  return {ts:+d.ts,seg:d.seg.filter(function(g){return g&&isFinite(g.s)&&isFinite(g.e)&&g.e>g.s&&Array.isArray(g.b)&&g.b.length&&g.b.every(ok)&&(!g.f||ok(g.f));})};
+}
+function rbRow(a,done){return {id:"n"+a[0],t:a[0],o:a[1],h:a[2],l:a[3],c:a[4],done:done};}
+// Stored rows (oldest first) with the PC's bars laid over the holes.
+function rbPatch(rows){
+  if(!rows||!rows.length||!_rbFix.seg.length) return rows;
+  var out=rows;
+  _rbFix.seg.forEach(function(g){
+    var n=out.length,i0=0,i1,b=g.b;
+    if(g.e-2<=+out[0].t) return; // older than what is loaded
+    if(g.s<+out[0].t){b=b.filter(function(a){return a[0]>=+out[0].t;});if(!b.length) return;}
+    while(i0<n&&+out[i0].t<g.s) i0++;
+    i1=i0;while(i1<n&&+out[i1].t<g.e-2) i1++;
+    var p=i0?out[i0-1]:null,q=i1<n?out[i1]:null,d1=p?b[0][1]-(+p.c):0,d2=q?b[b.length-1][4]-(+q.o):0;
+    if(p&&q?(d1*d2>0&&Math.min(Math.abs(d1),Math.abs(d2))>100):Math.abs(d1)>400) return; // off by the same amount on both sides: prices from before a contract roll
+    var mid=b.map(function(a){return rbRow(a,true);});
+    if(g.f&&!(q&&Math.abs(+q.t-g.f[0])<=2)) mid.push(rbRow(g.f,!!q)); // the bar NinjaTrader was on: kept until the stored rows carry on from it
+    out=out.slice(0,i0).concat(mid,out.slice(i1));
+  });
+  return out;
+}
+// NT = NinjaTrader's bars [t,o,h,l,c], oldest first, the last one still forming. C = the stored rows.
+function rbFixCalc(NT,C,old){
+  C=C.filter(function(r,i){return r.done||i+1>=C.length||+C[i+1].o!==+r.o;});
+  if(!NT||NT.length<2||!C.length) return null;
+  var by={};C.forEach(function(r){if(r.done) by[+r.t]=r;});
+  function twin(a){for(var d=0;d<5;d++){var r=by[a[0]+[0,1,-1,2,-2][d]];if(r&&+r.o===a[1]&&+r.h===a[2]&&+r.l===a[3]&&+r.c===a[4]) return r;}return null;}
+  var c0=+C[0].t,last=NT[NT.length-1],seg=[],cur=null,prev=null,i;
+  for(i=0;i<NT.length-1;i++){
+    var a=NT[i];if(a[0]<c0) continue;
+    var w=twin(a);
+    if(w){if(cur){cur.e=+w.t;seg.push(cur);cur=null;}prev=w;continue;}
+    if(cur){ // NinjaTrader has a hole of its own here and the stored rows do not: keep theirs
+      var z=cur.b[cur.b.length-1],mid=Math.abs(a[1]-z[4])>100?C.filter(function(r){return r.done&&+r.t>z[0]+2&&+r.t<a[0]-2;}):[];
+      if(mid.length>1){cur.e=+mid[0].t;seg.push(cur);cur=null;prev=mid[mid.length-1];}
+    }
+    if(!cur) cur={s:prev?+prev.t+1:a[0],e:0,b:[],f:null};
+    cur.b.push(a);
+  }
+  if(cur){cur.e=last[0];cur.f=last;seg.push(cur);}
+  // older than NinjaTrader's first bar: keep what was saved before, as long as the stored rows still lack it
+  var n0=Math.max(NT[0][0],c0),keep=[];
+  (old||[]).forEach(function(g){
+    if(g.s>=n0) return;
+    var b=g.b.filter(function(a){return a[0]<n0;});
+    if(b.length&&!b.every(twin)) keep.push({s:g.s,e:Math.min(g.e,n0),b:b,f:null});
+  });
+  seg=keep.concat(seg).filter(function(g){return g.e>g.s;});
+  var left=1500,out=[];for(i=seg.length-1;i>=0&&left>0;i--){var g=seg[i];if(g.b.length>left){g.b=g.b.slice(-left);g.s=g.b[0][0];}left-=g.b.length;out.unshift(g);}
+  return out;
+}
+function rbFixTake(d,quiet){_rbFix=d;try{localStorage.setItem("edge_rb400",JSON.stringify(d));}catch(e){_dbg(e);}if(!quiet&&_rbFixHook){try{_rbFixHook();}catch(e){_dbg(e);}}}
+function rbFixFrom(NT,quiet){
+  var c=_rangeCache||_bigCache;if(!c||!c.rows||!c.rows.length) return;
+  var seg=rbFixCalc(NT,c.rows,_rbFix.seg);if(!seg) return;
+  if(JSON.stringify(seg)===JSON.stringify(_rbFix.seg)) return;
+  rbFixTake({ts:Math.max(Date.now(),_rbFix.ts+1),seg:seg},quiet);
+}
+// What the other devices get: not the newest minutes, which Supabase normally has by itself a little later (so there is nothing to send on an ordinary day).
+function rbFixShared(){
+  var cut=_rbK.cat/1000-600;
+  return _rbFix.seg.map(function(g){
+    if(!g.f) return g;
+    var b=g.b.filter(function(a,i){return (i+1<g.b.length?g.b[i+1][0]:g.f[0])<=cut;});
+    return b.length?{s:g.s,e:b.length<g.b.length?g.b[b.length][0]:g.f[0],b:b,f:null}:null;
+  }).filter(Boolean);
+}
+function rbFixPush(){
+  if(!_rbK.cat||_rbK.upBusy||Date.now()-_rbK.upAt<300000||navigator.onLine===false||!_edgeSessGet()) return;
+  var seg=rbFixShared(),sig=JSON.stringify(seg),was=localStorage.getItem("edge_rb400_up");
+  if(sig===(was||"[]")) return;
+  _rbK.upBusy=true;_rbK.upAt=Date.now();
+  supaFetch("POST","edge_data",{user_id:getSyncId()+"__rb400",trades:[],levels:[],week_levels:[],settings:{ts:_rbFix.ts,seg:seg},updated_at:new Date().toISOString()}).then(function(r){
+    if(!r.ok) throw new Error("__rb400 write "+r.status);
+    localStorage.setItem("edge_rb400_up",sig);
+  }).catch(function(e){_dbg(e);_rbK.upAt=Date.now()-240000;}).then(function(){_rbK.upBusy=false;}); // blocked: again in a minute
+}
+function rbFixPull(){ // run by syncCheck when the row's time stamp moved
+  var at=_chk.cur;if(at==="none"||at===_rbK.pull) return;
+  supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(getSyncId()+"__rb400")+"&select=settings").then(function(r){
+    if(!r.ok) throw new Error("__rb400 read "+r.status);
+    return r.json();
+  }).then(function(rows){
+    if(!Array.isArray(rows)) throw new Error("__rb400 bad read");
+    _rbK.pull=at;
+    var d=rows.length?rbFixOk(rows[0].settings):null;
+    if(d&&d.ts>_rbFix.ts) rbFixTake(d);
+  }).catch(_dbg);
+}
+function rbFixGpu(){ // desktop app: the GPU chart reads the same patch
+  var p=window.__edgeProc;if(!window._edgeDesktop||!p||!(p.gpu>=3)) return;
+  if(_rbK.gpuTs===_rbFix.ts&&p.gpu>=_rbK.gpuUp){_rbK.gpuUp=p.gpu;return;} // it has this one, and it is still the same run
+  var ts=_rbFix.ts,up=p.gpu,ac=new AbortController(),tm=setTimeout(function(){ac.abort();},3000);
+  fetch("http://127.0.0.1:7882/rbfix",{method:"POST",body:JSON.stringify(_rbFix),cache:"no-store",signal:ac.signal,_edgeQuiet:true}).then(function(r){if(r.ok){_rbK.gpuTs=ts;_rbK.gpuUp=up;}}).catch(function(){}).then(function(){clearTimeout(tm);}); // an older GPU chart answers 404: nothing to do
+}
+// ── Second route for the 400R / 1k bars while Supabase is blocked: GitHub ──
+// The PC saves NinjaTrader's bars as rb400.json on the branch "edge-bars" of the journal repo (one commit without history, replaced each time, so nothing piles up and neither the site nor the jobs run).
+// Only while Supabase does not answer, when a bar has closed. One save is also made the first time, so a token without "Contents: Read and write" shows up in the error log now and not during a block.
+// The phone (any device without NinjaTrader) reads it once a minute while Supabase does not answer. The file is public like the repo: prices only.
+var GH_BARS_BRANCH="edge-bars",_ghB={busy:false,at:0,sent:0,badTok:"",badAt:0,rAt:0,rBusy:false};
+function ghApi(method,path,body,tok,accept){
+  var h={"Accept":accept||"application/vnd.github+json"};if(tok) h.Authorization="Bearer "+tok;if(body) h["Content-Type"]="application/json";
+  return fetch("https://api.github.com/repos/"+GH_OWNER+"/"+GH_REPO+"/"+path,{method:method,headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store",_edgeQuiet:true});
+}
+function ghBarsSave(){
+  var R=_rbK.rows,tok=ls("gh_token",""),now=Date.now();
+  if(!R||R.length<2||!tok||_ghB.busy||navigator.onLine===false) return;
+  var tested=localStorage.getItem("edge_gh_bars")==="1",closed=R[R.length-2][0];
+  if(!_rbK.down&&tested) return;
+  if(closed===_ghB.sent||now-_ghB.at<55000) return;
+  if(_ghB.badTok===tok&&now-_ghB.badAt<1800000) return; // refused with this token: again in 30 min, or at once with a new one
+  var NT=R.slice(-1501),last=NT[NT.length-1],doc={ts:_rbFix.ts||now,seg:_rbFix.seg.filter(function(g){return g.e<=NT[0][0];}).concat([{s:NT[0][0],e:last[0],b:NT.slice(0,-1),f:last}])};
+  _ghB.busy=true;_ghB.at=now;
+  function need(r){if(r.ok) return r.json();var e=new Error("HTTP "+r.status);e.st=r.status;throw e;}
+  ghApi("POST","git/trees",{tree:[{path:"rb400.json",mode:"100644",type:"blob",content:JSON.stringify(doc)}]},tok).then(need).then(function(t){
+    return ghApi("POST","git/commits",{message:"NQ 400R bars [skip ci]",tree:t.sha,parents:[]},tok).then(need);
+  }).then(function(c){
+    return ghApi("PATCH","git/refs/heads/"+GH_BARS_BRANCH,{sha:c.sha,force:true},tok).then(function(r){
+      return r.status===422||r.status===404?ghApi("POST","git/refs",{ref:"refs/heads/"+GH_BARS_BRANCH,sha:c.sha},tok).then(need):need(r); // first time: the branch does not exist yet
+    });
+  }).then(function(){
+    _ghB.sent=closed;_ghB.badTok="";localStorage.setItem("edge_gh_bars","1");_dbgOk("ghbars");
+  }).catch(function(e){
+    if(e&&(e.st===401||e.st===403||e.st===404)){
+      _ghB.badTok=tok;_ghB.badAt=Date.now();
+      _dbg(e.st===401?"400R backup to GitHub refused: the GitHub token in Settings is not valid (HTTP 401)":"400R backup to GitHub refused: the GitHub token needs Contents: Read and write on the journal repo (HTTP "+e.st+")","ghbars");
+    } else if(_rbK.down) _dbg("400R backup to GitHub failed: "+(e&&e.message||e),"ghbars");
+  }).then(function(){_ghB.busy=false;});
+}
+function ghBarsRead(){
+  if(!_rbK.down||_ghB.rBusy||Date.now()-_ghB.rAt<55000||document.hidden||navigator.onLine===false) return;
+  _ghB.rBusy=true;_ghB.rAt=Date.now();
+  var path="contents/rb400.json?ref="+GH_BARS_BRANCH,raw="application/vnd.github.raw+json",tok=ls("gh_token","");
+  ghApi("GET",path,null,tok,raw).then(function(r){return !r.ok&&tok?ghApi("GET",path,null,"",raw):r;}).then(function(r){
+    if(r.status===404) return null; // nothing saved yet
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    return r.json();
+  }).then(function(j){
+    _dbgOk("ghbarsr");var d=rbFixOk(j);if(!d||!d.seg.length||!_rbK.down) return;
+    _rbK.gh=true;
+    if(d.ts>_rbFix.ts) rbFixTake(d);else if(_rbFixHook) _rbFixHook();
+  }).catch(function(e){_dbg("Reading the 400R backup from GitHub failed: "+(e&&e.message||e),"ghbarsr");}).then(function(){_ghB.rBusy=false;});
+}
+// Rows to draw while Supabase is blocked: the saved ones when they reach the PC's bars, else the PC's bars alone (never a hole in between).
+function rbGhBase(rows){
+  var g=_rbFix.seg[_rbFix.seg.length-1];
+  if(!_rbK.down||!_rbK.gh||!g||!g.f) return rows||[];
+  if(rows&&rows.length&&+rows[rows.length-1].t>=g.s) return rows;
+  return g.b.map(function(a){return rbRow(a,true);}).concat([rbRow(g.f,false)]);
+}
+function rbSbState(ok){if(ok){_rbK.down=false;_rbK.gh=false;}else if(navigator.onLine!==false) _rbK.down=true;}
+setInterval(function(){if(_rbK.down&&!window._edgeDetached&&State.tab==="chart"&&!(Date.now()-_rbK.seen<60000)) ghBarsRead();},5000);
+function rbFixTick(){
+  if(window._edgeDetached||isMobile()) return;
+  rbFixGpu();
+  var p=window.__edgeProc,on=p?p.nt>=0:Date.now()-_rbK.seen<120000;
+  if(_rbK.busy||Date.now()-_rbK.at<55000) return;
+  _rbK.at=Date.now();
+  if(!on){rbFixPush();return;}
+  _rbK.busy=true;
+  var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},15000);
+  function get(all){
+    var R=all?null:_rbK.rows,l=R&&R[R.length-1];
+    return fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(l?l[0]:0),{signal:ac.signal,cache:"no-store"}).then(function(r){if(!r.ok){var x=new Error("nt "+r.status);x._edgeLogged=r.status===404;throw x;}return r.json();}).then(function(j){
+      var b=j.bars||[];if(!b.length) return;
+      if(j.all) _rbK.rows=b;
+      else if(l&&(j.gen||0)===_rbK.gen&&b[0][0]===l[0]&&b[0][1]===l[1]) _rbK.rows=R.slice(0,-1).concat(b);
+      else if(l) return get(true);
+      _rbK.gen=j.gen||0;
+    });
+  }
+  get(false).then(function(){
+    clearTimeout(tm);
+    // the stored rows to compare with: read again every 10 minutes (one small request); when that fails the saved ones do
+    if(Date.now()-_rbK.cat>600000) return rangeFetchAll().then(function(rows){if(rows.length) rangeStore(rows);}).catch(function(e){
+      _dbg(e);if(_rangeCache||_bigCache) return;
+      return chartIdbGet(RANGE_CACHE_KEY).then(function(c){if(c&&c.rows&&c.rows.length&&!_rangeCache) _rangeCache=c;});
+    });
+  }).then(function(){if(_rbK.rows) rbFixFrom(_rbK.rows,false);rbFixGpu();rbFixPush();ghBarsSave();}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);_rbK.busy=false;});
+}
+setInterval(rbFixTick,15000);setTimeout(rbFixTick,12000);
+window.addEventListener("storage",function(ev){ // another Edge window worked it out
+  if(ev.key!=="edge_rb400"||!ev.newValue) return;
+  var d=null;try{d=rbFixOk(JSON.parse(ev.newValue));}catch(e){_dbg(e);}
+  if(d&&d.ts>_rbFix.ts){_rbFix=d;if(_rbFixHook){try{_rbFixHook();}catch(e){_dbg(e);}}}
+});
 // Saved copy of the 400R bars (memory + the same IndexedDB store as the other charts), so opening the view paints at once.
 var _rangeCache=null,RANGE_CACHE_KEY="range|NQ|400";
 var _ntSaved=null; // NinjaTrader's 400R bars from the last time a range chart was open {rows,gen}: the next open only asks for the newer ones
@@ -12089,7 +12287,7 @@ function rangeCacheMerge(rows){
   _rangeCache={t:Date.now(),rows:_rangeCache.rows.filter(function(r){return r.id<first;}).concat(rows).slice(-6000),full:_rangeCache.full};
   if(had&&rows[rows.length-1].id>had.id) chartIdbPut(RANGE_CACHE_KEY,_rangeCache); // a new bar opened: keep the disk copy current too
 }
-function rangeStore(rows){_rangeCache={t:Date.now(),rows:rows,full:rows._full===true};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
+function rangeStore(rows){_rbK.cat=Date.now();_rangeCache={t:Date.now(),rows:rows,full:rows._full===true};chartIdbPut(RANGE_CACHE_KEY,_rangeCache);}
 // Up to 6000 rows, oldest first. Supabase returns at most 1000 per request, so six pages are asked for at once; onFirst gets the newest page as soon as it lands.
 // EGRESS (Supabase free plan = 5 GB a month): the full 6000 rows are about 550 KB, so they are only downloaded when there is no complete saved copy, or when the stored bars were rewritten
 // (NinjaTrader import, contract roll). Otherwise only the bars from the last few saved ones on are asked for. One download at a time, shared by everything that asks.
@@ -12098,7 +12296,7 @@ function rangeFetchAll(onFirst){
   if(_rangeBusy&&Date.now()-_rangeBusyAt<45000) return _rangeBusy; // one that hangs is dropped after 45 s
   _rangeBusyAt=Date.now();
   var p=_rangeBusy=rangeSaved(3).then(function(c){return c?rangeFetchNew(c.rows):null;}).then(function(rows){return rows||rangeFetchFull(onFirst);}),end=function(){if(_rangeBusy===p) _rangeBusy=null;};
-  p.then(end,end);return p;
+  p.then(end,end);p.then(function(){rbSbState(true);},function(){rbSbState(false);});return p;
 }
 // The complete saved copy, or null. The disk read gives up after 0.4 s, so a slow phone gets a few tries before everything is downloaded again.
 function rangeSaved(n){
@@ -12156,7 +12354,7 @@ var _bigBusy=null;
 function rangeFetchBig(){
   if(_bigBusy) return _bigBusy;
   var p=_bigBusy=rangeFetchBigRun(),end=function(){_bigBusy=null;};
-  p.then(end,end);return p;
+  p.then(end,end);p.then(function(){rbSbState(true);},function(){rbSbState(false);});return p;
 }
 function rangeFetchBigRun(){
   var HDR={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done";
@@ -12203,9 +12401,9 @@ function k1EmaRefresh(cb){
     if(!rows||!rows.length) return;
     _bigCache={t:Date.now(),rows:rows};
     if(Date.now()-_k1E.idb>600000){_k1E.idb=Date.now();chartIdbPut(RANGE_BIG_KEY,_bigCache);}
-    var lr=rows[rows.length-1],sig=rows.length+"|"+lr.id+"|"+lr.c+"|"+lr.h+"|"+lr.l;
+    var lr=rows[rows.length-1],sig=_rbFix.ts+"|"+rows.length+"|"+lr.id+"|"+lr.c+"|"+lr.h+"|"+lr.l;
     if(sig===_k1E.sig) return;
-    var bars=rangeAgg(rows,1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
+    var bars=rangeAgg(rbPatch(rows),1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
     _k1E.p13=r[0];_k1E.p50=r[1];_k1E.sig=sig;
   }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){_k1E.busy=false;if(cb) cb();});
 }
@@ -12523,7 +12721,7 @@ function rangeChartTab(){
   // On this PC the 400R bars come straight from NinjaTrader (EdgeFeed /range): every trade, no cloud delay. Cloud bars stay underneath as the older history.
   var ntOn=false,ntRows=[],ntT=null,ntBusy=false,ntNext=0,ntOv=0,ntOvDue=false,ntFail=0,ntGen=null,ntGoneAt=0,cloudRows=[];
   function ntRow(a,done){return {id:"n"+a[0],t:a[0],o:a[1],h:a[2],l:a[3],c:a[4],done:done};}
-  function ntMerge(rows){if(!ntOn)return rows;var f=ntRows[0].t;return rows.filter(function(r){return +r.t<f;}).concat(ntRows);}
+  function ntMerge(rows){rows=rbPatch(rows);if(!ntOn)return rows;var f=ntRows[0].t;return rows.filter(function(r){return +r.t<f;}).concat(ntRows);}
   // Before the first paint: ask NinjaTrader for its bars, so the chart opens on them, once. (It used to open on the cloud bars and swap to NinjaTrader's a second or two later: the jump.)
   // Refused at once when NinjaTrader is closed or this is not the PC; a slow answer is dropped after 0.7s and ntTick picks the bars up as before (or ntLate, when nothing is on screen yet). Never rejects.
   function ntOpen(cloud,late){
@@ -12542,7 +12740,7 @@ function rangeChartTab(){
             var cr=c&&c.rows,cl=cr&&cr[cr.length-1];
             if(series)return; // the chart opened meanwhile: ntTick has it
             if(j.age>180&&!(cl?+cl.t<=b[n-1][0]+1:late))return; // no trade for 3 minutes and the cloud may be ahead: ntTick decides
-            ntRows=rows;ntGen=j.gen||0;ntOn=true;_ntSaved={rows:rows,gen:ntGen};
+            ntRows=rows;ntGen=j.gen||0;ntOn=true;_rbK.seen=Date.now();_ntSaved={rows:rows,gen:ntGen};
           });
         });
     }
@@ -12574,10 +12772,13 @@ function rangeChartTab(){
     });
   }
   function ntOff(){
-    if(!ntOn)return;ntOn=false;_ntSaved=null;ntGoneAt=Date.now();ntRows=[];if(liveCheckFn)liveCheckFn();
+    if(!ntOn)return;
+    rbFixFrom(ntRows.map(function(r){return [r.t,r.o,r.h,r.l,r.c];}),true); // keep its bars where the stored ones have a hole: nothing on screen may go missing
+    ntOn=false;_ntSaved=null;ntGoneAt=Date.now();ntRows=[];if(liveCheckFn)liveCheckFn();
     clearInterval(timer);loadFresh(); // back to the cloud bars
   }
   function ntTake(j){
+    _rbK.seen=Date.now();
     var b=j.bars,n=b.length,i;
     if(ntOn&&!j.all&&(j.gen||0)!==ntGen){ntGen=null;return;} // NinjaTrader rebuilt its bars (e.g. filled in after a reconnect): ask for all of them next
     ntGen=j.gen||0;
@@ -13786,6 +13987,7 @@ function rangeChartTab(){
     if(!(_rangeLive.on&&Date.now()-_rangeLive.t<180000)&&Date.now()-pollAt<14500) return;
     pollAt=Date.now();
     fetch(Q+"&id=gte."+Math.max(0,lastId)+"&order=id.asc&limit=200",{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(rows){
+      rbSbState(true);
       if(gone()||ntOn) return;
       if(!rows.length){if(lastId){clearInterval(timer);loadFresh();}return;}
       // the row we were following is gone or now holds another bar: the stored bars were rewritten (NinjaTrader's own bars came in, or a contract roll), so load them all again
@@ -13801,17 +14003,28 @@ function rangeChartTab(){
       if(rows[0].id!==lastId||(k!==undefined&&RB[k].raw!==+rows[0].t)){clearInterval(timer);loadFresh();return;}
       rangeCacheMerge(rows);
       cloudRows=cloudRows.filter(function(r){return r.id<rows[0].id;}).concat(rows);
+      if(k===undefined){apply(cloudRows);failN=0;return;} // the followed row lies under the PC's bars (rbPatch): work the whole list out again
       rows.forEach(function(r){try{series.update(barOf(r));}catch(e){_dbg(e);}if(r.id>lastId)lastId=r.id;});
       if(dropGhosts()){chg=true;try{series.setData(RB);}catch(e){_dbg(e);}}
       if(chg){try{ovRefresh();}catch(e){_dbg(e);}}
       status(rows[rows.length-1],Object.keys(tmap).length);failN=0;
-    }).catch(function(e){_dbg(e);});
+    }).catch(function(e){if(typeof e==="number"||(e&&e._edgeLogged))rbSbState(false);_dbg(e);});
   }
   // Saved bars paint at once. Fresh ones go under them silently: the chart is only redrawn if something differs, and the view stays put.
+  _rbFixHook=function(){
+    if(gone()||ntOn)return;
+    if(!series){ // Supabase blocked and nothing on screen: open on the bars the PC saved to GitHub, with the saved history under them when it reaches
+      if(!_rbK.gh)return;
+      saved0.then(function(c){if(series||gone()||ntOn)return;var r=rbGhBase(c&&c.rows);if(r.length){try{build(r);if(!is1k)k1Calc();}catch(e){_dbg(e);}}});
+      return;
+    }
+    if(_rbK.gh)cloudRows=rbGhBase(cloudRows);
+    if(!cloudRows.length)return;
+    apply(cloudRows);if(!is1k){k1Calc();if(dashRepaint)dashRepaint();}};
   var failed=false,againT=null;
-  function again(){clearTimeout(againT);againT=setTimeout(function(){if(!gone())loadFresh();},ntOn?60000:5000);} // on NinjaTrader's bars the cloud can wait
+  function again(){clearTimeout(againT);againT=setTimeout(function(){if(!gone())loadFresh();},ntOn?60000:_rbK.gh&&series?30000:5000);} // on NinjaTrader's bars the cloud can wait
   function apply(rows){
-    cloudRows=rows;rows=ntMerge(rows);var rawLast=rows[rows.length-1].id;
+    cloudRows=rows;var rawLast=rows.length?rows[rows.length-1].id:0;rows=ntMerge(rows);
     if(is1k)rows=rangeAgg(rows,1000);
     var old=RB,n0=old.length,ts=chart.timeScale(),vr=ts.getVisibleLogicalRange();
     tmap={};idIdx={};RB=[];lastTime=0;
