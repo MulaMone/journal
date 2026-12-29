@@ -11604,7 +11604,7 @@ function tmbLegendKey(chartDiv,btn){
       +row(arrow("#c878ff"),"M","Momentum","3rd close in a row, once per run")
       +row(arrow("#ffffff"),"B","Break","close beyond the last solid swing line")
       +row(stop,"","Stop line","dashed, same color, also an entry level",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit. Except bright<br>&nbsp;&nbsp;&nbsp;T/M, those keep going.</div>';
+      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit.</div>';
     var left=document.createElement("div");left.style.minWidth="0";while(card.firstChild)left.appendChild(card.firstChild);
     var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
     left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div id="k1-head" style="color:#c4b5fd;letter-spacing:1px;margin-bottom:2px">1k</div>'
@@ -12425,18 +12425,26 @@ function rangeAgg(rows,R){
 }
 // 1k EMAs (13 and 50) for the timeframe charts: the same maths as the 400R chart's k1Calc (EMA of the 1k bar closes, first close as the seed), from the stored 400R rows. These are FUTURES prices
 // (the caller adds the futures->CFD gap). Refreshed at most once a minute; the big history is kept in memory, written to the saved copy only every 10 minutes.
-var _k1E={p13:null,p50:null,t:0,busy:false,idb:0,sig:""};
+var _k1E={p13:null,p50:null,lv:null,t:0,busy:false,idb:0,sig:""}; // lv = the previous (last closed) 1k candle {h,l,m} + t = when the forming one opened (UTC s)
 function k1EmaRefresh(cb){
   if(_k1E.busy||Date.now()-_k1E.t<55000) return;
   _k1E.busy=true;_k1E.t=Date.now();
-  rangeFetchBig().then(function(rows){
+  rangeFetchBig().then(null,function(e){ // Supabase blocked: the saved history, when the PC's own bars (rbPatch) carry on from it without a hole
+    window._dbg&&_dbg(e);
+    return (_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)).then(function(c){
+      var r=c&&c.rows,g=_rbFix.seg[_rbFix.seg.length-1];
+      return r&&r.length&&g&&g.f&&+r[r.length-1].t>=g.s-1?{saved:r}:null;
+    });
+  }).then(function(rows){
+    var kept=!!(rows&&rows.saved);if(kept) rows=rows.saved;
     if(!rows||!rows.length) return;
-    _bigCache={t:Date.now(),rows:rows};
-    if(Date.now()-_k1E.idb>600000){_k1E.idb=Date.now();chartIdbPut(RANGE_BIG_KEY,_bigCache);}
+    if(!kept) _bigCache={t:Date.now(),rows:rows};
+    if(!kept&&Date.now()-_k1E.idb>600000){_k1E.idb=Date.now();chartIdbPut(RANGE_BIG_KEY,_bigCache);}
     var lr=rows[rows.length-1],sig=_rbFix.ts+"|"+rows.length+"|"+lr.id+"|"+lr.c+"|"+lr.h+"|"+lr.l;
     if(sig===_k1E.sig) return;
     var bars=rangeAgg(rbPatch(rows),1000),r=[13,50].map(function(L){var v=null;bars.forEach(function(c){v=v===null?c.c:v+(c.c-v)*2/(L+1);});return v===null?null:Math.round(v*4)/4;});
     _k1E.p13=r[0];_k1E.p50=r[1];_k1E.sig=sig;
+    var nb=bars.length,pb=nb>1&&bars[nb-2].done?bars[nb-2]:null;_k1E.lv=pb?{h:pb.h,l:pb.l,m:Math.round((pb.h+pb.l)/2*4)/4,t:+bars[nb-1].t}:null; // same rule as the 400R chart's k1Lv
   }).catch(function(e){window._dbg&&_dbg(e);}).then(function(){_k1E.busy=false;if(cb) cb();});
 }
 // ── 400R star icons from the desktop app to the phone: cloud row "<syncId>__k1ic" = {ts, list:[{k:kind,s:"h"/"l",t:bar time,p:price}]}.
@@ -14600,7 +14608,7 @@ function chartTab(){
     var r4Sz=useWheels?40:30,r4Base="position:absolute;left:"+(8+r4Sz+6)+"px;bottom:"+(34+r4Sz+4)+"px;z-index:6;height:"+r4Sz+"px;padding:0 9px;font-size:"+(useWheels?14:11)+"px;font-weight:700;letter-spacing:1px;line-height:1;touch-action:manipulation;";
     var styleR4=function(){var on=rsi4On(),bt=rsi4Btn.style.bottom;rsi4Btn.style.cssText=r4Base+(on?"border-color:#00e5ff;color:#00e5ff;background:#00e5ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt)rsi4Btn.style.bottom=bt;};
     styleR4();
-    rsi4Btn.addEventListener("click",function(e){e.stopPropagation();rsi4Flip();styleR4();try{if(window._rsiApply)window._rsiApply();}catch(er){window._dbg&&_dbg(er);}});
+    rsi4Btn.addEventListener("click",function(e){e.stopPropagation();rsi4Flip();styleR4();try{if(window._rsiApply)window._rsiApply();if(window._k1TfRepaint)window._k1TfRepaint();}catch(er){window._dbg&&_dbg(er);}});
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){rsi4Btn.addEventListener(ev,function(e){e.stopPropagation();});});
     chartDiv.appendChild(rsi4Btn);
   }
@@ -15831,6 +15839,7 @@ function chartTab(){
       // ── FVG: 3-candle fair value gaps (open ones only) ──────────────
       // Bullish: candle 3 low > candle 1 high. Bearish: candle 3 high < candle 1 low.
       // The zone shrinks as price trades back into it and is dropped once fully closed.
+      var tfTags=[]; // MA / VWAP tags as last drawn [x,y,width]: the 1kH / 1kM / 1kL marks keep clear of them
       var dEmaTags=[]; // daily chart: D 14 / D 31 tags waiting for the monthly VWAP to space them with its own
       try{(function(){
         var zones=[],doneZ=[];
@@ -16124,7 +16133,7 @@ function chartTab(){
                 ctx.stroke();
                 if(lx!=null&&ly>=8&&ly<=H-8){
                   ctx.font="bold 10px 'Courier New',monospace";ctx.textBaseline="middle";
-                  var tw=ctx.measureText("4h 21").width,tx=lx+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
+                  var tw=ctx.measureText("4h 21").width,tx=lx+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);tfTags=[[tx,ly,tw]];
                   ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,ly-7,tw+4,14);
                   ctx.fillStyle=COL;ctx.fillText("4h 21",tx,ly);
                 }
@@ -18001,7 +18010,7 @@ function expiryEvents(sym){
           paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
             target.useMediaCoordinateSpace(function(scope){
               var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale();
-              if(!show()){k1Hide();return;} // MA button off and INTRADAY off: nothing drawn
+              tfTags=[];if(!show()){k1Hide();return;} // MA button off and INTRADAY off: nothing drawn
               ensure();
               if(Date.now()-_k1E.t>60000) k1EmaRefresh(function(){if(repaint) repaint();}); // the 1k EMAs move with the forming 1k bar
               ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
@@ -18027,7 +18036,7 @@ function expiryEvents(sym){
               for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15; // lines that end close together: keep their tags from covering each other
               tg.forEach(function(t){
                 var tw=ctx.measureText(t.tag).width,tx=t.x+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
-                ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
+                tfTags.push([tx,t.y,tw]);ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
                 ctx.fillStyle=t.tcol;ctx.fillText(t.tag,tx,t.y); // 20 tag text a touch lighter than its line so it reads on the dark box
               });
               try{k1Draw(ctx,W,H,ts);}catch(e){_dbg(e);}
@@ -18140,7 +18149,7 @@ function expiryEvents(sym){
           attached:function(param){repaint=param.requestUpdate;},
           detached:function(){repaint=null;},
           paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
-            if(!hvOn()||!candles.length) return;
+            tfTags=[];if(!hvOn()||!candles.length) return;
             target.useMediaCoordinateSpace(function(scope){
               var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),tg=[];
               ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
@@ -18174,7 +18183,7 @@ function expiryEvents(sym){
               }
               tg.forEach(function(t){
                 var tw=ctx.measureText(t.tag).width,tx=t.x+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
-                ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
+                tfTags.push([tx,t.y,tw]);ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
                 ctx.fillStyle=t.tcol;ctx.fillText(t.tag,tx,t.y);
               });
               ctx.restore();
@@ -18183,6 +18192,46 @@ function expiryEvents(sym){
           updateAllViews:function(){}
         });
         window._hvRepaint=function(){if(repaint) repaint();}; // the daily VWAP button asks for a redraw
+      })();
+
+      // ── 1kH / 1kM / 1kL on NQ's timeframe charts: the previous 1k candle's high / mid / low, same look as on the 400R chart. ──
+      // Shown with: INTRADAY (always) and the MA button on 2m to 1h, the RSI button on 4h, the VWAP button on 8h / D, the FVG button on W. The 400R chart keeps its own 1k button.
+      // Futures prices: the stored futures->CFD gap (the one the rays use) is added; no gap stored yet = not drawn. From the candle where the forming 1k bar opened to the right edge.
+      window._k1TfRepaint=null;
+      if(sym==="NQ"&&!eodOnly&&candles.length&&(INTRA_TFS.indexOf(tf)>-1||["4h","8h","1d","1w"].indexOf(tf)>-1)) (function(){
+        var repaint=null,img=null;
+        function on(){return INTRA_TFS.indexOf(tf)>-1?(!!intraday||maOn()):tf==="4h"?rsi4On():tf==="1w"?showFvg:window._vwdSess===true;}
+        series.attachPrimitive({
+          attached:function(param){repaint=param.requestUpdate;},
+          detached:function(){repaint=null;},
+          paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
+            if(!on()||!candles.length) return;
+            if(Date.now()-_k1E.t>60000) k1EmaRefresh(function(){if(repaint) repaint();});
+            var v=_k1E.lv,b=rayBasAll().NQ;
+            if(!v||!b||typeof b.v!=="number"||!isFinite(b.v)) return;
+            target.useMediaCoordinateSpace(function(sc){
+              var ctx=sc.context,W=sc.mediaSize.width,H=sc.mediaSize.height,t0=v.t-etOff(v.t),lo=0,hi=candles.length;
+              while(lo<hi){var md=(lo+hi)>>1;if(candles[md].time<=t0) lo=md+1;else hi=md;} // the candle the forming 1k bar opened in
+              var cx=lo?chart.timeScale().timeToCoordinate(candles[lo-1].time):null,x0=cx==null?0:Math.max(0,cx);
+              if(x0>=W) return;
+              if(!img) img=vtxSprite();
+              ctx.save();ctx.strokeStyle="#c4b5fd";ctx.fillStyle="#c4b5fd";ctx.lineWidth=1.5;
+              [[v.h,"H",[9,3,2,3]],[v.m,"M",[2,4]],[v.l,"L",[9,3,2,3]]].forEach(function(d){
+                var y=series.priceToCoordinate(d[0]+b.v);if(y==null||y<-24||y>H+24) return;y=Math.round(y)+0.5;
+                var cut=tfTags.filter(function(t){return Math.abs(t[1]-y)<8&&t[0]+t[2]>x0;}).sort(function(p,q){return p[0]-q[0];}),xs=x0; // the line stops at an MA / VWAP tag and goes on after it
+                ctx.setLineDash(d[2]);ctx.beginPath();cut.forEach(function(t){if(t[0]-3>xs){ctx.moveTo(xs,y);ctx.lineTo(t[0]-3,y);}xs=Math.max(xs,t[0]+t[2]+3);});if(xs<W){ctx.moveTo(xs,y);ctx.lineTo(W,y);}ctx.stroke();ctx.setLineDash([]);
+                // mark: above the line near the price tags; when an MA / VWAP tag is there: below the line, else at the start of the line
+                var at=[[W-78,-23],[W-78,2],[x0+3,-23],[x0+3,2]].filter(function(q){return q[0]>=x0&&q[0]<=W-78;}),pk=at.filter(function(q){return !tfTags.some(function(t){return t[0]<q[0]+33&&t[0]+t[2]>q[0]-1&&t[1]+7>y+q[1]&&t[1]-7<y+q[1]+22;});})[0]||at[0];
+                if(!pk) return; // no room between the start of the line and the price tags
+                ctx.drawImage(img,pk[0],y+pk[1],22,22);ctx.font="bold 13px 'Courier New',monospace";ctx.textAlign="left";ctx.textBaseline="alphabetic";ctx.fillText(d[1],pk[0]+23,y+pk[1]+15);
+              });
+              ctx.restore();
+            });
+          }};}}];},
+          updateAllViews:function(){}
+        });
+        window._k1TfRepaint=function(){if(repaint) repaint();}; // the RSI / FVG / VWAP / MA buttons ask for a redraw
+        try{fvgBtn.addEventListener("click",function(){setTimeout(function(){if(repaint) repaint();},0);});}catch(e){_dbg(e);}
       })();
 
       // ── Intraday mode: the latest 9:30 ET open — sky-blue dotted vertical line + white dashed line at that candle's open, from 9:30 to 18:00 ET that day ──

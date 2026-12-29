@@ -155,6 +155,7 @@ struct Shared {
     h4: Vec<Candle>, // NQ 4h bars (18:00 ET anchor) behind the 4h 21 EMA on the 2m - 1h charts
     k1f: Option<K1Form>,     // the forming 1k bar and both EMAs up to the bar before it: the 400R chart moves its 1k lines with the live price from these
     k1e: Option<(f64, f64)>, // 1k EMA 13 / 50 of the NQ futures 1k bars (futures prices), kept by k1_poll
+    k1l: Option<(f64, f64, i64)>, // previous 1k candle: high, low (futures prices) and when the forming one opened (ET wall-clock seconds), kept by k1_poll for the timeframe charts
     vol_seen: bool,          // the chart on screen has candles with volume (the daily VWAP button is hidden when it has none)
     k1_want: bool,           // a chart is showing the 1k EMAs (MA button or INTRADAY): k1_poll only works while this is set
     htf: Vec<Candle>,
@@ -2022,6 +2023,7 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
         last_try = Some(std::time::Instant::now());
         // the saved history plus the newer rows; everything only when nothing is saved or the stored bars were rewritten
         let first = rows.is_empty();
+        let mut unchecked = false;
         if first {
             rows = rb_ids_load(RB_ALL);
         }
@@ -2043,7 +2045,14 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                     last_save = Some(std::time::Instant::now());
                 }
             }
-            None if first => rows.clear(), // not checked against Supabase yet: try again next minute
+            None if first => {
+                // not checked against Supabase yet: try again next minute. Until then the saved history is used only when the PC's own bars (rb_view) carry on from it without a hole
+                let end = rows.last().map_or(0, |r| r.1.t);
+                if rb_fix_load().last().map_or(true, |g| g.f.is_none() || end < g.s - 1) {
+                    rows.clear();
+                }
+                unchecked = true;
+            }
             None => {} // a failed refresh keeps the last good history
         }
         if rows.is_empty() {
@@ -2075,6 +2084,13 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             let mut s = shared.lock().unwrap();
             s.k1e = Some((ema(13.0), ema(50.0)));
             s.k1f = form;
+            s.k1l = match bars.len() {
+                n if n > 1 => Some((bars[n - 2].0.h, bars[n - 2].0.l, bars[n - 1].0.e)),
+                _ => None,
+            };
+        }
+        if unchecked {
+            rows.clear(); // read and checked from the start again next minute
         }
         ctx.request_repaint();
     }
@@ -8482,7 +8498,9 @@ impl eframe::App for App {
             let mut ema_tag_ys: Vec<f32> = vec![]; // tag rows already used by the intraday EMA tags (the daily EMA tags step clear of them)
             // The MAs of NQ's 2m - 1h charts: INTRADAY shows the full set on all of them; the MA button shows D 14 / D 31, 4h 21 and the 1k lines, the 5m 20 / 5m 50 only on the 5m chart and the 2m 14 only on 2m.
             let ma_set = self.sym == "NQ" && !is_range && (intraday || (self.show_ma && INTRA_TFS.contains(&tf)));
-            self.shared.lock().unwrap().k1_want = ma_set || (is_range && self.sym == "NQ");
+            // 1kH / 1kM / 1kL on NQ's timeframe charts: INTRADAY and the MA button on 2m - 1h, the VWAP button on 8h / D, the FVG button on W and on 4h (this chart's RSI comes with FVG; the web's 4h has its own RSI button)
+            let k1_tf = self.sym == "NQ" && !is_range && (ma_set || ((tf == "D" || tf == "8h") && self.show_vwap_d) || ((tf == "W" || tf == "4h") && self.show_fvg));
+            self.shared.lock().unwrap().k1_want = ma_set || k1_tf || (is_range && self.sym == "NQ");
             // ═════════ 5m EMA 20 / 50 (NQ, intraday mode; the MA button on the 5m chart) ═════════
             if ma_set && (intraday || tf == "5m") && m5.len() > 50 {
                 for (len, tag, col, tcol, dashed) in [(20usize, "5m 20", 0x1d4ed8u32, 0x3b6fe0u32, false), (50, "5m 50", 0xce4b05, 0xee6a1f, true)] {
@@ -8838,6 +8856,7 @@ impl eframe::App for App {
                         ema_tag_ys.push(t.0);
                     }
                 }
+                ema_tag_ys.extend(vtags.iter().map(|t| t.0)); // the 1kH / 1kM / 1kL marks keep clear of these
                 for (ly, col, tag) in vtags {
                     if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
                         let tw = text_w(&painter, &tag, &small);
@@ -8936,25 +8955,51 @@ impl eframe::App for App {
                     self.k1_ic_memo = Some((key, k1_icons(&cs)));
                 }
             }
-            // ═════════ 400R: previous 1k candle high / mid / low (lavender), under the EMAs ═════════
+            // ═════════ previous 1k candle high / mid / low (lavender): the 400R chart (its 1k button, under the EMAs) and NQ's timeframe charts (k1_tf) ═════════
+            // Futures prices: on CFD candles the stored futures -> CFD gap is added (none stored yet = not drawn), none on futures candles.
+            let mut k1_lines: Option<(f64, f64, usize, f64)> = None; // high, low, candle where the forming 1k bar opened, gap
+            if k1_tf && n > 0 {
+                let l = self.shared.lock().unwrap().k1l;
+                let gap: Option<f64> = if src_nt { Some(0.0) } else { self.rays.bas.get(&self.sym).map(|o| o.0) };
+                if let (Some((h, l, e)), Some(g)) = (l, gap) {
+                    k1_lines = Some((h, l, cs.partition_point(|c| c.e <= e).saturating_sub(1), g));
+                }
+            }
             if is_range && self.k1_lv && n > 1 {
                 let key = (n, cs[0].t, cs[n - 1].t, cs[n - 1].h.to_bits(), cs[n - 1].l.to_bits(), cs[n - 1].c.to_bits());
                 if self.k1_memo.as_ref().map_or(true, |m| m.0 != key) {
                     self.k1_memo = Some((key, k1_levels(&cs)));
                 }
-                if let Some((kh, kl, ks)) = self.k1_memo.as_ref().and_then(|m| m.1) {
+                k1_lines = self.k1_memo.as_ref().and_then(|m| m.1).map(|(h, l, i)| (h, l, i, 0.0));
+            }
+            {
+                if let Some((kh, kl, ks, kg)) = k1_lines {
                     let lav = rgb(0xc4b5fd);
                     let x0 = x_of(ks as f32).max(plot.left());
                     for (v, letter, pat) in [(kh, "H", &[9.0f32, 3.0, 2.0, 3.0][..]), ((((kh + kl) / 2.0) * 4.0).round() / 4.0, "M", &[2.0f32, 4.0][..]), (kl, "L", &[9.0f32, 3.0, 2.0, 3.0][..])] {
-                        let y = y_of(v).round() + 0.5;
+                        let y = y_of(v + kg).round() + 0.5;
                         if y < plot.top() - 24.0 || y > plot.bottom() + 24.0 || x0 >= plot.right() {
                             continue;
                         }
-                        dash_pattern(&clip, x0, plot.right(), y, pat, Stroke::new(1.5, lav));
-                        let lx = plot.right() - 78.0; // no room between the start of the line and the price tags: no label
-                        if lx >= x0 {
-                            vortex(&clip, Pos2::new(lx + 11.0, y - 12.0), 10.0);
-                            clip.text(Pos2::new(lx + 24.0, y - 12.0), Align2::LEFT_CENTER, letter, FontId::monospace(13.0), lav);
+                        let tag_l = x_of((n - 1) as f32) + 4.0;
+                        if !is_range && tag_l + 50.0 < plot.right() && ema_tag_ys.iter().any(|t| (t - y).abs() < 8.0) {
+                            // the line stops at an MA / VWAP tag and goes on after it
+                            if tag_l > x0 {
+                                dash_pattern(&clip, x0, tag_l, y, pat, Stroke::new(1.5, lav));
+                            }
+                            dash_pattern(&clip, (tag_l + 50.0).max(x0), plot.right(), y, pat, Stroke::new(1.5, lav));
+                        } else {
+                            dash_pattern(&clip, x0, plot.right(), y, pat, Stroke::new(1.5, lav));
+                        }
+                        let right = plot.right() - 78.0; // no room between the start of the line and the price tags: no label
+                        // timeframe charts: when an MA / VWAP tag (they sit just right of the newest candle) is in the way, the mark goes below the line, else to the start of the line
+                        let tag_x = x_of((n - 1) as f32) + 4.0;
+                        let free = |lx: f32, my: f32| is_range || tag_x > lx + 33.0 || tag_x + 58.0 < lx || !ema_tag_ys.iter().any(|t| (t - my).abs() < 18.0);
+                        let spots = [(right, y - 12.0), (right, y + 13.0), (x0 + 3.0, y - 12.0), (x0 + 3.0, y + 13.0)];
+                        if right >= x0 {
+                            let (lx, my) = spots.into_iter().find(|p| p.0 <= right && free(p.0, p.1)).unwrap_or(spots[0]);
+                            vortex(&clip, Pos2::new(lx + 11.0, my), 10.0);
+                            clip.text(Pos2::new(lx + 24.0, my), Align2::LEFT_CENTER, letter, FontId::monospace(13.0), lav);
                         }
                     }
                 }
