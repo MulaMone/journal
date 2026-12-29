@@ -1733,7 +1733,9 @@ struct RayAdd {
     t: i64,
 }
 const RAY_COLS: [&str; 9] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff", "#8a94a6", "#b4e332", "#00e5ff"];
-const RAY_TPL: [(&str, &str, i64); 2] = [("BZ", "#056656", 3), ("Z", "#90bff9", 2)]; // one-click ray templates: name, colour, width
+const RAY_TPL: [(&str, &str, i64); 3] = [("BZ", "#056656", 3), ("Z", "#90bff9", 2), ("1K", "#c0fce4", 4)]; // one-click ray templates: name, colour, width
+// 1K also sets solid, the text "1K" in the center and Extend left, keeps its price tag, and on NQ moves the ray to the nearest 1k round number (every 1,250 points of the futures price). A locked ray keeps its price.
+const RAY_1K_STEP: f64 = 1250.0;
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
 
@@ -5990,6 +5992,19 @@ impl App {
                         if u.selectable_label(nr.col == c && nr.w == w, name).clicked() || rs.clicked() {
                             nr.col = c.to_string();
                             nr.w = w;
+                            if name == "1K" {
+                                nr.dash = String::new();
+                                nr.txt = "1K".to_string();
+                                m.txt = nr.txt.clone();
+                                nr.ta = "c".to_string();
+                                nr.ext = true;
+                                let lv = (ray_shown(&nr, false, bas) / RAY_1K_STEP).round() * RAY_1K_STEP;
+                                if self.sym == "NQ" && !nr.lk && lv > 0.0 {
+                                    ray_set(&mut nr, lv, false, if cfd { bas } else { gn });
+                                    m.px = fmt_price(ray_shown(&nr, cfd, bas), step);
+                                    m.px0 = m.px.clone();
+                                }
+                            }
                         }
                     }
                 });
@@ -9297,7 +9312,7 @@ impl eframe::App for App {
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                     // BZ / Z colours: price tag only while the ray is clicked
-                    if sel || !RAY_TPL.iter().any(|t| t.1 == r.col) {
+                    if sel || !RAY_TPL.iter().any(|t| t.0 != "1K" && t.1 == r.col) {
                         painter.rect_filled(tag, 2.0, col);
                         painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(price, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" || r.col == "#056656" { Color32::WHITE } else { BG });
                     }
