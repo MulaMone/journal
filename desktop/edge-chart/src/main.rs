@@ -29,7 +29,7 @@ const RANGE_TICKS: f64 = 400.0; // the "400R" chart: every bar spans this many t
 const EMA_FAST: usize = 14; // range chart: not drawn any more, still the T / M / B trend filter (14 vs 50); also the 2m EMA 14
 const EMA_MID: usize = 28; // range chart: drawn in the 14's old colour
 const EMA_SLOW: usize = 50;
-const D_EMA_FAST: usize = 14; // daily chart, shown with the FVG button: blue (purple on the intraday chart)
+const D_EMA_FAST: usize = 14; // daily chart, shown with the VWAP button: blue (purple on the intraday chart)
 const D_EMA_SLOW: usize = 31; // red
 const BIG_SWING: usize = 5; // 400R: big swings (NinjaTrader's Swing indicator, strength 5) = solid lines
 const SMALL_SWING: usize = 2; // 400R: small swings = stars
@@ -5198,7 +5198,7 @@ struct App {
     show_pm: bool, // 8h: previous-month lines
     show_pq: bool, // D: previous-quarter lines
     show_ma: bool, // MA button (NQ, 2m - 1h): the timeframe MAs + 4h 21 + 1k lines + the VWAPs (INTRADAY shows the MAs by itself)
-    show_vwap_d: bool, // VWAP button (D chart): the monthly VWAP; off by default, not saved
+    show_vwap_d: bool, // VWAP button (D chart): the monthly VWAP and D 14 / D 31; off by default, not saved
     show_vwap: bool, // VWAP button (NQ, INTRADAY only): the weekly / session VWAP; on by default, not saved
     or_on: bool, // OR button: opening-range lines on every chart (see OR_FILE); shared with the web chart, starts off
     or_ts: i64,
@@ -6417,7 +6417,7 @@ impl eframe::App for App {
                     }
                 }
                 if (self.tf == "D" || self.tf == "8h") && !self.intraday && self.shared.lock().unwrap().vol_seen {
-                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly, quarterly and weekly VWAP (from the latest MONTH / QUARTER line, weekly from Sunday 18:00 ET)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line)" }).clicked() || self.hk == Some('v') {
+                    if ui.selectable_label(self.show_vwap_d, "VWAP").on_hover_text(if self.tf == "8h" { "Monthly, quarterly and weekly VWAP (from the latest MONTH / QUARTER line, weekly from Sunday 18:00 ET)" } else { "Monthly VWAP with 2 std bands (from the latest MONTH line), D 14 and D 31" }).clicked() || self.hk == Some('v') {
                         self.show_vwap_d = !self.show_vwap_d;
                     }
                 }
@@ -6561,7 +6561,7 @@ impl eframe::App for App {
             };
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
             let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
-            // RSI pane: 4h / daily / weekly charts, only while the FVG button is on (like the D 14 / D 31 EMAs); it uses the same bottom pane as ENTRY
+            // RSI pane: 4h / daily / weekly charts, only while the FVG button is on; it uses the same bottom pane as ENTRY
             let rsi_on = self.show_fvg && (self.tf == "D" || self.tf == "W" || self.tf == "4h") && cs.len() > 30;
             let pane_on = entry_on || rsi_on;
             let mut rsi_map: Option<(f32, f32, f64, f64)> = None; // the RSI pane's scale, for the crosshair tag
@@ -8582,6 +8582,44 @@ impl eframe::App for App {
             // +/-2 std bands (W / 8h quarterly also +/-1 white dotted), current month / quarter only. The anchor follows the MONTH / QUARTER separator lines (same grouping as above).
             let has_vol = cs.iter().rev().take(30).any(|c| c.v > 0.0);
             self.shared.lock().unwrap().vol_seen = has_vol;
+            // ═════════ Daily chart: EMA 14 (blue) + EMA 31 (red) of the daily closes, shown with the VWAP button (V). No volume = no VWAP button: they stay on the FVG button ═════════
+            let mut d_tags: Vec<(f32, Color32, &str)> = vec![]; // placed by the monthly VWAP below, together with its own tags
+            if tf == "D" && (if has_vol { self.show_vwap_d } else { self.show_fvg }) && !is_range && cs.len() > D_EMA_SLOW {
+                let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
+                let mut tags: Vec<(f32, Color32, &str)> = vec![];
+                for (len, col, tag) in [(D_EMA_FAST, 0x2f80ffu32, "D 14"), (D_EMA_SLOW, 0xff3b3bu32, "D 31")] {
+                    let em = ema_of(&closes, len);
+                    let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(cs.len() - 1))
+                        .filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v))))
+                        .collect();
+                    if line.len() >= 2 {
+                        clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(col))));
+                    }
+                    if let Some(Some(v)) = em.last() {
+                        tags.push((y_of(*v), rgb(col), tag));
+                    }
+                }
+                if has_vol {
+                    d_tags = std::mem::take(&mut tags);
+                }
+                // the two lines often sit close together: keep their tags from covering each other
+                if tags.len() == 2 && (tags[0].0 - tags[1].0).abs() < 14.0 {
+                    let mid = (tags[0].0 + tags[1].0) / 2.0;
+                    let sg = if tags[0].0 <= tags[1].0 { -1.0 } else { 1.0 };
+                    tags[0].0 = mid + sg * 8.0;
+                    tags[1].0 = mid - sg * 8.0;
+                }
+                let lx = x_of((cs.len() - 1) as f32);
+                for (ly, col, tag) in tags {
+                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
+                        let tw = text_w(&painter, tag, &small);
+                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
+                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
+                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
+                    }
+                }
+            }
+
             if has_vol && !is_range && (((tf == "D" || tf == "8h") && self.show_vwap_d && !intraday) || (tf == "W" && rsi_on)) {
                 // (period: 0 month / 1 quarter / 2 week (8h only, blue), mid colour, mid tag colour, dotted +/-2, white +/-1)
                 let mut sets: Vec<(u8, u32, u32, bool, bool)> = vec![];
@@ -8652,12 +8690,28 @@ impl eframe::App for App {
                         }
                     }
                 }
+                if tf == "D" {
+                    vtags.extend(d_tags.drain(..).map(|(y, col, tag)| (y, col, tag.to_string()))); // D 14 / D 31
+                    vtags.retain(|t| t.0 >= plot.top() + 8.0 && t.0 <= plot.bottom() - 8.0);
+                }
                 vtags.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                for t in vtags.iter_mut() {
-                    while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
-                        t.0 += 15.0; // step down until the row is free
+                if tf == "D" {
+                    // same spacing as the web chart: 15 px apart in price order, moved back up if the stack runs past the bottom
+                    for q in 1..vtags.len() {
+                        vtags[q].0 = vtags[q].0.max(vtags[q - 1].0 + 15.0);
                     }
-                    ema_tag_ys.push(t.0);
+                    let mut lim = plot.bottom() - 8.0;
+                    for t in vtags.iter_mut().rev() {
+                        t.0 = t.0.min(lim);
+                        lim = t.0 - 15.0;
+                    }
+                } else {
+                    for t in vtags.iter_mut() {
+                        while ema_tag_ys.iter().any(|y| (y - t.0).abs() < 15.0) {
+                            t.0 += 15.0; // step down until the row is free
+                        }
+                        ema_tag_ys.push(t.0);
+                    }
                 }
                 for (ly, col, tag) in vtags {
                     if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
@@ -8685,40 +8739,6 @@ impl eframe::App for App {
                         let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
                         clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
                         clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), rgb(0xff4fa3));
-                    }
-                }
-            }
-
-            // ═════════ Daily chart: EMA 14 (blue) + EMA 31 (red) of the daily closes, only while the FVG button is on ═════════
-            if tf == "D" && self.show_fvg && !is_range && cs.len() > D_EMA_SLOW {
-                let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
-                let mut tags: Vec<(f32, Color32, &str)> = vec![];
-                for (len, col, tag) in [(D_EMA_FAST, 0x2f80ffu32, "D 14"), (D_EMA_SLOW, 0xff3b3bu32, "D 31")] {
-                    let em = ema_of(&closes, len);
-                    let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(cs.len() - 1))
-                        .filter_map(|i| em[i].map(|v| Pos2::new(x_of(i as f32), y_of(v))))
-                        .collect();
-                    if line.len() >= 2 {
-                        clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(col))));
-                    }
-                    if let Some(Some(v)) = em.last() {
-                        tags.push((y_of(*v), rgb(col), tag));
-                    }
-                }
-                // the two lines often sit close together: keep their tags from covering each other
-                if tags.len() == 2 && (tags[0].0 - tags[1].0).abs() < 14.0 {
-                    let mid = (tags[0].0 + tags[1].0) / 2.0;
-                    let sg = if tags[0].0 <= tags[1].0 { -1.0 } else { 1.0 };
-                    tags[0].0 = mid + sg * 8.0;
-                    tags[1].0 = mid - sg * 8.0;
-                }
-                let lx = x_of((cs.len() - 1) as f32);
-                for (ly, col, tag) in tags {
-                    if ly >= plot.top() + 8.0 && ly <= plot.bottom() - 8.0 {
-                        let tw = text_w(&painter, tag, &small);
-                        let tx = (lx + 6.0).min(plot.right() - tw - 2.0).max(plot.left() + 2.0);
-                        clip.rect_filled(Rect::from_min_max(Pos2::new(tx - 2.0, ly - 7.0), Pos2::new(tx + tw + 2.0, ly + 7.0)), 0.0, hexc(0x040d1a, 0.75));
-                        clip.text(Pos2::new(tx, ly), Align2::LEFT_CENTER, tag, small.clone(), col);
                     }
                 }
             }

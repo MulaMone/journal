@@ -15535,6 +15535,7 @@ function chartTab(){
       // ── FVG: 3-candle fair value gaps (open ones only) ──────────────
       // Bullish: candle 3 low > candle 1 high. Bearish: candle 3 high < candle 1 low.
       // The zone shrinks as price trades back into it and is dropped once fully closed.
+      var dEmaTags=[]; // daily chart: D 14 / D 31 tags waiting for the monthly VWAP to space them with its own
       try{(function(){
         var zones=[],doneZ=[];
         var fvgCalc=function(){
@@ -15735,10 +15736,10 @@ function chartTab(){
           var _rq=0;if(typeof ResizeObserver!=="undefined"){try{new ResizeObserver(function(){if(_rq) return;_rq=requestAnimationFrame(function(){_rq=0;try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});}).observe(chartDiv);}catch(e){window._dbg&&_dbg(e);}}
           requestAnimationFrame(function(){try{rsiApply();}catch(e){window._dbg&&_dbg(e);}});
         })();
-        // ── Daily chart only: EMA 14 (blue) + EMA 31 (red) of the daily closes, shown only while the FVG button is on ──
+        // ── Daily chart only: EMA 14 (blue) + EMA 31 (red) of the daily closes, shown with the VWAP button (V). DXY / US10Y have no volume, so no VWAP button: there they stay on the FVG button ──
         var dEmaRepaint=null,h4EmaRepaint=null;
         if(tf==="1d") (function(){
-          var DE=[{len:14,tag:"D 14",col:"#2f80ff"},{len:31,tag:"D 31",col:"#ff3b3b"}],dk=null,dp=[[],[]];
+          var DE=[{len:14,tag:"D 14",col:"#2f80ff"},{len:31,tag:"D 31",col:"#ff3b3b"}],dk=null,dp=[[],[]],dVol=!eodOnly&&hvHasVol(); // dVol = this chart has the VWAP button (same check as the button)
           function dEma(){
             var n=candles.length,key=n+"|"+(n?candles[n-1].close:0);
             if(key===dk) return dp;
@@ -15757,7 +15758,8 @@ function chartTab(){
             attached:function(param){dEmaRepaint=param.requestUpdate;},
             detached:function(){dEmaRepaint=null;},
             paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(target){
-              if(!showFvg) return;
+              dEmaTags=[];
+              if(!(dVol?window._vwdSess===true:showFvg)) return;
               target.useMediaCoordinateSpace(function(scope){
                 var ctx=scope.context,W=scope.mediaSize.width,H=scope.mediaSize.height,ts=chart.timeScale(),all=dEma(),tags=[];
                 ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
@@ -15775,6 +15777,7 @@ function chartTab(){
                   ctx.stroke();
                   if(lx!=null) tags.push({x:lx,y:ly,tag:sp.tag,col:sp.col});
                 });
+                if(dVol){dEmaTags=tags;ctx.restore();return;} // the monthly VWAP draws right after this and places these tags together with its own
                 if(tags.length===2&&Math.abs(tags[0].y-tags[1].y)<14){ // lines close together: keep the tags from covering each other
                   var mid=(tags[0].y+tags[1].y)/2,sg=tags[0].y<=tags[1].y?-1:1;
                   tags[0].y=mid+sg*8;tags[1].y=mid-sg*8;
@@ -17866,8 +17869,13 @@ function expiryEvents(sym){
                   if(lx!=null&&ly>=8&&ly<=H-8) tg.push({x:lx,y:ly,tag:L.t,tcol:L.tc});
                 });
               });
+              if(tf==="1d") dEmaTags.forEach(function(t){if(t.y>=8&&t.y<=H-8) tg.push({x:t.x,y:t.y,tag:t.tag,tcol:t.col});}); // D 14 / D 31
               tg.sort(function(a,b){return a.y-b.y;});
               for(var q=1;q<tg.length;q++) if(tg[q].y-tg[q-1].y<15) tg[q].y=tg[q-1].y+15;
+              if(tf==="1d"&&tg.length&&tg[tg.length-1].y>H-8){ // the stack ran past the bottom: move it back up
+                tg[tg.length-1].y=H-8;
+                for(var q2=tg.length-2;q2>=0;q2--) if(tg[q2+1].y-tg[q2].y<15) tg[q2].y=tg[q2+1].y-15;
+              }
               tg.forEach(function(t){
                 var tw=ctx.measureText(t.tag).width,tx=t.x+6;if(tx+tw>W-2) tx=Math.max(2,W-tw-2);
                 ctx.fillStyle="rgba(4,13,26,0.75)";ctx.fillRect(tx-2,t.y-7,tw+4,14);
@@ -18622,9 +18630,9 @@ function expiryEvents(sym){
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){mb.addEventListener(ev,function(e){e.stopPropagation();});});
           paintMb();chartDiv.appendChild(mb);
         })();
-        // VWAP (daily chart, any symbol with volume): the monthly VWAP. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
+        // VWAP (daily chart, any symbol with volume): the monthly VWAP and the D 14 / D 31 EMAs. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
         if((tf==="1d"||tf==="8h")&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
-          var vb=h("button",{className:"btn vwap-btn vwd-btn",title:tf==="8h"?"Show / hide the monthly, quarterly and weekly VWAP":"Show / hide the monthly VWAP (2 std bands)","aria-label":"VWAP"});
+          var vb=h("button",{className:"btn vwap-btn vwd-btn",title:tf==="8h"?"Show / hide the monthly, quarterly and weekly VWAP":"Show / hide the monthly VWAP (2 std bands), D 14 and D 31","aria-label":"VWAP"});
           vb.textContent=mob?"V":"VWAP";vb.dataset.ck="v";
           var vbase="position:absolute;left:"+(8+sz+6)+"px;bottom:"+(34+sz+4)+"px;z-index:6;height:"+sz+"px;"+(mob?"width:"+sz+"px;padding:0;":"padding:0 9px;")+"font-size:"+(mob?16:11)+"px;font-weight:700;letter-spacing:"+(mob?0:1)+"px;line-height:1;touch-action:manipulation;";
           function paintVb(){var on=window._vwdSess===true,bt=vb.style.bottom;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) vb.style.bottom=bt;}
