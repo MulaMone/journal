@@ -4275,7 +4275,7 @@ function alPanel(onChange){
 // the edge_data row "<syncId>__rays" with the newest edit winning (same idea as the price alerts).
 var RAY_COLS=["#2f80ff","#ffb020","#00804a","#c62828","#c084fc","#ffffff","#8a94a6","#b4e332","#00e5ff"];
 var RAY_TPL=[{n:"BZ",col:"#056656",w:3},{n:"Z",col:"#90bff9",w:2},{n:"1K",col:"#c0fce4",w:4,k1:true}]; // one-tap ray templates: colour + width
-// 1K also sets solid, the text "1K" in the center and Extend left, keeps its price tag, and on NQ moves the ray to the nearest 1k round number (every 1,250 points of the FUTURES price, like the 1k chart's lines). A locked ray keeps its price.
+// 1K also sets solid, the text "1K" in the center and Extend left, and on NQ moves the ray to the nearest 1k round number (every 1,250 points of the FUTURES price, like the 1k chart's lines). A locked ray keeps its price.
 var RAY_1K_STEP=1250;
 var RAY_TICK={NQ:0.25,ES:0.25,YM:1,RTY:0.1,GC:0.1,CL:0.01,NG:0.001,DXY:0.005,BTC:5}; // one arrow-key step
 var RAY_RECOL={"#00e676":"#00804a","#ff4444":"#c62828"}; // older bright green / red rays move to the darker ones
@@ -4695,7 +4695,7 @@ function edgeRaysAttach(o){
       }
       if(r.txt){x.fillStyle=r.col;x.font="12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";var tc=r.ta==="c";x.textAlign=tc?"center":"right";x.textBaseline="alphabetic";x.fillText(r.txt,tc?(Math.max(a,0)+pw)/2:pw-10,y-(sel?12:6));}
       x.restore();
-      if(!sel&&RAY_TPL.some(function(t){return !t.k1&&t.col===r.col;})) return; // BZ / Z colours: price tag only while the ray is clicked
+      if(!sel&&RAY_TPL.some(function(t){return t.col===r.col;})) return; // BZ / Z / 1K colours: price tag only while the ray is clicked
       x.fillStyle=r.col;x.fillRect(pw,y-9,aw,18);
       x.fillStyle=rayTagText(r.col);x.font="11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";x.textAlign="center";x.textBaseline="alphabetic";x.fillText(fmtP(sp),pw+aw/2,y+4);
     });
@@ -5235,7 +5235,7 @@ function edgeSectorsPanel(embed){
     var gap=spy.dp-rsp.dp,up=rows.filter(function(r){return r.v>0;}).length;
     var tiles=document.createElement("div");tiles.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px;flex:none;";
     tiles.appendChild(tile("SPY (cap-weighted)",f(spy.dp),alFmtS(spy.c),spy.dp>=0?G:R));
-    tiles.appendChild(tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R));
+    var rt=tile("RSP (equal-weight)",f(rsp.dp),alFmtS(rsp.c),rsp.dp>=0?G:R);rt.children[0].style.color="#ffffff";tiles.appendChild(rt);
     var vt=tile("VIX","\u2014","loading",null);tiles.appendChild(vt);
     function paintVix(q){
       var pc=typeof q.pct==="number"&&isFinite(q.pct)?q.pct:null,vb=vt.children[1],vs=vt.children[2];

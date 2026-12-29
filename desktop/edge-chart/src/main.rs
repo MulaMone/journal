@@ -1734,7 +1734,7 @@ struct RayAdd {
 }
 const RAY_COLS: [&str; 9] = ["#2f80ff", "#ffb020", "#00804a", "#c62828", "#c084fc", "#ffffff", "#8a94a6", "#b4e332", "#00e5ff"];
 const RAY_TPL: [(&str, &str, i64); 3] = [("BZ", "#056656", 3), ("Z", "#90bff9", 2), ("1K", "#c0fce4", 4)]; // one-click ray templates: name, colour, width
-// 1K also sets solid, the text "1K" in the center and Extend left, keeps its price tag, and on NQ moves the ray to the nearest 1k round number (every 1,250 points of the futures price). A locked ray keeps its price.
+// 1K also sets solid, the text "1K" in the center and Extend left, and on NQ moves the ray to the nearest 1k round number (every 1,250 points of the futures price). A locked ray keeps its price.
 const RAY_1K_STEP: f64 = 1250.0;
 const RAY_PORT: u16 = 7882;
 static RAY_FILE: Mutex<()> = Mutex::new(());
@@ -9311,8 +9311,8 @@ impl eframe::App for App {
                         clip.text(if r.ta == "c" { Pos2::new((xs + plot.right()) * 0.5, ys - if sel { 12.0 } else { 6.0 }) } else { Pos2::new(plot.right() - 10.0, ys - if sel { 12.0 } else { 6.0 }) }, if r.ta == "c" { Align2::CENTER_BOTTOM } else { Align2::RIGHT_BOTTOM }, &r.txt, FontId::proportional(13.0), col);
                     }
                     let tag = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
-                    // BZ / Z colours: price tag only while the ray is clicked
-                    if sel || !RAY_TPL.iter().any(|t| t.0 != "1K" && t.1 == r.col) {
+                    // BZ / Z / 1K colours: price tag only while the ray is clicked
+                    if sel || !RAY_TPL.iter().any(|t| t.1 == r.col) {
                         painter.rect_filled(tag, 2.0, col);
                         painter.text(tag.center(), Align2::CENTER_CENTER, fmt_price(price, step), FontId::monospace(12.0), if r.col == "#00804a" || r.col == "#c62828" || r.col == "#056656" { Color32::WHITE } else { BG });
                     }
