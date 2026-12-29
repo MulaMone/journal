@@ -4362,7 +4362,7 @@ function rayBasNewer(o,x){return (x.u||0)>(o.u||0);} // does reading x replace o
            candles of the same minutes; the middle value of the newest 600 minutes after the last contract switch (needs 30). Fallback rayBasFit() (400R bars) when EdgeFeed is down.
            A reading is stored when it moved 1 point or more or the stored one is over an hour old. Needs the saved OANDA token (ls "oanda_token") and EdgeFeed/NinjaTrader running.
    NEW RAY: placed on a futures chart it freezes the live gap (gn), else the stored one (raySet). Placed on a CFD chart it keeps its CFD price and takes the gap later.
-   SINCE 29 DEC 2026: NQ rays no longer keep their own gap. They all use the session gap "NQ@S" (see SESSION GAP below); what this note says about a frozen r.g only holds for rays from before a roll (r.c set) and before "NQ@S" exists.
+   SINCE 29 DEC 2026: NQ rays no longer keep their own gap. They all use the session gap "NQ@S" (see SESSION GAP below); what this note says about a frozen r.g (also at a CONTRACT ROLL) only holds before "NQ@S" exists.
            To set it again right now: var b=JSON.parse(localStorage.getItem("edge_chart_rays_bas"));b["NQ@S"].v=-238;b["NQ@S"].u++;localStorage.setItem("edge_chart_rays_bas",JSON.stringify(b));location.reload()
    CONTRACT ROLL (next about mid-March 2027): the CFD does not roll, the futures chart does, so the gap jumps by far more than RAY_GAP_STEP (60). The measurement cuts the data at the jump and
            needs 30 minutes after it before the stored gap changes. Old rays keep their frozen gap, so they stay on the same CFD candles but no longer match the new contract's futures prices.
@@ -4378,19 +4378,23 @@ function rayBasNewer(o,x){return (x.u||0)>(o.u||0);} // does reading x replace o
 // SESSION GAP (NQ, 29 Dec 2026): every NQ ray and the 1kH / 1kM / 1kL lines use ONE gap on the CFD charts. It is set once per trading day, from 30 minutes after the 18:00 ET open on, and then stays put
 // until the next one, so nothing moves during the session. The ray's futures price (p) is the real one and never changes. Stored next to the live gap as "NQ@S" {v,u,s}, so it syncs with the rays.
 // u = session start + 24 h minus how long after the start it was set: a later session always wins, and inside one session the first device that set it wins ("newest u" then does the rest everywhere).
-// CONTRACT ROLL: the gap drops by far more than RAY_GAP_STEP. The rays from before it keep the CFD price they had: raySesFreeze gives them c (and the old gap g), which rayGap leaves alone.
+// CONTRACT ROLL: the gap drops by far more than RAY_GAP_STEP, because the new contract trades that much higher. raySesRoll then puts every ray on the new contract: a ray exactly on a 1k round number (the 1K template) keeps
+// its futures price and moves on the CFD charts; every other ray marks a spot in the market, so it stays where it is on the CFD charts and its futures price goes up by the difference between the contracts.
 function raySes(sym){if(sym!=="NQ") return null;var x=rayBasAll()["NQ@S"];return x&&typeof x.v==="number"&&isFinite(x.v)?x.v:null;}
 function raySesStart(t){var o=etOffsetHoursAt(t*1000)*3600;return Math.floor((t-o+21600)/86400)*86400-21600+o;} // UTC s of the 18:00 ET open of the session holding t
-function raySesRays(fn){ // change NQ rays as part of a gap change: newer than the copy without it, older than any real edit
-  var l=rayList("NQ"),ch=false,out=l.map(function(r){var n=Object.assign({},r);if(!fn(n)) return r;n.u=(r.u||0)+1;ch=true;return n;});
+function raySesRays(fn,add){ // change NQ rays as part of a gap change: newer than the copy without it, older than any real edit
+  var l=rayList("NQ"),ch=false,out=l.map(function(r){var n=Object.assign({},r);if(!fn(n)) return r;n.u=(r.u||0)+(add||1);ch=true;return n;});
   if(ch) raySetList("NQ",out);
   return ch;
 }
-function raySesFreeze(g){return raySesRays(function(r){if(typeof r.c==="number") return false;r.c=+(r.p+g).toFixed(8);r.g=g;r.gt=r.t;return true;});}
-// Rays drawn on a CFD chart before this kept their CFD price (c). They take their 400R price as the real one, like the others. Only until the first roll after this (March 2027), whose old rays keep c on purpose.
+function raySesRoll(o,n,add){return raySesRays(function(r){ // o = the gap before the roll, n = after it. add: the device that did it first gets the newer copy, so two devices never mix
+  if(typeof r.c==="number"||r.p%RAY_1K_STEP===0) return false;
+  r.p=Math.round((r.p+o-n)*4)/4;r.g=n;r.gt=r.t;return true;
+},add);}
+// Rays drawn on a CFD chart before 29 Dec 2026 (or by an older version still open somewhere) kept their CFD price (c). They take their 400R price as the real one, like the others.
 function raySesAdopt(){
-  var g=raySes("NQ");if(g==null||Date.now()>=Date.UTC(2027,2,1)) return false;
-  return raySesRays(function(r){if(typeof r.c!=="number") return false;r.p=+rayShown(r,"NQ",false).toFixed(8);delete r.c;r.g=g;r.gt=r.t;return true;});
+  var g=raySes("NQ");if(g==null) return false;
+  return raySesRays(function(r){if(typeof r.c!=="number") return false;var f=rayGap(r,"NQ");r.p=+(r.c-(Math.abs(f-g)>RAY_GAP_STEP?g:f)).toFixed(8);delete r.c;r.g=g;r.gt=r.t;return true;}); // a gap that far off is another contract's
 }
 function raySesMed(a){var b=a.slice().sort(function(x,y){return x-y;}),m=b[b.length>>1],d=b.map(function(x){return Math.abs(x-m);}).sort(function(x,y){return x-y;});return {v:m,mad:d[d.length>>1],n:b.length};}
 // Without NinjaTrader: this session's 400R bars against OANDA's minutes. Each bar gives its open, and once closed its high and low too. rows = 400R rows, C = [[t,o,c,h,l]], s0 = session start.
@@ -4423,7 +4427,7 @@ function raySesLock(C,nt){
     u=s0*1000+86400000-Math.min(86340000,Math.max(0,now-s0*1000));
   }
   v=+v.toFixed(2);
-  if(old!=null&&v<old-RAY_GAP_STEP) raySesFreeze(old); // contract roll
+  if(old!=null&&v<old-RAY_GAP_STEP) raySesRoll(old,v,Math.max(1,86400-Math.max(0,Math.round(now/1000-s0)))); // contract roll
   var b=JSON.parse(JSON.stringify(rayBasAll()));b["NQ@S"]={v:v,u:u,s:src};
   return rayBasSave(b);
 }
