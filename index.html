@@ -847,6 +847,8 @@ function _dbgAuditNews(){
     var st=rows&&rows[0]&&rows[0].settings;
     if(!st) return;
     var w=_dbgET().getDay();
+    var nk="req:GET "+SUPA_URL+"/functions/v1/market-news",ne=_dbgEntry(nk);
+    if(ne&&st.fetchedAt>ne.at) _dbgOk(nk); // the feed has updated since that failed call
     if(st.fetchedAt&&Date.now()-st.fetchedAt<=20*60000) _dbgOk("age:news");
     else if(st.fetchedAt&&w>0&&w<6) _dbg("News feed old: last update "+_dbgWhen(st.fetchedAt),"age:news");
     if(st.feedErrors&&st.feedErrors.length) _dbg("News source failing: "+JSON.stringify(st.feedErrors).slice(0,300),"news:feeds");else _dbgOk("news:feeds");
@@ -878,6 +880,7 @@ function _dbgAudit(){
   if(!_edgeSessGet()) return; // signed out: these reads must never bring up the sign-in screen
   _dbgAuditAt=Date.now();
   _edgeErrs.forEach(function(x){
+    if(x.k==="data:data/liquidity.json"){loadLiquidityData(true).catch(_dbg);return;} // try the live source first; the backup file is only read (and judged) when that fails
     var m=x.k.match(/^(?:data:|req:GET )((?:\.\/)?data\/[a-z_]+\.json)/);
     if(m) fetch(m[1]+"?_="+Date.now(),{cache:"no-store"}).catch(function(e){_dbg(e);});
   });
@@ -979,7 +982,7 @@ function _dbgLocal(url,method,msg,key){
     return real(input,init).then(function(r){
       // EdgeFeed answers 404 to /bars when it has no bars for that symbol (no chart open for it, or still loading): not an error
       if(r.status===404&&url==="http://127.0.0.1:7881/bars"){_dbgOk(key);return r;}
-      if(init&&init._edgeQuiet) return r; // self-update check: a failed try is retried by itself, never logged
+      if(init&&init._edgeQuiet){if(r.ok) _dbgOk(key);return r;} // self-update check, push sign-up: a failed try is retried by itself, never logged; a good one still clears an older line
       if(!r.ok&&r.type!=="opaque"&&!_dbgMktQuiet(url)&&!(init&&init._edgeRateOk&&(r.status===403||r.status===429))){failed();(r.status===429||r.status>=500?_dbgSoft:_dbg)("HTTP "+r.status+"  "+url+which,key);}
       else if(r.ok){_dbgOk(key);_dbgCheckData(url,r);if(method==="GET"&&url.indexOf("http://127.0.0.1:7881/")===0) _dbgFeedBack(_NT_REQ);}
       return r;
@@ -1568,6 +1571,23 @@ function _mergeCloudTrades(cloud,cloudTombs){
 // Upload path: if the cloud row moved since we last saw it, fold its trades in
 // first so this upload can't drop another device's trade. Settings stay
 // last-write-wins.
+// GitHub / OANDA tokens carry the time SET was pressed ("edge_tok_at", synced as tok_at): the newest one wins, so a device that was
+// offline (or a blocked Supabase) can't put an old token back over a new one. No time on either side = the old behaviour (take what the cloud has).
+var _TOK_KEYS=["gh_token","oanda_token"];
+function _tokAt(){try{return JSON.parse(localStorage.getItem("edge_tok_at")||"{}")||{};}catch(e){_dbg(e);return {};}}
+function tokSet(k,v){var a=_tokAt();a[k]=Date.now();try{localStorage.setItem("edge_tok_at",JSON.stringify(a));}catch(e){_dbg(e);}ss(k,v);}
+// Take the cloud's newer tokens. Returns true when this device holds a newer one than the cloud (it needs uploading).
+function _tokTake(s){
+  if(window._edgeDetached) return false; // detached windows never write settings
+  var mine=_tokAt(),cl=(s&&s.tok_at)||{},newer=false;
+  _TOK_KEYS.forEach(function(k){
+    var a=mine[k]||0,b=cl[k]||0;
+    if(a>b){newer=true;return;}
+    if(b>a?s[k]===undefined:!s[k]) return;
+    try{localStorage.setItem("edge_"+k,JSON.stringify(s[k]));if(b>a){mine[k]=b;localStorage.setItem("edge_tok_at",JSON.stringify(mine));}}catch(e){_dbg(e);}
+  });
+  return newer;
+}
 function _preUploadMerge(id){
   _stampTrades(State.trades);
   return supaFetch("GET","edge_data?user_id=eq."+encodeURIComponent(id)+"&select=updated_at")
@@ -1579,6 +1599,7 @@ function _preUploadMerge(id){
     .then(function(r){return r.json();})
     .then(function(b){
       if(!Array.isArray(b)||!b.length||!Array.isArray(b[0].trades)) return;
+      if(b[0].settings&&b[0].settings.tok_at) _tokTake(b[0].settings); // a newer token set on another device: don't upload our older one over it
       if(window.orTake&&b[0].settings) orTake(b[0].settings.or_cfg); // another device pressed OR more recently: don't upload our older choice over it
       var sigB=_stable((State.trades||[]).map(function(t){return [t.id,t.u||0];}));
       var merged=_mergeCloudTrades(b[0].trades,b[0].settings&&b[0].settings.trade_tombs);
@@ -1642,6 +1663,7 @@ function _uploadNow(id){
       sdesc_overrides:ls("sdesc_overrides",{}),
       oanda_token:ls("oanda_token",""),
       gh_token:ls("gh_token",""),
+      tok_at:_tokAt(),
       logins:ls("logins",[]),
       energy:{hubpx:ls("en_hubpx",{}),hubbasis:ls("en_hubbasis",{}),hubmode:ls("en_hubmode",{}),corr:ls("en_corr",{}),hr:ls("en_hr",10.5),thr:ls("en_thr",1500),rules:ls("en_rules",{}),notices:ls("en_notices",[])},
       app_settings:{max_loss:localStorage.getItem("edge_max_loss")||null,lk_timeout:localStorage.getItem("edge_lk_timeout")||"24",compact_cards:localStorage.getItem("edge_compact_cards")||null,show_session:localStorage.getItem("edge_show_session")||null,show_overnight:localStorage.getItem("edge_show_overnight")||null,bell930:localStorage.getItem("edge_bell930")||null,logPageSize:localStorage.getItem("edge_logPageSize")||"50",qra_spinner_month:localStorage.getItem("edge_qra_spinner_month")||null,qra_spinner_day:localStorage.getItem("edge_qra_spinner_day")||null,k1_lv:localStorage.getItem("edge_k1_lv")||null,k1_dis:localStorage.getItem("edge_k1_dis")||null},
@@ -1771,8 +1793,7 @@ function loadFromCloud(syncId,callback){
       if(s.tfb&&typeof s.tfb==="object"){try{localStorage.setItem("edge_tfb",JSON.stringify(s.tfb));if(window.tfbPaint) tfbPaint();}catch(e){_dbg(e);}}
       if(s.rsi_cfg&&typeof s.rsi_cfg==="object"){try{localStorage.setItem("edge_rsi_cfg",JSON.stringify(s.rsi_cfg));if(window.rsiGpuSync) rsiGpuSync();}catch(e){_dbg(e);}}
       if(s.or_cfg&&window.orTake&&orTake(s.or_cfg)) rsiGpuSync();
-      if(s.oanda_token) ss("oanda_token",s.oanda_token);
-      if(s.gh_token) ss("gh_token",s.gh_token);
+      if(_tokTake(s)) _mergePush=true;
       if(Array.isArray(s.logins)) ss("logins",s.logins);
       if(s.energy&&typeof s.energy==="object"){var _en2=s.energy;[["hubpx","en_hubpx"],["hubbasis","en_hubbasis"],["hubmode","en_hubmode"],["corr","en_corr"],["hr","en_hr"],["thr","en_thr"],["rules","en_rules"],["notices","en_notices"]].forEach(function(m){if(_en2[m[0]]!==undefined&&_en2[m[0]]!==null)try{localStorage.setItem("edge_"+m[1],JSON.stringify(_en2[m[0]]));}catch(e){_dbg(e);}});}
       if(s.app_settings){var _as=s.app_settings;if(_as.max_loss)localStorage.setItem("edge_max_loss",_as.max_loss);if(_as.lk_timeout)localStorage.setItem("edge_lk_timeout",_as.lk_timeout);if(_as.compact_cards!==null&&_as.compact_cards!==undefined)localStorage.setItem("edge_compact_cards",_as.compact_cards);if(_as.show_session!==null&&_as.show_session!==undefined)localStorage.setItem("edge_show_session",_as.show_session);if(_as.show_overnight!==null&&_as.show_overnight!==undefined)localStorage.setItem("edge_show_overnight",_as.show_overnight);if(_as.bell930!==null&&_as.bell930!==undefined)localStorage.setItem("edge_bell930",_as.bell930);if(_as.logPageSize)localStorage.setItem("edge_logPageSize",_as.logPageSize);if(_as.qra_spinner_month!==null&&_as.qra_spinner_month!==undefined)localStorage.setItem("edge_qra_spinner_month",_as.qra_spinner_month);if(_as.qra_spinner_day!==null&&_as.qra_spinner_day!==undefined)localStorage.setItem("edge_qra_spinner_day",_as.qra_spinner_day);if(_as.k1_lv!==null&&_as.k1_lv!==undefined)localStorage.setItem("edge_k1_lv",_as.k1_lv);if(_as.k1_dis!==null&&_as.k1_dis!==undefined)localStorage.setItem("edge_k1_dis",_as.k1_dis);}
@@ -6860,7 +6881,7 @@ function settingsUI(host,onClose){
   tnxTokSave.textContent="SET";
   tnxTokSave.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 8px;border-radius:3px;cursor:pointer;";
   tnxTokSave.onclick=function(){
-    ss("gh_token",tnxTokInp.value.trim());
+    tokSet("gh_token",tnxTokInp.value.trim());
     tnxTokSave.textContent="✓";setTimeout(function(){tnxTokSave.textContent="SET";},1200);
   };
   tnxTokRight.appendChild(tnxTokInp);tnxTokRight.appendChild(tnxTokSave);
@@ -6882,7 +6903,7 @@ function settingsUI(host,onClose){
   oaTokSave.textContent="SET";
   oaTokSave.style.cssText="background:none;border:1px solid var(--accent);color:var(--accent);font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;padding:5px 8px;border-radius:3px;cursor:pointer;";
   oaTokSave.onclick=function(){
-    ss("oanda_token",oaTokInp.value.trim());
+    tokSet("oanda_token",oaTokInp.value.trim());
     oaTokSave.textContent="✓";setTimeout(function(){oaTokSave.textContent="SET";},1200);
     if(State.tab==="chart") render();
   };
@@ -12504,10 +12525,10 @@ function rangeChartTab(){
   function ntRow(a,done){return {id:"n"+a[0],t:a[0],o:a[1],h:a[2],l:a[3],c:a[4],done:done};}
   function ntMerge(rows){if(!ntOn)return rows;var f=ntRows[0].t;return rows.filter(function(r){return +r.t<f;}).concat(ntRows);}
   // Before the first paint: ask NinjaTrader for its bars, so the chart opens on them, once. (It used to open on the cloud bars and swap to NinjaTrader's a second or two later: the jump.)
-  // Refused at once when NinjaTrader is closed or this is not the PC; a slow answer is dropped after 0.7s and ntTick picks the bars up as before. Never rejects.
-  function ntOpen(cloud){
+  // Refused at once when NinjaTrader is closed or this is not the PC; a slow answer is dropped after 0.7s and ntTick picks the bars up as before (or ntLate, when nothing is on screen yet). Never rejects.
+  function ntOpen(cloud,late){
     if(isMobile())return Promise.resolve();
-    var ac=new AbortController(),to=setTimeout(function(){ac.abort();},700);
+    var ac=new AbortController(),to=setTimeout(function(){ac.abort();},late?15000:700);
     function get(sv){
       var last=sv&&sv.rows[sv.rows.length-1];
       return fetch("http://127.0.0.1:7881/range?sym=NQ&since="+(last?last.t:0),{signal:ac.signal,cache:"no-store"})
@@ -12519,12 +12540,38 @@ function rangeChartTab(){
           else return last?get(null):undefined; // NinjaTrader rebuilt its bars since: all of them again
           return cloud.then(function(c){
             var cr=c&&c.rows,cl=cr&&cr[cr.length-1];
-            if(j.age>180&&!(cl&&+cl.t<=b[n-1][0]+1))return; // no trade for 3 minutes and the cloud may be ahead: ntTick decides
+            if(series)return; // the chart opened meanwhile: ntTick has it
+            if(j.age>180&&!(cl?+cl.t<=b[n-1][0]+1:late))return; // no trade for 3 minutes and the cloud may be ahead: ntTick decides
             ntRows=rows;ntGen=j.gen||0;ntOn=true;_ntSaved={rows:rows,gen:ntGen};
           });
         });
     }
     return get(_ntSaved).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(to);});
+  }
+  // Supabase down or blocked: the 400R and the 1k run on NinjaTrader's bars alone. Saved history goes under them, however old, but only if it reaches
+  // NinjaTrader's first bar (no hole) and is on the same prices (a copy from before a contract roll is not). Otherwise just NinjaTrader's bars.
+  function ntBase(rows){
+    if(!ntOn||!rows||!rows.length||+rows[rows.length-1].t<ntRows[0].t)return [];
+    var d=[],k=ntRows.length-1,i;
+    for(i=rows.length-1;i>=0&&d.length<60;i--){
+      var t=+rows[i].t,o=+rows[i].o;while(k>0&&ntRows[k].t>t)k--;
+      if(ntRows[k].t>t)break;
+      var b=ntRows[k];d.push(o>b.h?o-b.h:o<b.l?b.l-o:0);
+    }
+    d.sort(function(x,y){return x-y;});
+    return d.length&&d[d.length>>1]<=50?rows:[];
+  }
+  var ntLateBusy=false;
+  function ntLate(){ // nothing on screen yet: give NinjaTrader's full history time to arrive, and open on it if the cloud has not answered by then
+    if(ntLateBusy||series||gone()||isMobile())return;ntLateBusy=true;
+    ntOpen(saved0,true).then(function(){ntLateBusy=false;if(!series&&!gone()&&ntOn)ntBuild();});
+  }
+  function ntBuild(){
+    Promise.all([saved0,is1k?chartIdbGet(RANGE_CACHE_KEY):big0]).then(function(a){
+      if(series||gone()||!ntOn)return;
+      var r=ntBase(a[0]&&a[0].rows);if(!r.length)r=ntBase(a[1]&&a[1].rows); // both are the same stored rows, one just goes further back
+      try{build(is1k?r:r.slice(-6000));}catch(e){_dbg(e);}
+    });
   }
   function ntOff(){
     if(!ntOn)return;ntOn=false;_ntSaved=null;ntGoneAt=Date.now();ntRows=[];if(liveCheckFn)liveCheckFn();
@@ -12980,6 +13027,7 @@ function rangeChartTab(){
   var k1Base=null,k1Px=null,k1Sw={},k1Lv=(function(){try{var c=JSON.parse(localStorage.getItem("edge_k1_lv_last")||"null");return c&&isFinite(c.h)&&isFinite(c.l)&&isFinite(c.m)&&c.id?c:null;}catch(e){return null;}})(),k1LvRepaint=null; // k1Lv: previous completed 1k bar {h,l,m} + the 400R row where the forming 1k bar opened // k1Sw: 400R bar time + h/l -> 1 (newest unbroken 1k strength 1), 2 (1k strength 2) or 3 (strength 1 coming: waits for the forming 1k bar to close)
   function k1Load(){rangeFetchBig().then(function(rows){if(!rows.length)return;rangeStoreBig(rows);if(gone())return;k1Base=rows;k1Calc();if(dashRepaint)dashRepaint();}).catch(function(e){_dbg(e);if(!gone())setTimeout(function(){if(!gone())k1Load();},15000);});}
   function k1Calc(){
+    if(ntOn&&failed&&!cloudRows.length&&(k1Px||k1Lv)){k1Px=null;k1Lv=null;k1Sw={};if(k1LvRepaint)k1LvRepaint();} // no history that fits: no 1k marks, rather than old ones
     if(!k1Base||!cloudRows.length)return;
     var f=cloudRows[0].id;
     var src=ntMerge(k1Base.filter(function(r){return r.id<f;}).concat(cloudRows)),bars=rangeAgg(src,1000);
@@ -13760,7 +13808,8 @@ function rangeChartTab(){
     }).catch(function(e){_dbg(e);});
   }
   // Saved bars paint at once. Fresh ones go under them silently: the chart is only redrawn if something differs, and the view stays put.
-  var failed=false;
+  var failed=false,againT=null;
+  function again(){clearTimeout(againT);againT=setTimeout(function(){if(!gone())loadFresh();},ntOn?60000:5000);} // on NinjaTrader's bars the cloud can wait
   function apply(rows){
     cloudRows=rows;rows=ntMerge(rows);var rawLast=rows[rows.length-1].id;
     if(is1k)rows=rangeAgg(rows,1000);
@@ -13787,14 +13836,15 @@ function rangeChartTab(){
     })).then(function(rows){
       if(rows.length){if(is1k)rangeStoreBig(rows);else rangeStore(rows);}
       if(gone()) return;
-      if(!rows.length){failed=true;if(!series)status(null,0);setTimeout(function(){if(!gone())loadFresh();},5000);return;}
-      failed=false;
+      if(!rows.length){failed=true;if(!series)status(null,0);again();ntLate();return;}
+      failed=false;clearTimeout(againT);
       if(series)apply(rows);else build(rows);
       if(!is1k)k1Load();
       clearInterval(timer);timer=setInterval(poll,3000);
     }).catch(function(e){
       _dbg(e);failed=true;if(gone()) return;
-      setTimeout(function(){if(!gone())loadFresh();},5000);
+      again();ntLate();
+      if(series&&ntOn&&cloudRows.length&&!ntBase(cloudRows).length)apply([]); // saved history that does not join up with NinjaTrader's bars
       if(series){try{livePaintFn&&livePaintFn(false);}catch(x){window._dbg&&_dbg(x);}}
       else{info.style.display="";info.textContent="Could not load 400R bars ("+e+"). Run supabase/range_bars.sql and deploy the range-collector function.";}
     });
@@ -13805,6 +13855,7 @@ function rangeChartTab(){
     if(!is1k&&!k1Base&&a[1]&&a[1].rows&&a[1].rows.length)k1Base=a[1].rows; // the saved 1k history: 1k boxes and star colours are right from the first paint (k1Load refreshes it)
     setTimeout(function(){ // after the tab is on the page, so the chart has a size
       if(!series&&!gone()&&c&&c.rows&&c.rows.length&&Date.now()-c.t<=CHART_CACHE_TTL){if(is1k)_bigCache=c;else _rangeCache=c;try{build(c.rows);}catch(e){_dbg(e);}}
+      if(!series&&!gone()){if(ntOn)ntBuild();else ntLate();}
       if(!gone())loadFresh();
     },0);
   });
@@ -21028,7 +21079,7 @@ function loadLiquidityData(force){
   }).then(function(r){
     if(!r.ok) throw new Error("edge HTTP "+r.status);
     return r.json();
-  }).catch(function(){
+  }).then(function(j){_dbgOk("data:data/liquidity.json");return j;}).catch(function(){ // live source works: an old backup file does not matter
     return fetch("data/liquidity.json"+(force?"?_="+Date.now():""),{cache:"no-store"}).then(function(r){
       if(!r.ok) throw new Error("HTTP "+r.status);
       return r.json();
@@ -21993,7 +22044,7 @@ function fetchFedFundsData(){
     return fetch(SUPA_URL+"/functions/v1/cme-fed-bulletin",{cache:"no-store",headers:supaHdr}).then(parseBulletin);
   }).catch(function(e1){
     // edge function returned the OI section (no ZQ block) or failed -> try direct CME (works only if CORS allows)
-    return fetch(FED_BULLETIN_URL,{cache:"no-store"}).then(parseBulletin).catch(function(e2){
+    return fetch(FED_BULLETIN_URL,{cache:"no-store",_edgeQuiet:true}).then(parseBulletin).catch(function(e2){
       throw new Error("Fed curve fetch failed — edge function: "+(e1&&e1.message||e1)+" | direct: "+(e2&&e2.message||e2));
     });
   });
@@ -23501,7 +23552,7 @@ function analystTab(){
     var tokRow=div("row gap8 mb12");
     var tin=h("input",{type:"password",placeholder:"OANDA practice API token"});
     tin.style.cssText="flex:1;background:var(--bg2);border:1px solid var(--border);color:var(--text);padding:8px;border-radius:4px;font-family:monospace;font-size:12px;";
-    function saveTok(){if(tin.value.trim()){ss("oanda_token",tin.value.trim());loadDxy(true);}}
+    function saveTok(){if(tin.value.trim()){tokSet("oanda_token",tin.value.trim());loadDxy(true);}}
     var tsave=h("button",{className:"btn"});tsave.textContent="Save";
     tsave.addEventListener("click",saveTok);
     tin.addEventListener("keydown",function(e){if(e.key==="Enter") saveTok();});
