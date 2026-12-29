@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -155,8 +155,7 @@ struct Shared {
     h4: Vec<Candle>, // NQ 4h bars (18:00 ET anchor) behind the 4h 21 EMA on the 2m - 1h charts
     k1f: Option<K1Form>,     // the forming 1k bar and both EMAs up to the bar before it: the 400R chart moves its 1k lines with the live price from these
     k1e: Option<(f64, f64)>, // 1k EMA 13 / 50 of the NQ futures 1k bars (futures prices), kept by k1_poll
-    k1l: Option<(f64, f64, i64)>, // previous 1k candle: high, low (futures prices) and when the forming one opened (UTC seconds), kept by k1_poll for the timeframe charts
-    k1g: Option<(i64, f64, usize)>, // gap locked for those lines: when the forming 1k bar opened (UTC s), CFD minus futures, bars after it when measured
+    k1l: Option<(f64, f64, i64)>, // previous 1k candle: high, low (futures prices) and when the forming one opened (ET wall-clock seconds), kept by k1_poll for the timeframe charts
     vol_seen: bool,          // the chart on screen has candles with volume (the daily VWAP button is hidden when it has none)
     k1_want: bool,           // a chart is showing the 1k EMAs (MA button or INTRADAY): k1_poll only works while this is set
     htf: Vec<Candle>,
@@ -1642,8 +1641,15 @@ struct Ray {
     g: Option<f64>,
     gt: Option<i64>,
 }
-/// The gap a ray is drawn with on a CFD chart: the one it froze when placed (`g`), else the current one (`cur`).
+/// SESSION GAP (NQ, since 29 Dec 2026): every NQ ray and the 1kH / 1kM / 1kL lines use ONE gap on the CFD charts. The web page sets it once per trading day (raySesLock in index.html) and sends it
+/// with the rays as bas["NQ@S"]; it then stays put until the next session. This chart only reads it. A ray's futures price (p) is the real one. Rays with `c` (from before a contract roll) keep their own price.
+const RAY_SES: &str = "NQ@S";
+static RAY_SES_ON: AtomicBool = AtomicBool::new(false); // this window's symbol uses the session gap (`cur` is that gap then)
+/// The gap a ray is drawn with on a CFD chart: the session gap (NQ), else the one it froze when placed (`g`), else the current one (`cur`).
 fn ray_gap(r: &Ray, cur: f64) -> f64 {
+    if r.c.is_none() && RAY_SES_ON.load(Ordering::Relaxed) {
+        return cur;
+    }
     match (r.gt == Some(r.t), r.g) {
         (true, Some(g)) => g,
         _ => cur,
@@ -1678,6 +1684,14 @@ fn ray_shown(r: &Ray, cfd: bool, cur: f64) -> f64 {
 }
 /// Place the ray at price `v` of this kind of chart (set r.t first).
 fn ray_set(r: &mut Ray, v: f64, cfd: bool, cur: f64) {
+    if RAY_SES_ON.load(Ordering::Relaxed) {
+        // NQ: the futures price is the real one, every CFD chart adds the session gap (on a CFD chart `cur` is that gap)
+        r.c = None;
+        r.p = if cfd { v - cur } else { v };
+        r.g = Some(cur);
+        r.gt = Some(r.t);
+        return;
+    }
     if r.gt != Some(r.t) {
         r.gt = Some(0);
     }
@@ -2008,8 +2022,7 @@ fn ray_http(mut st: std::net::TcpStream) {
 /// CFD charts (here and on the web) can shift rays onto the CFD price. Runs in the background whatever view is open; follows the roll by itself.
 /// 1k EMA 13 / 50 of the NQ futures 1k bars, the same maths as the web chart (the web's k1Calc): the whole saved 400R history from Supabase, stacked into 1k bars, EMA of the closes seeded with the first close.
 /// Runs only while a chart shows them (Shared.k1_want); the history is kept on disk and only the newest rows are read (at start, then every minute). Futures prices: the chart adds the futures -> CFD gap when it is on CFD candles.
-fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context, base: String, tok: String) {
-    let mut gap_try: Option<(i64, std::time::Instant)> = None; // the last measurement of K1Gap: for which 1k bar, when
+fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     let mut rows: Vec<(i64, Candle)> = vec![];
     let mut last_try: Option<std::time::Instant> = None;
     let mut last_save: Option<std::time::Instant> = None;
@@ -2087,79 +2100,15 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context, base: String, tok: St
             s.k1e = Some((ema(13.0), ema(50.0)));
             s.k1f = form;
             s.k1l = match bars.len() {
-                n if n > 1 => Some((bars[n - 2].0.h, bars[n - 2].0.l, bars[n - 1].0.t)),
+                n if n > 1 => Some((bars[n - 2].0.h, bars[n - 2].0.l, bars[n - 1].0.e)),
                 _ => None,
             };
-        }
-        // the gap locked at the time the 1kH / 1kM / 1kL lines start: measured once 12 later bars exist, before that again every 30 min
-        if bars.len() > 1 && !tok.is_empty() {
-            let t = bars[bars.len() - 1].0.t;
-            let (near, after) = k1_gap_near(&cs, t);
-            let have = shared.lock().unwrap().k1g.or_else(k1_gap_read).filter(|g| g.0 == t);
-            shared.lock().unwrap().k1g = have;
-            let done = have.map_or(false, |g| g.2 >= 12 || g.2 >= after);
-            if !done && gap_try.map_or(true, |(gt, at)| gt != t || at.elapsed() > Duration::from_secs(1800)) {
-                gap_try = Some((t, std::time::Instant::now()));
-                let to = (near[near.len() - 1].0 + 1800).min(now_ms() / 1000 - 60);
-                if let Ok(m1) = fetch_ex(&base, &tok, "NAS100_USD", "M1", 5000, align_for("NQ"), Some(to)) {
-                    if let Some(g) = k1_gap_fit(&near, &m1) {
-                        let v = (t, (g * 100.0).round() / 100.0, after);
-                        shared.lock().unwrap().k1g = Some(v);
-                        let _ = std::fs::write(cache_dir().join("k1gap.json"), serde_json::json!([v.0, v.1, v.2]).to_string());
-                    }
-                }
-            }
         }
         if unchecked {
             rows.clear(); // read and checked from the start again next minute
         }
         ctx.request_repaint();
     }
-}
-/// The futures -> CFD gap shrinks by about this many points a day (the futures contract nears expiry).
-const K1_GAP_DAY: f64 = 3.0;
-fn k1_gap_read() -> Option<(i64, f64, usize)> {
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(cache_dir().join("k1gap.json")).ok()?).ok()?;
-    Some((v[0].as_i64()?, v[1].as_f64()?, v[2].as_u64()? as usize))
-}
-/// (time, open + drift since t) of the 12 400R bars up to `t` and the 12 after it, and how many came after. Same as the web's k1GapNear.
-fn k1_gap_near(cs: &[Candle], t: i64) -> (Vec<(i64, f64)>, usize) {
-    let i = cs.partition_point(|c| c.t <= t);
-    let v = cs[i.saturating_sub(12)..(i + 12).min(cs.len())].iter().map(|c| (c.t, c.o + K1_GAP_DAY * (c.t - t) as f64 / 86400.0)).collect();
-    (v, (cs.len() - i).min(12))
-}
-/// CFD minus futures: the middle value of the bars' opens against the CFD's 1-minute candles, for the quote delay where that difference is steadiest. Same as the web's rayBasFit.
-fn k1_gap_fit(f: &[(i64, f64)], c: &[Candle]) -> Option<f64> {
-    if f.len() < 8 || c.len() < 30 {
-        return None;
-    }
-    let end = c[c.len() - 1].t + 60;
-    let mut best: Option<(f64, f64)> = None; // spread, gap
-    for d in (-120..=1200).step_by(30) {
-        let mut a: Vec<f64> = f
-            .iter()
-            .filter_map(|&(t, p)| {
-                let x = t - d;
-                if x < c[0].t || x > end {
-                    return None;
-                }
-                let k = &c[c.partition_point(|b| b.t <= x) - 1];
-                Some(k.o + (k.c - k.o) * ((x - k.t) as f64 / 60.0).min(1.0) - p)
-            })
-            .collect();
-        if a.len() < 8 {
-            continue;
-        }
-        a.sort_by(|x, y| x.total_cmp(y));
-        let med = a[a.len() / 2];
-        let mut dev: Vec<f64> = a.iter().map(|x| (x - med).abs()).collect();
-        dev.sort_by(|x, y| x.total_cmp(y));
-        let mad = dev[dev.len() / 2];
-        if best.map_or(true, |b| mad < b.0) {
-            best = Some((mad, med));
-        }
-    }
-    best.filter(|b| b.0 <= 6.0).map(|b| b.1)
 }
 #[derive(Clone, Copy)]
 struct K1Form {
@@ -5473,8 +5422,7 @@ impl App {
             let (sh5, ctx5) = (sh.clone(), ctx.clone());
             std::thread::spawn(move || trade_poll(sh5, ctx5));
             let (sh6, ctx6) = (sh.clone(), ctx.clone());
-            let (b6, t6) = (base.clone(), tok.clone());
-            std::thread::spawn(move || k1_poll(sh6, ctx6, b6, t6));
+            std::thread::spawn(move || k1_poll(sh6, ctx6));
             if has_token {
                 let (shg, bg, tg) = (sh.clone(), base.clone(), tok.clone());
                 std::thread::spawn(move || gap_poll(shg, bg, tg));
@@ -9023,24 +8971,13 @@ impl eframe::App for App {
                 }
             }
             // ═════════ previous 1k candle high / mid / low (lavender): the 400R chart (its 1k button, under the EMAs) and NQ's timeframe charts (k1_tf) ═════════
-            // Futures prices: on CFD candles the futures -> CFD gap of the time the lines start is added (k1g), none on futures candles.
+            // Futures prices: on CFD candles the session gap (the one all NQ rays use) is added (none stored yet = not drawn), none on futures candles.
             let mut k1_lines: Option<(f64, f64, usize, f64)> = None; // high, low, candle where the forming 1k bar opened, gap
             if k1_tf && n > 0 {
-                let (l, kg) = {
-                    let s = self.shared.lock().unwrap();
-                    (s.k1l, s.k1g)
-                };
-                if let Some((h, l, t)) = l {
-                    // the gap of the time the lines start; until it is measured: today's gap less the drift since then
-                    let gap: Option<f64> = if src_nt {
-                        Some(0.0)
-                    } else {
-                        kg.filter(|g| g.0 == t).map(|g| g.1).or_else(|| self.rays.bas.get(&self.sym).map(|o| o.0 - K1_GAP_DAY * ((o.1 / 1000 - t) as f64 / 86400.0).max(0.0)))
-                    };
-                    if let Some(g) = gap {
-                        let e = t + off(t);
-                        k1_lines = Some((h, l, cs.partition_point(|c| c.e <= e).saturating_sub(1), g));
-                    }
+                let l = self.shared.lock().unwrap().k1l;
+                let gap: Option<f64> = if src_nt { Some(0.0) } else { self.rays.bas.get(RAY_SES).or_else(|| self.rays.bas.get(&self.sym)).map(|o| o.0) };
+                if let (Some((h, l, e)), Some(g)) = (l, gap) {
+                    k1_lines = Some((h, l, cs.partition_point(|c| c.e <= e).saturating_sub(1), g));
                 }
             }
             if is_range && self.k1_lv && n > 1 {
@@ -9297,7 +9234,11 @@ impl eframe::App for App {
             // rays live on futures prices. On a CFD chart add the futures->CFD gap measured on the same closed minute (gap_poll), so a ray stays where it was
             // put. Until one has been measured, take it once from the latest prices.
             let ray_cfd = !(src_nt || is_range); // the 400R chart is always on futures bars (NinjaTrader's or Supabase's), whatever feed the other charts use
-            let ray_bas: f64 = if let Some(o) = self.rays.bas.get(&self.sym) {
+            let ses: Option<f64> = if self.sym == "NQ" { self.rays.bas.get(RAY_SES).map(|o| o.0) } else { None };
+            RAY_SES_ON.store(ses.is_some(), Ordering::Relaxed);
+            let ray_bas: f64 = if let Some(g) = ses {
+                g
+            } else if let Some(o) = self.rays.bas.get(&self.sym) {
                 o.0
             } else if !ray_cfd {
                 0.0
@@ -9317,7 +9258,7 @@ impl eframe::App for App {
                 ray_bas
             } else {
                 let live = self.shared.lock().unwrap().cfd_last.get(&self.sym).copied().filter(|x| now_ms() - x.1 < 20_000).map(|x| x.0 - last.c);
-                live.filter(|g| g.is_finite() && g.abs() < 2000.0).unwrap_or(ray_bas)
+                live.filter(|g| ses.is_none() && g.is_finite() && g.abs() < 2000.0).unwrap_or(ray_bas)
             };
             let ray_gn = self.ray_gn;
             self.ray_cfd = ray_cfd;
