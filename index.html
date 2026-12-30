@@ -12385,7 +12385,7 @@ var _rangeBusy=null,_rangeBusyAt=0;
 function rangeFetchAll(onFirst){
   if(_rangeBusy&&Date.now()-_rangeBusyAt<45000) return _rangeBusy; // one that hangs is dropped after 45 s
   _rangeBusyAt=Date.now();
-  var p=_rangeBusy=rangeSaved(3).then(function(c){return c?rangeFetchNew(c.rows):null;}).then(function(rows){return rows||rangeFetchFull(onFirst);}),end=function(){if(_rangeBusy===p) _rangeBusy=null;};
+  var p=_rangeBusy=rangeSaved(3).then(function(c){return c?rangeFetchNew(c.rows).then(function(r){return r||rangeSplice(c.rows,6000);}):null;}).then(function(rows){return rows||rangeFetchFull(onFirst);}),end=function(){if(_rangeBusy===p) _rangeBusy=null;};
   p.then(end,end);p.then(function(){rbSbState(true);},function(){rbSbState(false);});return p;
 }
 // The complete saved copy, or null. The disk read gives up after 0.4 s, so a slow phone gets a few tries before everything is downloaded again.
@@ -12407,6 +12407,28 @@ function rangeFetchNew(base){
     var same=tail.every(function(a,i){var b=rows[i];return a.id===b.id&&+a.t===+b.t&&+a.o===+b.o&&(!a.done||(+a.h===+b.h&&+a.l===+b.l&&+a.c===+b.c));}); // a bar that was still forming may have grown
     if(!same) return null;
     var out=base.slice(0,keep).concat(rows).slice(-6000);out._full=true;return out;
+  });
+}
+// The newest saved bars no longer match the server: NinjaTrader corrected the ones built while it was closed. It never reaches back more than its last 600 bars, so step back 700:
+// when the first 20 from there still match, everything older does too, and only the rest is replaced (about 65 KB, not the whole history). null = no match (import, contract roll): download it all.
+function rangeSplice(base,cap){
+  var keep=base.length-700;if(keep<1) return Promise.resolve(null);
+  var Q=SUPA_URL+"/rest/v1/range_bars?sym=eq.NQ&rng=eq.400&select=id,t,o,h,l,c,done",tail=base.slice(keep);
+  function fits(rows){
+    if(rows.length<20) return false;
+    for(var i=0;i<20;i++){var a=tail[i],b=rows[i];if(a.id!==b.id||+a.t!==+b.t||+a.o!==+b.o||(a.done&&(+a.h!==+b.h||+a.l!==+b.l||+a.c!==+b.c))) return false;}
+    return true;
+  }
+  function get(from,acc,n){
+    return rayFetchT(Q+"&order=id.asc&id=gte."+from+"&limit=1000",{headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},cache:"no-store"},25000).then(function(r){return r.ok?r.json():Promise.reject(r.status);}).then(function(p){
+      if(!n&&!fits(p)) return null; // checked on the first page, so a rewritten history is not paged through here first
+      acc=acc.concat(n?p.slice(1):p); // a later page starts with the last row of the one before
+      return p.length<1000?acc:n>=3?null:get(p[p.length-1].id,acc,n+1);
+    });
+  }
+  return get(tail[0].id,[],0).then(function(rows){
+    if(!rows) return null;
+    var out=base.slice(0,keep).concat(rows);if(cap) out=out.slice(-cap);out._full=true;return out;
   });
 }
 function rangeFetchFull(onFirst){
@@ -12455,7 +12477,7 @@ function rangeFetchBigRun(){
   }
   function all(acc){return get("&order=id.desc"+(acc.length?"&id=lt."+acc[acc.length-1].id:"")).then(function(p){acc=acc.concat(p);return p.length===1000?all(acc):acc.reverse();});}
   function newer(base){var last=base[base.length-1];return get("&order=id.asc&id=gte."+last.id).then(function(p){
-    if(!p.length||p[0].id!==last.id||+p[0].t!==+last.t) return all([]); // stored bars were rewritten (NinjaTrader import or contract roll)
+    if(!p.length||p[0].id!==last.id||+p[0].t!==+last.t) return rangeSplice(base).then(function(r){return r||all([]);}); // stored bars were rewritten: only the newest ones (NinjaTrader's corrections), or all of them (import, contract roll)
     var out=base.slice(0,-1).concat(p);return p.length===1000?newer(out):out;});}
   return (_bigCache?Promise.resolve(_bigCache):chartIdbGet(RANGE_BIG_KEY)).then(function(c){return c&&c.rows&&c.rows.length?newer(c.rows):all([]);});
 }
