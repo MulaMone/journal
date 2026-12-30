@@ -2402,7 +2402,7 @@ fn rb_ids_load(g: &str) -> Vec<(i64, Candle)> {
     cache_load("NQ", g).into_iter().map(|c| (c.v as i64, Candle { v: 0.0, ..c })).collect()
 }
 /// `base` plus the newer rows. Reads from the n-th last saved bar on, so the overlap proves the stored bars are still the same ones.
-/// Ok(None) = they were rewritten (NinjaTrader import, contract roll) or nothing is saved: download everything.
+/// When only the newest ones were corrected by NinjaTrader, rb_splice replaces just those. Ok(None) = all of them were rewritten (import, contract roll) or nothing is saved: download everything.
 fn rb_catch_up(base: &[(i64, Candle)], n: usize) -> Result<Option<Vec<(i64, Candle)>>, String> {
     if base.is_empty() {
         return Ok(None);
@@ -2419,19 +2419,48 @@ fn rb_catch_up(base: &[(i64, Candle)], n: usize) -> Result<Option<Vec<(i64, Cand
         p.extend(more);
     }
     if p.first().map(|r| r.0) != Some(base[i0].0) {
-        return Ok(None);
+        return rb_splice(base);
     }
     let by: HashMap<i64, Candle> = p.iter().copied().collect();
     for (id, b) in &base[i0..] {
         match by.get(id) {
-            None if b.done => return Ok(None),
+            None if b.done => return rb_splice(base),
             None => {} // a half-made row the collector removed
             Some(c) => {
                 if c.t != b.t || c.o != b.o || (b.done && (c.h != b.h || c.l != b.l || c.c != b.c)) {
-                    return Ok(None);
+                    return rb_splice(base);
                 }
             }
         }
+    }
+    let mut out = base[..i0].to_vec();
+    out.extend(p);
+    Ok(Some(out))
+}
+/// The newest saved bars no longer match: NinjaTrader corrected the ones built while it was closed. It never reaches back more than its last 600 bars, so step back 700: when the
+/// first 20 from there still match, everything older does too, and only the rest is replaced (about 65 KB, not the whole history). Same rule as the web page's rangeSplice.
+/// Ok(None) = no match there either (NinjaTrader import, contract roll): download everything.
+fn rb_splice(base: &[(i64, Candle)]) -> Result<Option<Vec<(i64, Candle)>>, String> {
+    let mut i0 = base.len().saturating_sub(700);
+    while i0 > 0 && !base[i0].1.done {
+        i0 -= 1;
+    }
+    if i0 == 0 {
+        return Ok(None);
+    }
+    let mut p = rb_rows(&format!("id=gte.{}&order=id.asc&limit=1000", base[i0].0))?;
+    let by: HashMap<i64, Candle> = p.iter().copied().collect();
+    let fits = base[i0..].iter().filter(|r| r.1.done).take(20).all(|(id, b)| {
+        by.get(id).map_or(false, |c| c.t == b.t && c.o == b.o && c.h == b.h && c.l == b.l && c.c == b.c)
+    });
+    if !fits || p.first().map(|r| r.0) != Some(base[i0].0) {
+        return Ok(None);
+    }
+    let mut full = p.len() == 1000;
+    while full {
+        let more = rb_rows(&format!("id=gt.{}&order=id.asc&limit=1000", p[p.len() - 1].0))?;
+        full = more.len() == 1000;
+        p.extend(more);
     }
     let mut out = base[..i0].to_vec();
     out.extend(p);
