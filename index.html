@@ -153,6 +153,78 @@ window.addEventListener("keydown",function(e){
 <script src="https://unpkg.com/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js" defer onload="window._edgeLwcShim&&window._edgeLwcShim()"></script>
 <script>
 /* v5 compat: keeps the v4-style calls (addLineSeries / addCandlestickSeries / setMarkers / watermark) working on lightweight-charts v5 */
+/* HIDE ALL (the A key, or a tap on the outlined box at the top of the price scale): the chart tab shows candles only. Per window, never saved or synced: a reload always shows everything.
+   Everything drawn on the chart hides BY ITSELF, also new things: series primitives, price lines and line series are caught here. To keep something on screen while hidden (orders, alerts, day / week lines), set _edgeKeep:true
+   on the primitive or in the createPriceLine options. Page elements inside the chart hide with data-hd="1" (see the .edge-hide rule). Things that need work of their own push a function on _edgeHide.fns (RSI, ENTRY, rays). */
+window._edgeHide={on:false,items:new Set(),fns:[],el:null,req:null};
+window.edgeHideSet=function(on){
+  var H=window._edgeHide;on=!!on;if(H.on===on) return;
+  H.on=on;document.body.classList.toggle("edge-hide",on);
+  H.items.forEach(function(e){try{e.set();}catch(x){window._dbg&&_dbg(x);}});
+  H.fns.forEach(function(f){try{f(on);}catch(x){window._dbg&&_dbg(x);}});
+  if(H.req) try{H.req();}catch(x){window._dbg&&_dbg(x);}
+};
+window._edgeHideAttach=function(c,el){
+  var H=window._edgeHide,main=null,mob=function(){return typeof isMobile==="function"&&isMobile();},boxH=function(){return mob()?40:26;};
+  H.items=new Set();H.fns=[];H.el=el;H.req=null;
+  function gate(s,isMain){
+    var ap=s.attachPrimitive.bind(s),cp=s.createPriceLine.bind(s),rp=s.removePriceLine.bind(s),byLine=new Map();
+    s.attachPrimitive=function(p){
+      if(!p._edgeKeep&&!p._hdGate){
+        p._hdGate=true;
+        ["paneViews","priceAxisPaneViews","priceAxisViews","timeAxisPaneViews","timeAxisViews"].forEach(function(n){var f=p[n];if(typeof f==="function") p[n]=function(){return H.on?[]:f.apply(p,arguments);};});
+      }
+      return ap(p);
+    };
+    s.createPriceLine=function(o){
+      if(o&&o._edgeKeep) return cp(o);
+      var h=cp(o),ao=h.applyOptions.bind(h),w={lineVisible:!o||o.lineVisible!==false,axisLabelVisible:!o||o.axisLabelVisible!==false}; // w = what the page wants while things are showing
+      var e={set:function(){ao(H.on?{lineVisible:false,axisLabelVisible:false}:w);}};
+      h.applyOptions=function(x){
+        if(x&&"lineVisible" in x) w.lineVisible=x.lineVisible;if(x&&"axisLabelVisible" in x) w.axisLabelVisible=x.axisLabelVisible;
+        ao(H.on?Object.assign({},x,{lineVisible:false,axisLabelVisible:false}):x);
+      };
+      H.items.add(e);byLine.set(h,e);if(H.on) e.set();
+      return h;
+    };
+    s.removePriceLine=function(h){var e=byLine.get(h);if(e){H.items.delete(e);byLine.delete(h);}return rp(h);};
+    if(!isMain){
+      var so=s.applyOptions.bind(s),vis=s.options().visible!==false,e2={set:function(){so({visible:H.on?false:vis});}};
+      s.applyOptions=function(x){if(x&&"visible" in x) vis=x.visible;so(H.on?Object.assign({},x,{visible:false}):x);};
+      s._hdItem=e2;H.items.add(e2);if(H.on) e2.set();
+    }
+    return s;
+  }
+  var as=c.addSeries.bind(c),rs=c.removeSeries.bind(c);
+  c.addSeries=function(type,o,pane){
+    var s=as(type,o,pane);if(pane>0) return s; // the RSI lane comes and goes by itself (fns)
+    var first=!main;gate(s,first);
+    if(first){ // the candles: they also carry the button's box, drawn above the scale's numbers and below every price tag
+      main=s;
+      s.attachPrimitive({_edgeKeep:true,attached:function(p){H.req=p.requestUpdate;},detached:function(){},updateAllViews:function(){},priceAxisPaneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(t){
+        t.useMediaCoordinateSpace(function(sc){
+          var x=sc.context,w=sc.mediaSize.width-7;x.save();x.beginPath();if(x.roundRect) x.roundRect(3.5,3.5,w,boxH(),4);else x.rect(3.5,3.5,w,boxH());
+          if(H.on){x.fillStyle="rgba(35,44,58,0.8)";x.fill();}
+          x.lineWidth=1;x.strokeStyle=H.on?"#e8f0ff":"rgba(138,153,184,0.5)";x.stroke();x.restore();
+        });
+      }};}}];}});
+    }
+    return s;
+  };
+  c.removeSeries=function(s){if(s&&s._hdItem) H.items.delete(s._hdItem);return rs(s);};
+  // the tap: the box only listens, so dragging the price scale from there still works. A tap = down and up in the box, one finger, not moved
+  var dn=null;
+  function inBox(e){
+    if(e.target&&e.target.closest&&e.target.closest("button,input,.al-menu,.etp")) return false;
+    var r=el.getBoundingClientRect(),w=0;try{w=c.priceScale("right").width()||0;}catch(x){window._dbg&&_dbg(x);}
+    var x0=r.right-1-w,y0=r.top+1;
+    return w>0&&e.clientX>=x0&&e.clientX<=r.right&&e.clientY>=y0&&e.clientY<=y0+boxH()+6;
+  }
+  el.addEventListener("pointerdown",function(e){dn=e.isPrimary&&e.button===0&&H.el===el&&inBox(e)?{x:e.clientX,y:e.clientY,t:Date.now(),id:e.pointerId}:null;},true);
+  el.addEventListener("pointermove",function(e){if(dn&&e.pointerId===dn.id&&Math.abs(e.clientX-dn.x)+Math.abs(e.clientY-dn.y)>8) dn=null;},true);
+  el.addEventListener("pointercancel",function(){dn=null;},true);
+  el.addEventListener("pointerup",function(e){var d=dn;dn=null;if(d&&e.pointerId===d.id&&Date.now()-d.t<500&&inBox(e)) window.edgeHideSet(!H.on);},true);
+};
 window._edgeLwcShim=function(){
   var L0=window.LightweightCharts;if(!L0||!L0.createSeriesMarkers||L0._edgeV5)return;var L=Object.assign({},L0,{_edgeV5:1});window.LightweightCharts=L;
   var cc=L0.createChart;
@@ -165,6 +237,7 @@ window._edgeLwcShim=function(){
       c.subscribeCrosshairMove=function(f){var w=function(p){if(p&&p.point&&p.paneIndex>0){var off=0,ps=c.panes();for(var k=0;k<p.paneIndex&&k<ps.length;k++)off+=ps[k].getHeight()+1;p=Object.assign({},p,{point:{x:p.point.x,y:p.point.y+off}});}f(p);};mp.set(f,w);return sc(w);};
       c.unsubscribeCrosshairMove=function(f){var w=mp.get(f);if(w){mp.delete(f);return us(w);}return us(f);};
     })();
+    if(el&&el.id==="chart-canvas-anchor") window._edgeHideAttach(c,el); // the chart tab's chart (400R / 1k and the timeframes)
     function wrap(s){var mp=null;s.setMarkers=function(m){if(!mp)mp=L.createSeriesMarkers(s,m);else mp.setMarkers(m);};return s;}
     c.addLineSeries=function(op,pane){return wrap(c.addSeries(L.LineSeries,op,pane));};
     c.addCandlestickSeries=function(op,pane){return wrap(c.addSeries(L.CandlestickSeries,op,pane));};
@@ -482,6 +555,7 @@ body.d-chart #content>div>.rjb{margin-bottom:8px!important}
   .m-kpi-val{font-size:16px}
 }
 /* ── LOCK SCREEN ── */
+body.edge-hide #chart-canvas-anchor [data-hd],body.edge-hide #chart-canvas-anchor .or-btn{visibility:hidden!important}
 #edge-lock{position:fixed;inset:0;background:#040d1a;z-index:99999;display:flex;flex-direction:column;font-family:'Courier New',monospace;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #edge-lock .lk-box{display:flex;flex-direction:column;flex:1;width:100%;max-width:460px;margin:0 auto;padding:0 20px 16px}
 #edge-lock .lk-brand{text-align:center;padding:20px 0 8px}
@@ -1791,7 +1865,7 @@ function loadFromCloud(syncId,callback){
       if(s.rbatr&&typeof s.rbatr==="object"){try{localStorage.setItem("edge_rbatr",JSON.stringify(s.rbatr));}catch(e){_dbg(e);}}
       if(s.atrsltp&&typeof s.atrsltp==="object"){try{localStorage.setItem("edge_atrsltp",JSON.stringify(s.atrsltp));}catch(e){_dbg(e);}}
       if(s.tfb&&typeof s.tfb==="object"){try{localStorage.setItem("edge_tfb",JSON.stringify(s.tfb));if(window.tfbPaint) tfbPaint();}catch(e){_dbg(e);}}
-      if(s.rsi_cfg&&typeof s.rsi_cfg==="object"){try{localStorage.setItem("edge_rsi_cfg",JSON.stringify(s.rsi_cfg));if(window.rsiGpuSync) rsiGpuSync();}catch(e){_dbg(e);}}
+      if(s.rsi_cfg&&typeof s.rsi_cfg==="object"){try{var _r4=rsiCfg();if(_r4.h4t>(+s.rsi_cfg.h4t||0)){s.rsi_cfg.h4=_r4.h4;s.rsi_cfg.h4t=_r4.h4t;}localStorage.setItem("edge_rsi_cfg",JSON.stringify(s.rsi_cfg));if(window.rsiGpuSync) rsiGpuSync();}catch(e){_dbg(e);}}
       if(s.or_cfg&&window.orTake&&orTake(s.or_cfg)) rsiGpuSync();
       if(_tokTake(s)) _mergePush=true;
       if(Array.isArray(s.logins)) ss("logins",s.logins);
@@ -2357,7 +2431,7 @@ var _edgeQ=new URLSearchParams(location.search);window._edgeDetached=_edgeQ.get(
 var _isLocal=window.location.protocol==="file:";function ss(k,v){if(window._edgeDetached)return;try{if(k==="trades"&&!_loadingFromCloud) _stampTrades(v);localStorage.setItem("edge_"+k,JSON.stringify(v));if(window._syncToCloud&&!_isLocal) window._syncToCloud();}catch(e){window._dbg&&_dbg(e);updateSyncStatus("error");var warn=document.getElementById("storage-warn");if(!warn){warn=document.createElement("div");warn.id="storage-warn";warn.style.cssText="position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#ff444420;border:1px solid #ff4444;color:#ff4444;font-family:monospace;font-size:11px;padding:8px 16px;border-radius:4px;z-index:9999;letter-spacing:1px;";warn.textContent="⚠ LOCAL STORAGE FULL — DATA NOT SAVED. Clear browser data or export trades.";document.body.appendChild(warn);}}}
 // ── RSI 14 lane on the daily / weekly chart (shown only while the FVG button is on). Settings sync through "rsi_cfg" (ss -> cloud). ──
 var RSI_PRE={cyan:{n:"Edge cyan",line:"#00e5ff",ma:"#ff9f1a",band:"0,229,255"},gold:{n:"Gold",line:"#ffd54a",ma:"#e8f0ff",band:"255,213,74"},white:{n:"White",line:"#ffffff",ma:"#00e5ff",band:"143,163,199"},orange:{n:"Orange",line:"#ff9f1a",ma:"#00e5ff",band:"255,159,26"}};
-function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,fm:"live",h4:false},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(s&&typeof s==="object"&&s.fm===undefined&&s.cl===true) d.fm="hide";if(["live","dash","hide"].indexOf(d.fm)<0) d.fm="live";if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
+function rsiCfg(){var d={p:"cyan",ma:true,band:true,flip:true,fade:true,sh:60,l50:"clear",sc:"auto",dv:true,fm:"live",h4:false,h4t:0},s=ls("rsi_cfg",null);if(s&&typeof s==="object"){for(var k in d){if(s[k]!==undefined&&typeof s[k]===typeof d[k]) d[k]=s[k];}}if(s&&typeof s==="object"&&s.fm===undefined&&s.cl===true) d.fm="hide";if(["live","dash","hide"].indexOf(d.fm)<0) d.fm="live";if(!RSI_PRE[d.p]) d.p="cyan";if(["subtle","clear","bold"].indexOf(d.l50)<0) d.l50="clear";if(d.sc!=="auto"&&d.sc!=="fixed") d.sc="auto";d.sh=Math.min(90,Math.max(10,d.sh||60));d.ma=true;d.band=true;d.flip=true;d.fade=true;d.sc="auto";return d;}
 function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 bars each side, previous pivot 5 to 60 bars back
   var LB=5,out=[],n=cs.length,i,j,lo,hi,pl=-1,ph=-1;
   for(i=LB;i<n-LB;i++){
@@ -2370,7 +2444,12 @@ function rsiDiv(cs,r){ // regular divergences, TradingView rules: RSI pivots 5 b
   return out;
 }
 function rsi4On(){if(window._edgeDetached){if(window._rsi4Det===undefined) window._rsi4Det=rsiCfg().h4===true;return window._rsi4Det;}return rsiCfg().h4===true;} // 4H RSI lane on / off; a detached window cannot save (ss does nothing there), so it keeps its own choice in memory, starting from the main window's
-function rsi4Flip(){if(window._edgeDetached){window._rsi4Det=!rsi4On();return;}var c=rsiCfg();c.h4=!c.h4;ss("rsi_cfg",c);rsiGpuSync();}
+function rsi4Flip(){if(window._edgeDetached){window._rsi4Det=!rsi4On();return;}var c=rsiCfg();c.h4=!c.h4;c.h4t=Math.max(Date.now(),c.h4t+1);ss("rsi_cfg",c);rsiGpuSync();}
+function rsi4Take(g){ // the 4h RSI button of the GPU chart: keep its choice only when it is newer than ours (h4t = when it was pressed). true = changed
+  var c=rsiCfg();if(!g||typeof g!=="object"||!((+g.ts||0)>c.h4t)) return false;
+  var ch=c.h4!==(g.on===true);c.h4=g.on===true;c.h4t=+g.ts;ss("rsi_cfg",c);if(ch) rsi4Show();return true;
+}
+function rsi4Show(){try{if(window._rsi4Paint) window._rsi4Paint();if(window._rsiApply) window._rsiApply();if(window._k1TfRepaint) window._k1TfRepaint();}catch(e){window._dbg&&_dbg(e);}}
 function maOn(){return window._maSess===true;} // MA button (NQ, 2m to 1h): always starts OFF on load / refresh, never saved or synced (this window only)
 function maFlip(){window._maSess=!maOn();}
 function vwOn(){return window._vwOff!==true;} // VWAP button (INTRADAY, NQ 2m to 1h): starts ON on load / refresh, never saved or synced (this window only)
@@ -2457,9 +2536,9 @@ function orRanges(days){ // days: ascending [{dk (trading-day number), h, l}], t
 }
 function orSame(R){return !!(R.Q&&R.M&&R.Q.a===R.M.a);} // first month of the quarter: QOR and MOR are the same week, so only the quarter line is drawn, tagged Q/MOR
 function orSameD(R){return !!(R.D&&R.W&&R.D.a===R.W.a);} // the month starts on the first session of this week: MD and WOR are the same candle, so only the MD line is drawn, tagged MD/WOR (the 30m week highlight stays)
-function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one. The OR button rides along both ways ("or"): the GPU chart answers with its own choice
+function rsiGpuSync(){ // desktop app: hand the RSI settings to the native GPU chart (it re-reads them when they change), so its RSI follows this one. The OR button ("or") and the 4h RSI button ("h4" / "h4t") ride along both ways: the GPU chart answers with its own choice
   if(!window._edgeDesktop||window._edgeDetached) return;
-  try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(Object.assign(rsiCfg(),{or:orCfg()})),cache:"no-store",signal:ac.signal}).then(function(r){return r.ok?r.json():null;}).then(function(g){if(g&&g.or&&orTake(g.or)&&!_isLocal) syncToCloud();}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
+  try{var ac=new AbortController(),tm=setTimeout(function(){ac.abort();},2000);fetch("http://127.0.0.1:7882/rsi",{method:"POST",body:JSON.stringify(Object.assign(rsiCfg(),{or:orCfg()})),cache:"no-store",signal:ac.signal}).then(function(r){return r.ok?r.json():null;}).then(function(g){if(!g) return;var a=g.or&&orTake(g.or),b=g.h4&&rsi4Take(g.h4);if((a||b)&&!_isLocal) syncToCloud();}).catch(function(e){window._dbg&&_dbg(e);}).then(function(){clearTimeout(tm);});}catch(e){window._dbg&&_dbg(e);}
 }
 if(window._edgeDesktop&&!window._edgeDetached){setTimeout(rsiGpuSync,2500);setInterval(rsiGpuSync,3000);} // again every 3 s: the GPU chart may start after this page, and its OR button is picked up here
 function rsiCalc(cs){ // Wilder RSI 14 of the closes + its 14-bar SMA, aligned to cs (null until there is enough history)
@@ -4669,7 +4748,7 @@ document.addEventListener("visibilitychange",function(){if(document.hidden)rayFl
 function edgeRaysAttach(o){
   var chart=o.chart,series=o.series,chartDiv=o.chartDiv,sym=RAY_SYM[o.sym]||o.sym,getBars=o.getBars,dead=false,menu=null;
   var rays=rayList(sym),rcv=document.createElement("canvas"),rHover=null,rDrag=null,rSel=null,rTap=null,rayFlag=false,raySwallow=0,stale=false;
-  rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";chartDiv.appendChild(rcv);
+  rcv.style.cssText="position:absolute;left:0;top:0;z-index:7;pointer-events:none";rcv.dataset.hd="1";chartDiv.appendChild(rcv);
   // The ray LINES are painted by this series primitive's drawBackground: the chart draws every background pass after the grid and before any series (candles, EMAs, pivot lines), so the lines sit above the grid and under the candles. Dots, handles, text and price tags stay on the canvas above.
   var rayReq=null,raySig="",rayPrim={
     attached:function(p){rayReq=p.requestUpdate;},
@@ -4693,6 +4772,7 @@ function edgeRaysAttach(o){
     }};}}];}
   };
   try{series.attachPrimitive(rayPrim);}catch(e){window._dbg&&_dbg(e);}
+  window._edgeHide.fns.push(function(on){if(!on||dead) return;hideMenu();rSel=null;rHover=null;rTap=null;if(!rDrag) chartDiv.style.cursor="";}); // HIDE ALL: hidden rays can't stay selected (see also hit, delKey)
   function save(){raySetList(sym,rays);}
   function touch(r){r.u=Date.now();save();}
   function delRay(r){rays=rays.filter(function(q){return q!==r;});rayTomb(r.id);rSel=null;rHover=null;save();rayCloudNow();rayGone(sym,[r]);}
@@ -4761,6 +4841,7 @@ function edgeRaysAttach(o){
     });
   }
   function hit(cx,cy,tol){
+    if(window._edgeHide.on) return null; // hidden: nothing to grab
     if(tol==null) tol=6;
     var pw=chartDiv.clientWidth-axW(),ph=chartDiv.clientHeight-timeH()-(chartDiv._entryH||0);
     var list=rays.filter(function(k){return k.id!==rSel;}).concat(rays.filter(function(k){return k.id===rSel;})); // selected one is checked first
@@ -4801,7 +4882,7 @@ function edgeRaysAttach(o){
     if(tm==null){var B=getBars&&getBars();if(B&&B.length) tm=B[B.length-1].time;}
     if(tm==null||typeof tm!=="number"||p==null||!isFinite(p)) return;
     var nr={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:toRealT(tm),p:0,gt:0,col:RAY_COLS[0],txt:"",dash:"",w:2,ext:false,u:Date.now()};
-    place(nr,snap(p));rays.push(nr);
+    place(nr,snap(p));rays.push(nr);edgeHideSet(false); // a new ray is never added out of sight
     save();
   }
   function tick(){var mm=0.01;try{mm=series.options().priceFormat.minMove||0.01;}catch(e){window._dbg&&_dbg(e);}return RAY_TICK[sym]||mm;}
@@ -4974,7 +5055,7 @@ function edgeRaysAttach(o){
   function delKey(e){
     var del=(e.key==="Backspace"||e.key==="Delete")&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey,z=(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.code==="KeyZ";
     if(!del&&!z) return false;
-    if(dead||e.repeat||rDrag||(del&&!rSel)||!chartDiv.offsetParent||(o.isDead&&o.isDead())) return true;
+    if(dead||e.repeat||rDrag||window._edgeHide.on||(del&&!rSel)||!chartDiv.offsetParent||(o.isDead&&o.isDead())) return true;
     var t=e.target,tn=t&&t.tagName;if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable)) return true; // typing: the box keeps the key
     var ov=document.body.children;for(var i=0;i<ov.length;i++){var n=ov[i],cs=getComputedStyle(n);if(cs.position==="fixed"&&cs.display!=="none"&&cs.visibility!=="hidden"&&n.offsetWidth>=innerWidth*0.9&&n.offsetHeight>=innerHeight*0.9) return true;} // lock screen, Settings or another full window is up
     if(del){var r=rays.filter(function(q){return q.id===rSel;})[0];if(!r||r.lk) return true;hideMenu();delRay(r);}
@@ -5020,6 +5101,8 @@ function edgeRaysAttach(o){
 }
 // Called from the web chart each time a chart is built.
 function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
+  alCss(); // the alert tags need their styles from the first paint, not only after a menu was opened
+  alCss(); // the bell tags need their styles from the first paint, not only once a menu has been opened
   if(_al.att&&_al.att.stop){try{_al.att.stop();}catch(e){_dbg(e);}}
   var lines=[],lineBy={},pills={},dead=false,menu=null,dragging=false;
   // fut (400R): alerts stay stored and checked on the CFD price; this chart shows them on futures = CFD price minus fut.gap(). The chart's own rays layer is reused.
@@ -5106,7 +5189,7 @@ function edgeAlertsAttach(chart,series,chartDiv,sym,inst,getLast,getBars,fut){
     clearUI();
     var g=lastGap=gap();if(g==null) return;
     mine().forEach(function(a){
-      try{lines.push(lineBy[a.id]=series.createPriceLine({price:a.px-g,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""}));}catch(e){_dbg(e);}
+      try{lines.push(lineBy[a.id]=series.createPriceLine({price:a.px-g,color:"#22d3ee",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"",_edgeKeep:true}));}catch(e){_dbg(e);}
       pills[a.id]=mkPill(a);
     });
     place();
@@ -6781,7 +6864,7 @@ var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#99282
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP","V"],["Numbers (#)","N"],["Zoom in / out","+ / −"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP / RSI (4h)","V"],["Numbers (#)","N"],["Hide / show everything","A"],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -9154,7 +9237,7 @@ function logTab(){
         e.stopPropagation();
         var ts=tradeTs(trade);
         State.chart_symbol=trade.inst;
-        State.chart_focus_ts=ts?Math.floor(ts.getTime()/1000):null;
+        State.chart_focus_ts=ts?Math.floor(ts.getTime()/1000):null;edgeHideSet(false); // opened to see this trade
         if(ts)State.chart_interval="2m"; // a trade opened from the log shows on 2m
         State.chart_selected_ids=[trade.id];
         switchTab("chart");
@@ -11721,7 +11804,7 @@ function tmbLegendKey(chartDiv,btn){
   paintKey();
   ["pointerdown","mousedown","dblclick","contextmenu"].forEach(function(t){key.addEventListener(t,function(e){e.stopPropagation();});}); // not a chart click
   key.addEventListener("click",function(e){e.stopPropagation();window._tmbKeyOpen=!card;if(card)hide();else show();});
-  chartDiv.appendChild(key);
+  key.dataset.hd="1";chartDiv.appendChild(key);
   if(window._tmbKeyOpen)requestAnimationFrame(show); // was open before a re-render
 }
 // ── Measure tool: Shift+drag. Points/ticks, futures $ (≈ on CFD feeds), bars + time. BTC: price move only. Used by the regular and 400R charts. ──
@@ -12057,7 +12140,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                 else grp=r.mem.filter(function(m){return m!==lo.id;});
               }
               var go=lo;if(gid!==lo.id) liveArr.forEach(function(o){if(o.id===gid) go=o;});
-              try{ghost=series.createPriceLine({price:go.px+curBs,color:go.k==="S"?"rgba(226,75,74,0.45)":"rgba(47,179,107,0.45)",lineWidth:1,lineStyle:3,axisLabelVisible:false,title:""});}catch(e){window._dbg&&_dbg(e);}
+              try{ghost=series.createPriceLine({price:go.px+curBs,color:go.k==="S"?"rgba(226,75,74,0.45)":"rgba(47,179,107,0.45)",lineWidth:1,lineStyle:3,axisLabelVisible:false,title:"",_edgeKeep:true});}catch(e){window._dbg&&_dbg(e);}
               drag={id:gid,grp:grp,px:dpx(go),orig:go.px,moved:false};pend=null;sigD="";return true;
             }
             function move(py){
@@ -12157,7 +12240,7 @@ function edgeOrdersAttach(chart,series,chartDiv,sym,periodSec,getCandles,isFut){
                 if(sg!==sigL||lines.length!==live.length){
                   clearLines();sigL=sg;
                   live.forEach(function(o){
-                    lines.push(series.createPriceLine({price:dpx(o)+curBs,color:o.k==="S"?"#e24b4a":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2fb36b",lineWidth:1,lineStyle:o.k==="P"?1:2,axisLabelVisible:true,title:""}));
+                    lines.push(series.createPriceLine({price:dpx(o)+curBs,color:o.k==="S"?"#e24b4a":o.k==="E"?"#4da3ff":o.k==="P"?"#c9985a":"#2fb36b",lineWidth:1,lineStyle:o.k==="P"?1:2,axisLabelVisible:true,title:"",_edgeKeep:true}));
                   });
                 }
                 applyView();
@@ -13213,7 +13296,7 @@ function rangeChartTab(){
           rsiApply=function(){
             var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
             if(!(ph>0)) return;
-            var want=showFvg&&RB.length>2*14,eh=want?Math.round(ph*0.27):0;
+            var want=showFvg&&!window._edgeHide.on&&RB.length>2*14,eh=want?Math.round(ph*0.27):0;
             if(want&&!rsiSer) rsiMake();else if(!want&&rsiSer) rsiKill();
             if(eh!==lastEh||ph!==lastPh){
               lastEh=eh;lastPh=ph;rsiH=eh;chartDiv._entryH=eh;
@@ -13226,7 +13309,7 @@ function rangeChartTab(){
             });
             if(rsiRepaint) rsiRepaint();
           };
-          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};
+          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};window._edgeHide.fns.push(function(){if(chartDiv.isConnected) rsiApply();}); // HIDE ALL closes the lane, showing opens it again
           chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label); py is relative to the chart
             if(!rsiSer||!showFvg||!rsiH) return null;
             var v=rsiSer.coordinateToPrice(py-(chartDiv.clientHeight-chart.timeScale().height()-rsiH));
@@ -13314,6 +13397,7 @@ function rangeChartTab(){
   var ACC=(function(){try{return (getComputedStyle(document.documentElement).getPropertyValue("--accent")||"").trim()||"#2ec4b6";}catch(e){window._dbg&&_dbg(e);return "#2ec4b6";}})();
   function sessAttach(){
     series.attachPrimitive({
+      _edgeKeep:true, // day / week lines stay with HIDE ALL
       attached:function(param){sessRepaint=param.requestUpdate;},detached:function(){sessRepaint=null;},
       paneViews:function(){return [{zOrder:function(){return "normal";},renderer:function(){return {draw:function(){},drawBackground:function(target){
         target.useMediaCoordinateSpace(function(sc){
@@ -13348,7 +13432,7 @@ function rangeChartTab(){
         e50:chart.addLineSeries({color:"#00ff55",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         e8:chart.addLineSeries({color:"#2f80ff",lineWidth:2,lineType:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:function(){return null;}}),
         hi:[],lo:[],lv:[],tg:{},last:{}};
-    [["e50","\uD83D\uDCB8\uD83D\uDCB2\uD83D\uDCB0\uD83D\uDEEB"]].forEach(function(t){var d=document.createElement("div");d.textContent=t[1];d.style.cssText="position:absolute;z-index:5;pointer-events:none;padding:0;background:none;font:10px 'Courier New',monospace;line-height:12px;white-space:nowrap;display:none;";chartDiv.appendChild(d);OV.tg[t[0]]=d;});
+    [["e50","\uD83D\uDCB8\uD83D\uDCB2\uD83D\uDCB0\uD83D\uDEEB"]].forEach(function(t){var d=document.createElement("div");d.textContent=t[1];d.style.cssText="position:absolute;z-index:5;pointer-events:none;padding:0;background:none;font:10px 'Courier New',monospace;line-height:12px;white-space:nowrap;display:none;";d.dataset.hd="1";chartDiv.appendChild(d);OV.tg[t[0]]=d;});
     try{chart.timeScale().subscribeVisibleLogicalRangeChange(ovTags);}catch(e){window._dbg&&_dbg(e);}
     laneAttach();ovRounds(250,1500);k1Attach();
   }
@@ -13459,7 +13543,7 @@ function rangeChartTab(){
     function mkTag(){ // DOM, so the stairs step like the 1k button's without repainting the chart
       edge1kCss();var d=document.createElement("div");d.style.cssText="position:absolute;z-index:3;width:34px;height:17px;box-sizing:border-box;border:1px solid #c4b5fd;background:#040d1a;align-items:flex-end;justify-content:center;gap:2px;padding-bottom:2px;pointer-events:none;";
       [4,7,11].forEach(function(bh,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+bh+"px;background:#c4b5fd;animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";d.appendChild(r);});
-      chartDiv.appendChild(d);return d;
+      d.dataset.hd="1";chartDiv.appendChild(d);return d;
     }
     function view(axis){return {zOrder:function(){return "top";},renderer:function(){return {draw:function(target){
       if(!k1Px)return;
@@ -13854,7 +13938,7 @@ function rangeChartTab(){
     if(!is1k){k1icBox=document.createElement("div");k1icBox.style.cssText="display:flex;align-items:center;gap:6px;margin-left:4px;";box.appendChild(k1icBox);k1icSig=null;k1IconsPaint();
       var k1icN=0,k1icT=setInterval(function(){if(gone()){clearInterval(k1icT);return;}k1IconsPaint();if(++k1icN%3===0)k1DisLink();if(k1icN%7===0)k1IcPull(k1IconsPaint);},1500);k1DisLink();k1IcPull(k1IconsPaint);} // the 400R bars and the cloud copy of the cleared icons change on their own
     ["click","pointerdown","touchstart","dblclick"].forEach(function(ev){box.addEventListener(ev,function(e){e.stopPropagation();});});
-    chartDiv.appendChild(box);
+    box.dataset.hd="1";chartDiv.appendChild(box);
     // zoom buttons (+ / −), same as the other charts; double-click / double-tap recenters
     var zb=div(),sz=isMobile()?40:30;zb.className="zoom-bar";zb.style.cssText="position:absolute;left:8px;bottom:34px;display:flex;flex-direction:column;gap:4px;z-index:6;";
     function zbtn(t,ti,fn){var b=h("button",{className:"btn"});b.textContent=t;b.title=ti;b.dataset.ck=t==="+"?"+":"-";b.style.cssText="width:"+sz+"px;height:"+sz+"px;padding:0;font-size:"+(isMobile()?20:16)+"px;font-weight:700;line-height:1;background:#040d1acc;border-color:var(--border2);color:var(--text);touch-action:manipulation;";b.addEventListener("click",function(e){e.stopPropagation();fn();});zb.appendChild(b);}
@@ -13869,7 +13953,7 @@ function rangeChartTab(){
       st();
       nb.addEventListener("click",function(e){e.stopPropagation();hideNums=!hideNums;State[is1k?"chart_hide_nums":"range_hide_nums"]=hideNums;st();numLines.forEach(function(l){try{l.applyOptions({lineVisible:!hideNums});}catch(x){_dbg(x);}});});
       ["pointerdown","touchstart","dblclick"].forEach(function(ev){nb.addEventListener(ev,function(e){e.stopPropagation();});});
-      chartDiv.appendChild(nb);if(rsiApply)rsiApply();
+      nb.dataset.hd="1";chartDiv.appendChild(nb);if(rsiApply)rsiApply();
     })();
     function recenter(){try{chart.priceScale("right").applyOptions({autoScale:true});var n=RB.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-(isMobile()?(is1k?30:35):45)),to:n+8});}catch(e){_dbg(e);}}
     var rbGapNow=function(){var f=_oFeed,m=f.mids.NAS100_USD,L=RB[RB.length-1];if(!_rangeLive.on||Date.now()-_rangeLive.t>=180000)return null; /* delayed bars would put the price drift into the gap */ if(m==null||!L||Date.now()-(f.at.NAS100_USD||0)>15000)return null;var g=m-L.close;return isFinite(g)&&Math.abs(g)<2000?g:null;}; // CFD price minus this chart's last price, only while its bars are live
@@ -14688,22 +14772,22 @@ function chartTab(){
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){idMob.addEventListener(ev,function(e){e.stopPropagation();},{capture:false});});
     chartDiv.appendChild(idMob);
   }
-  if(numBtnMobile) chartDiv.appendChild(numBtnMobile);
-  if(mwBtn) chartDiv.appendChild(mwBtn);
+  if(numBtnMobile){numBtnMobile.dataset.hd="1";chartDiv.appendChild(numBtnMobile);}
+  if(mwBtn){mwBtn.dataset.hd="1";chartDiv.appendChild(mwBtn);}
   var rsi4Btn=null; // 4H: RSI lane button just above R / ROLL (D / W keep the FVG button); the on / off state is rsi_cfg.h4, which syncs
   if(tf==="4h"&&!eodOnly){
     rsi4Btn=h("button",{className:"btn rsi4-btn"});
     rsi4Btn.textContent="RSI";rsi4Btn.title="Show / hide the RSI lane";rsi4Btn.setAttribute("aria-label","RSI lane");
     var r4Sz=useWheels?40:30,r4Base="position:absolute;left:"+(8+r4Sz+6)+"px;bottom:"+(34+r4Sz+4)+"px;z-index:6;height:"+r4Sz+"px;padding:0 9px;font-size:"+(useWheels?14:11)+"px;font-weight:700;letter-spacing:1px;line-height:1;touch-action:manipulation;";
     var styleR4=function(){var on=rsi4On(),bt=rsi4Btn.style.bottom;rsi4Btn.style.cssText=r4Base+(on?"border-color:#00e5ff;color:#00e5ff;background:#00e5ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt)rsi4Btn.style.bottom=bt;};
-    styleR4();
+    styleR4();window._rsi4Paint=function(){if(rsi4Btn.isConnected) styleR4();};
     rsi4Btn.addEventListener("click",function(e){e.stopPropagation();rsi4Flip();styleR4();try{if(window._rsiApply)window._rsiApply();if(window._k1TfRepaint)window._k1TfRepaint();}catch(er){window._dbg&&_dbg(er);}});
     ["pointerdown","touchstart","dblclick"].forEach(function(ev){rsi4Btn.addEventListener(ev,function(e){e.stopPropagation();});});
-    chartDiv.appendChild(rsi4Btn);
+    rsi4Btn.dataset.ck="v";rsi4Btn.dataset.hd="1";chartDiv.appendChild(rsi4Btn);
   }
-  if(useWheels&&prevWrap.childNodes.length) chartDiv.appendChild(prevWrap);
+  if(useWheels&&prevWrap.childNodes.length) {prevWrap.dataset.hd="1";chartDiv.appendChild(prevWrap);}
   if(useWheels&&!pivAbs&&!numBtnMobile&&!prevWrap.childNodes.length) fvgBox.style.left="100px"; // phone: nothing sits in the 100-146 slot, so the row closes up right after INTRADAY
-  chartDiv.appendChild(fvgBox);
+  fvgBox.dataset.hd="1";chartDiv.appendChild(fvgBox);
 
   // Double-click / double-tap anywhere on the chart RECENTERS the view (price
   // autoscale + latest bars at default zoom) — it does not reload data.
@@ -15433,14 +15517,16 @@ function chartTab(){
         var entryXh=null,entryFit=function(){
           var th=chart.timeScale().height(),ph=chartDiv.clientHeight-th;
           if(ph<=0) return;
-          var eh=Math.round(ph*0.29);
+          var eh=window._edgeHide.on?0:Math.round(ph*0.29); // HIDE ALL: no pane, the candles take its room
+          entryPane.style.display=eh?"block":"none";
           entryPane.style.bottom=th+"px";entryPane.style.height=eh+"px";chartDiv._entryH=eh;
-          chartDiv.querySelectorAll(".zoom-bar,.roll-btn").forEach(function(b){b.style.bottom=(th+eh+8)+"px";});
-          chartDiv.querySelectorAll(".ma-btn,.vwd-btn").forEach(function(b){b.style.bottom=(th+eh+8+(isMobile()?44:34))+"px";}); // the MA button stays just above ROLL
-          if(eh!==entryH){entryH=eh;series.priceScale().applyOptions({scaleMargins:{top:0.08,bottom:eh/ph+0.04}});} // candles stay above the pane
+          chartDiv.querySelectorAll(".zoom-bar,.roll-btn").forEach(function(b){b.style.bottom=(eh?th+eh+8:34)+"px";});
+          chartDiv.querySelectorAll(".ma-btn,.vwd-btn").forEach(function(b){b.style.bottom=((eh?th+eh+8:34)+(isMobile()?44:34))+"px";}); // the MA button stays just above ROLL
+          if(eh!==entryH){entryH=eh;series.priceScale().applyOptions({scaleMargins:eh?{top:0.08,bottom:eh/ph+0.04}:{top:0.2,bottom:0.1}});} // candles stay above the pane
         };
-        entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{entryFit();edgeEntryPaint(entryPane,chart,candles,entryVol,window._xhairOff?null:entryXh);}catch(e){_dbg(e);}};
+        entryPaint=function(){if(myLoadToken===_chartLoadToken&&entryPane.isConnected) try{entryFit();if(entryH) edgeEntryPaint(entryPane,chart,candles,entryVol,window._xhairOff?null:entryXh);}catch(e){_dbg(e);}};
         var _entryQ=0,_entryKick=function(){if(!_entryQ) _entryQ=requestAnimationFrame(function(){_entryQ=0;entryPaint();});};
+        window._edgeHide.fns.push(function(){entryPaint();});
         // the library redraws this (empty) primitive on every pan / zoom / price update, which is when ENTRY must redraw too
         series.attachPrimitive({paneViews:function(){return [{renderer:function(){return {draw:_entryKick};}}];},updateAllViews:function(){}});
         entryCross=function(x,y){ // chart pixels; no x = crosshair gone
@@ -15882,6 +15968,7 @@ function chartTab(){
           }];
         }
       };
+      sessionPrimitive._edgeKeep=true; // day / week lines, FRD / FGD labels and the YEST badge stay with HIDE ALL
       series.attachPrimitive(sessionPrimitive);
 
       // ── First candle of every 4H / 8H bar (1h and lower): corner brackets round the whole candle, wicks included. Grey = a new 4H, lime = a new 8H (which is a 4H start too, only the lime ones are drawn).
@@ -15992,7 +16079,7 @@ function chartTab(){
         //    (the same hook the ENTRY pane uses), so the crosshair, labels, rays and zoom buttons already stay above it. ──
         var rsiRepaint=null,rsiApply=null;
         if((tf==="1d"||tf==="1w"||tf==="4h")&&!entryPane) (function(){
-          function rsiOn(){return tf==="4h"?rsi4On():showFvg;} var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
+          function rsiOn(){return !window._edgeHide.on&&(tf==="4h"?rsi4On():showFvg);} var rsiKey=null,rsiData=null,lastEh=-1,lastPh=-1,rsiHov=null,rsiMap=null,rsiSer=null,rsiReq=null,rsiN=-1,rsiT=0;
           function rsiGet(){var n=candles.length,fo=n>0&&candles[n-1].complete===false&&!(typeof cdChg!=="undefined"&&Date.now()-cdChg>600000),hold=rsiCfg().fm==="hide"&&fo,key=n+"|"+(n?candles[n-1].close:0)+"|"+(hold?1:0);if(key!==rsiKey){var cs=hold?candles.slice(0,n-1):candles;rsiData=rsiCalc(cs);rsiData.dv=rsiDiv(cs,rsiData.r);if(hold){rsiData.r.push(null);rsiData.m.push(null);}rsiKey=key;}rsiData.fo=fo&&!hold;return rsiData;} // "Forming bar" setting: hide leaves the forming candle out of the RSI, dash draws it dashed
           // Visible candle indices from the visible TIME range, not the logical range: the logical index counts every point of the shared time scale (other series can add
           // points before the first candle, e.g. on 4h), so it is offset from the candles[] index and the first few visible bars lost their RSI.
@@ -16045,7 +16132,7 @@ function chartTab(){
             if(rsiRepaint) rsiRepaint();
             if(h4EmaRepaint) h4EmaRepaint(); // the 4h 21 EMA comes and goes with the RSI button
           };
-          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};window._rsiApply=function(){if(rsiApply) rsiApply();};
+          window._rsiRepaint=function(){if(rsiRepaint) rsiRepaint();};window._rsiApply=function(){if(rsiApply) rsiApply();};window._edgeHide.fns.push(function(){if(chartDiv.isConnected) rsiApply();}); // HIDE ALL closes the lane, showing opens it again
           chartDiv._rsiValAt=function(py){ // RSI value under a pixel row of the lane (for the crosshair label); py is relative to the chart
             if(!rsiSer||!rsiOn()||!entryH) return null;
             var v=rsiSer.coordinateToPrice(py-(chartDiv.clientHeight-chart.timeScale().height()-entryH));
@@ -16507,7 +16594,7 @@ function chartTab(){
           if(ovTr.length){
             var cv2=document.createElement("canvas");
             cv2.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:5;";
-            chartDiv.appendChild(cv2);
+            cv2.dataset.hd="1";chartDiv.appendChild(cv2);
             var sig2="";
             (function loop2(){
               if(!chartDiv.isConnected||!cv2.isConnected) return;
@@ -16650,7 +16737,7 @@ function chartTab(){
           // pixel position shifts with pan/zoom but this list is short.
           var tip=div();
           tip.style.cssText="position:absolute;pointer-events:none;display:none;z-index:20;background:var(--panel2);border:1px solid var(--border2);border-radius:4px;padding:8px 10px;font-family:monospace;font-size:11px;color:var(--text);white-space:nowrap;box-shadow:0 4px 12px #00000060;";
-          chartDiv.appendChild(tip);
+          tip.dataset.hd="1";chartDiv.appendChild(tip);
           chart.subscribeCrosshairMove(function(param){
             if(!showTrades||!param||!param.point){tip.style.display="none";return;}
             var mx=param.point.x,my=param.point.y;
@@ -16849,7 +16936,7 @@ function expiryEvents(sym){
             window.addEventListener("edge-market-schedule",function(){if(!cvX.isConnected) return;rebuild();});
 
             cvX.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:4;";
-            chartDiv.appendChild(cvX);
+            cvX.dataset.hd="1";chartDiv.appendChild(cvX);
             // x of a real time; past the newest candle the spacing of the last bars is carried forward
             function xFor(sec){
               // 4h and up: place the line inside the bar that contains it (these bars are anchored to 17:00/18:00 ET, so they do not start on UTC multiples of their length)
@@ -17578,7 +17665,7 @@ function expiryEvents(sym){
           lv.sort(function(a,b){return b.rank-a.rank;}); // highest timeframe first (stable: H, L, C within a rank)
           var layer=div();
           layer.style.cssText="position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:4;overflow:hidden;";
-          chartDiv.appendChild(layer);
+          layer.dataset.hd="1";chartDiv.appendChild(layer);
           var TAGH=14;
           var pivOn=function(L){return L.or?(L.or.v!=null&&orOn()):(!L.piv||(showPiv&&(!L.x3||L.set.hit)));};
           pivRepaint=function(){
@@ -17952,7 +18039,7 @@ function expiryEvents(sym){
         function mkK1Tag(){ // DOM, so the stairs step like the 1k button's without repainting the chart
           edge1kCss();var d=document.createElement("div");d.className="k1tf-tag";d.style.cssText="position:absolute;z-index:3;width:34px;height:17px;box-sizing:border-box;border:1px solid #c4b5fd;background:#040d1a;align-items:flex-end;justify-content:center;gap:2px;padding-bottom:2px;pointer-events:none;";
           [4,7,11].forEach(function(bh,i){var r=document.createElement("i");r.style.cssText="width:3px;height:"+bh+"px;background:#c4b5fd;animation:edge1k 1.5s steps(1) "+(i*0.25)+"s infinite;";d.appendChild(r);});
-          chartDiv.appendChild(d);return d;
+          d.dataset.hd="1";chartDiv.appendChild(d);return d;
         }
         function k1Draw(ctx,W,H,ts){
           var n=candles.length,L=n?ts.timeToCoordinate(candles[n-1].time):null,K=k1Vals(),h=17,at=K?k1Spots(H,h):[],i;
@@ -19052,7 +19139,7 @@ function expiryEvents(sym){
           function flipRb(){window._rollOff=!window._rollOff;paintRb();}
           rb.addEventListener("click",function(e){e.stopPropagation();flipRb();});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){rb.addEventListener(ev,function(e){e.stopPropagation();});});
-          paintRb();chartDiv.appendChild(rb);
+          paintRb();rb.dataset.hd="1";chartDiv.appendChild(rb);
         })();
         // MA: NQ, 2m to 1h. Just above ROLL. Shows the timeframe MAs (5m 20 / 5m 50 on the 5m chart only, 2m 14 on 2m, D 14 / D 31, 4h 21) and the 1k 13 / 1k 50 lines; INTRADAY mode shows them all by itself.
         if(sym==="NQ"&&!eodOnly&&INTRA_TFS.indexOf(tf)>-1) (function(){
@@ -19062,7 +19149,7 @@ function expiryEvents(sym){
           function paintMb(){var on=intraday?vwOn():maOn(),bt=mb.style.bottom;mb.style.cssText=mbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) mb.style.bottom=bt;}
           mb.addEventListener("click",function(e){e.stopPropagation();if(intraday) vwFlip(); else maFlip();paintMb();try{if(window._maRepaint) window._maRepaint();}catch(er){window._dbg&&_dbg(er);}});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){mb.addEventListener(ev,function(e){e.stopPropagation();});});
-          paintMb();chartDiv.appendChild(mb);
+          paintMb();mb.dataset.hd="1";chartDiv.appendChild(mb);
         })();
         // VWAP (daily chart, any symbol with volume): the monthly VWAP and the D 14 / D 31 EMAs. Same slot as the MA button, just above ROLL. Starts OFF on load / refresh, never saved or synced.
         if((tf==="1d"||tf==="8h")&&!eodOnly&&(function(){for(var i=candles.length-1;i>=0&&i>=candles.length-30;i--) if(candles[i].vol>0) return true;return false;})()) (function(){
@@ -19072,7 +19159,7 @@ function expiryEvents(sym){
           function paintVb(){var on=window._vwdSess===true,bt=vb.style.bottom;vb.style.cssText=vbase+(on?"border-color:#8ab4ff;color:#8ab4ff;background:#8ab4ff18;":"border-color:var(--border2);color:var(--text3);background:#040d1acc;");if(bt) vb.style.bottom=bt;}
           vb.addEventListener("click",function(e){e.stopPropagation();window._vwdSess=!(window._vwdSess===true);paintVb();try{if(window._hvRepaint) window._hvRepaint();}catch(er){window._dbg&&_dbg(er);}});
           ["pointerdown","touchstart","dblclick"].forEach(function(ev){vb.addEventListener(ev,function(e){e.stopPropagation();});});
-          paintVb();vb.dataset.rb0=vb.style.bottom;chartDiv.appendChild(vb);
+          paintVb();vb.dataset.rb0=vb.style.bottom;vb.dataset.hd="1";chartDiv.appendChild(vb);
           var _rb=chartDiv.querySelector(".roll-btn");if(_rb&&_rb.style.bottom&&chartDiv._entryH>0) vb.style.bottom=(parseFloat(_rb.style.bottom)+(mob?44:34))+"px"; // the lane is already open: sit above ROLL, not inside the lane
         })();
       })();
@@ -26570,10 +26657,10 @@ window.addEventListener("keydown",function(e){
   }
 },true);
 }catch(err){window._dbg&&_dbg(err);}})();
-// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, V the MA or VWAP button (never both on one chart), N the # button (round numbers), + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
+// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY), F FVG, P pivots, O opening range, R roll lines, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
 // without that button ignores the key. Plain press only: Alt+R / Alt+F (reverse, flatten) and Ctrl keys never get here.
 (function(){try{
-var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v",KeyN:"n"};
+var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v",KeyN:"n",KeyA:"a"};
 window.addEventListener("keydown",function(e){
   if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||State.tab!=="chart") return;
   var k=(e.key==="+"||e.key==="=")?"+":e.key==="-"?"-":(e.shiftKey||e.repeat)?"":/^[3-9]$/.test(e.key)?e.key:LET[e.code]; // a held + or - keeps zooming
@@ -26582,6 +26669,7 @@ window.addEventListener("keydown",function(e){
   var lk=document.getElementById("edge-lock");if((lk&&lk.style.display!=="none")||document.getElementById("edge-signin")) return;
   var ov=document.body.children;for(var i=0;i<ov.length;i++){var n=ov[i];if(n.nodeType!==1) continue;var cs=getComputedStyle(n);if(cs.position==="fixed"&&cs.display!=="none"&&cs.visibility!=="hidden"&&n.offsetWidth>=innerWidth*0.9&&n.offsetHeight>=innerHeight*0.9) return;}
   if(tn==="SELECT") e.preventDefault();
+  if(k==="a"){var ca=document.getElementById("chart-canvas-anchor");if(ca&&ca.offsetParent!==null&&window._edgeHide.el===ca){e.preventDefault();edgeHideSet(!window._edgeHide.on);}return;} // hide / show everything on the chart (the box on the price scale has no button element)
   if(k===EDGE_TF_KEY[State.chart_interval]) return; // already there
   var b=Array.prototype.find.call(document.querySelectorAll('[data-ck="'+k+'"]'),function(x){return x.offsetParent!==null;});
   if(!b) return;

@@ -3404,7 +3404,7 @@ fn or_write(ts: i64, on: bool) {
     }
 }
 /// The web page sends its choice along with the RSI settings; keep the newer one and answer with it.
-fn or_merge(v: Option<&serde_json::Value>) -> String {
+fn or_merge(v: Option<&serde_json::Value>) -> serde_json::Value {
     let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
     let (mut ts, mut on) = or_read();
     if let Some(v) = v {
@@ -3415,14 +3415,47 @@ fn or_merge(v: Option<&serde_json::Value>) -> String {
             or_write(ts, on);
         }
     }
-    serde_json::json!({ "or": { "ts": ts, "on": on } }).to_string()
+    serde_json::json!({ "ts": ts, "on": on })
+}
+/// The 4h RSI button, shared with the web chart the same way as OR: "<ts> <0|1>", the newest press wins. The web sends its own as h4 / h4t inside the RSI settings.
+static RSI4_FILE: Mutex<()> = Mutex::new(());
+fn rsi4_read() -> (i64, bool) {
+    let t = std::fs::read_to_string(cache_dir().join("rsi4-cfg.txt")).unwrap_or_default();
+    let mut it = t.split_whitespace();
+    let ts = it.next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    (ts, it.next() == Some("1"))
+}
+fn rsi4_write(ts: i64, on: bool) {
+    let _ = std::fs::create_dir_all(cache_dir());
+    let path = cache_dir().join("rsi4-cfg.txt");
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, format!("{ts} {}", on as u8)).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+fn rsi4_merge(v: &serde_json::Value) -> serde_json::Value {
+    let _g = RSI4_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut ts, mut on) = rsi4_read();
+    if let Some(won) = v["h4"].as_bool() {
+        let wts = v["h4t"].as_i64().unwrap_or(0);
+        if wts >= ts && (wts, won) != (ts, on) { // same time = nothing pressed here since (or never): the web's choice counts
+            (ts, on) = (wts, won);
+            rsi4_write(ts, on);
+        }
+    }
+    serde_json::json!({ "ts": ts, "on": on })
 }
 
+/// HIDE ALL: the outlined box at the top of the price scale, as wide as the scale.
+fn hide_box(plot: Rect) -> Rect {
+    Rect::from_min_size(Pos2::new(plot.right() + 3.5, plot.top() + 3.5), Vec2::new(AXIS_W - 7.0, 26.0))
+}
 /// POST /rsi from the web page: keep the settings (only when they parse as a JSON object).
 fn rsi_cfg_save(body: &[u8]) -> String {
     let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(body) else { return "{}".to_string() };
     let Some(o) = v.as_object_mut() else { return "{}".to_string() };
     let or = or_merge(o.remove("or").as_ref()); // not part of the RSI settings file
+    let or = serde_json::json!({ "or": or, "h4": rsi4_merge(&v) }).to_string();
     let _ = std::fs::create_dir_all(cache_dir());
     let (p, tmp) = (rsi_cfg_path(), rsi_cfg_path().with_extension("tmp"));
     if std::fs::read_to_string(&p).map_or(false, |t| t == v.to_string()) {
@@ -5395,6 +5428,9 @@ struct App {
     or_on: bool, // OR button: opening-range lines on every chart (see OR_FILE); shared with the web chart, starts off
     or_ts: i64,
     or_chk: Option<std::time::Instant>,
+    rsi4: bool, // RSI button (4h): the RSI pane, the 4h 21 EMA and 1kH / 1kM / 1kL; shared with the web chart (see RSI4_FILE), starts off
+    rsi4_ts: i64,
+    hide_all: bool, // HIDE ALL (the A key, or a click on the outlined box at the top of the price scale): candles only. This window only, never saved: always starts off
     show_piv_i: bool, // intraday PIV (on by default)
     show_piv: bool, // D / W / 4h / 1h: pivots of the current month (D), quarter (W) or week (4h, 1h) - off by default
     show_py: bool, // W: previous-year lines
@@ -5533,6 +5569,9 @@ impl App {
             or_on: false,
             or_ts: 0,
             or_chk: None,
+            rsi4: false,
+            rsi4_ts: 0,
+            hide_all: false,
             show_piv_i: true,
             show_piv: false,
             show_py: true,
@@ -5911,7 +5950,17 @@ impl App {
         }
         self.rays_save();
     }
+    /// HIDE ALL on / off. Hidden rays can't stay selected, open or in a drag.
+    fn hide_set(&mut self, on: bool) {
+        self.hide_all = on;
+        if on {
+            self.ray_sel = None;
+            self.ray_menu = None;
+            self.ray_geo.clear();
+        }
+    }
     fn ray_new(&mut self, t: i64, p: f64) {
+        self.hide_all = false; // a new ray is never added out of sight
         let now = now_ms();
         let id = format!("g{:x}{:x}", now, (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) & 0xfff));
         let mut r = Ray { id, t, p: 0.0, col: RAY_COLS[0].to_string(), txt: String::new(), ta: "r".to_string(), dash: String::new(), w: 2, ext: false, lk: false, u: now, c: None, g: None, gt: Some(0) };
@@ -6329,7 +6378,7 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
-        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, V the MA or VWAP button (never both on one chart), N the # button (round numbers), + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
         self.hk = None;
         if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.hk = ctx.input(|i| {
@@ -6352,14 +6401,19 @@ impl eframe::App for App {
                         egui::Key::O => Some('o'),
                         egui::Key::V => Some('v'),
                         egui::Key::N => Some('n'),
+                        egui::Key::A => Some('a'),
                         _ => None,
                     },
                     _ => None,
                 })
             });
         }
+        if self.hk == Some('a') {
+            self.hk = None;
+            self.hide_set(!self.hide_all);
+        }
         // Backspace / Delete deletes the selected ray (not a locked one); Ctrl+Z undoes the last ray move or delete of this symbol. Not while typing.
-        if self.ray_drag.is_none() && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
+        if self.ray_drag.is_none() && !self.hide_all && !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             let (del, undo) = ctx.input(|i| {
                 let (mut d, mut z) = (false, false);
                 for e in &i.events {
@@ -6549,6 +6603,17 @@ impl eframe::App for App {
                         }
                     } else if ui.selectable_label(self.show_ma, "MA").on_hover_text("Moving averages: 5m 20 / 5m 50 (5m chart), 2m 14 (2m chart), D 14 / D 31, 4h 21 and the 1k 13 / 1k 50 lines, plus the weekly / session VWAP").clicked() || self.hk == Some('v') {
                         self.show_ma = !self.show_ma;
+                    }
+                }
+                if self.tf == "4h" {
+                    let on = self.rsi4;
+                    let txt = egui::RichText::new("RSI").color(if on { rgb(0x00e5ff) } else { Color32::from_rgb(150, 165, 195) });
+                    let resp = if on { ui.add(egui::Button::new(txt).fill(hexc(0x00e5ff, 0.12)).stroke(Stroke::new(1.0, rgb(0x00e5ff)))) } else { ui.selectable_label(false, txt) };
+                    if resp.on_hover_text("RSI pane, 4h 21 EMA and 1kH / 1kM / 1kL").clicked() || self.hk == Some('v') {
+                        let _g = RSI4_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                        self.rsi4 = !self.rsi4;
+                        self.rsi4_ts = now_ms().max(self.rsi4_ts + 1).max(rsi4_read().0 + 1);
+                        rsi4_write(self.rsi4_ts, self.rsi4);
                     }
                 }
                 if ui.selectable_label(self.show_fvg, "FVG").clicked() || self.hk == Some('f') {
@@ -6765,9 +6830,10 @@ impl eframe::App for App {
                 (if stale { vec![] } else { s.main.clone() }, s.daily.clone(), s.m5.clone(), s.htf.clone(), s.h4.clone(), s.version, stale)
             };
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
-            let entry_on = self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
-            // RSI pane: 4h / daily / weekly charts, only while the FVG button is on; it uses the same bottom pane as ENTRY
-            let rsi_on = self.show_fvg && (self.tf == "D" || self.tf == "W" || self.tf == "4h") && cs.len() > 30;
+            let hid = self.hide_all;
+            let entry_on = !hid && self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
+            // RSI pane: daily / weekly charts while the FVG button is on, 4h while its RSI button is on; it uses the same bottom pane as ENTRY. HIDE ALL closes both
+            let rsi_on = !hid && (((self.tf == "D" || self.tf == "W") && self.show_fvg) || (self.tf == "4h" && self.rsi4)) && cs.len() > 30;
             let pane_on = entry_on || rsi_on;
             let mut rsi_map: Option<(f32, f32, f64, f64)> = None; // the RSI pane's scale, for the crosshair tag
             let entry_h = if pane_on { ((full.height() - AXIS_H) * if rsi_on { 0.27 } else { 0.29 }).round() } else { 0.0 };
@@ -7034,6 +7100,11 @@ impl eframe::App for App {
                     if let Some((i0, p0, i1, p1)) = self.meas { if i0 == i1 && p0 == p1 { self.meas = None; } }
                 }
             }
+            // HIDE ALL box at the top of the price scale: a click only, so dragging the scale from there still works
+            if resp.clicked() && ctx.input(|i| i.pointer.interact_pos()).map_or(false, |p| hide_box(plot).expand(3.0).contains(p)) {
+                self.hide_set(!self.hide_all);
+                ctx.request_repaint();
+            }
             // click a ray to select it; click empty space or press Esc to unselect
             let mut ray_click = false;
             if resp.clicked() && self.meas.is_none() {
@@ -7260,6 +7331,8 @@ impl eframe::App for App {
                 painter.text(Pos2::new(plot.right() + 8.0, y), Align2::LEFT_CENTER, fmt_price(p, step), axis_font.clone(), AXIS_TXT);
                 p += step;
             }
+            // HIDE ALL box: above the scale's numbers (dimmed while on), below every price tag painted later
+            painter.rect(hide_box(plot), 4.0, if hid { hexc(0x232c3a, 0.8) } else { Color32::TRANSPARENT }, Stroke::new(1.0, if hid { rgb(0xe8f0ff) } else { hexc(0x8a99b8, 0.5) }), egui::StrokeKind::Middle);
 
             // ── time axis ──
             let secs = TFS.iter().find(|t| t.0 == self.tf).map(|t| t.2).unwrap_or(300);
@@ -7692,6 +7765,16 @@ impl eframe::App for App {
                 }
             }
 
+            // ═════════ HIDE ALL ═════════
+            // From here on "clip" / "painter" are painters that draw nothing while HIDE ALL is on. The candles, the 400R timer, the last price, the YEST badge and the orders switch back to the real ones (clip_on / painter_on).
+            // Anything new painted in between hides by itself; to keep something on screen, paint it with clip_on / painter_on.
+            let (clip_on, painter_on) = (clip.clone(), painter.clone());
+            let (mut clip_off, mut painter_off) = (clip.clone(), painter.clone());
+            if hid {
+                clip_off.set_invisible();
+                painter_off.set_invisible();
+            }
+            let (clip, painter) = (clip_off.clone(), painter_off.clone());
             // ═════════ FVG (3-candle) ═════════
             if self.show_fvg {
                 let (zones, done) = fvg(&cs);
@@ -7772,6 +7855,12 @@ impl eframe::App for App {
                 let (ts, on) = or_read(); // pressed on the web, the phone or in another GPU window
                 if ts > self.or_ts {
                     (self.or_ts, self.or_on) = (ts, on);
+                }
+                let _g4 = RSI4_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                let (ts, on) = rsi4_read(); // same for the 4h RSI button
+                if ts > self.rsi4_ts || (ts == self.rsi4_ts && on != self.rsi4) {
+                    (self.rsi4_ts, self.rsi4) = (ts, on);
+                    ctx.request_repaint();
                 }
             }
             let mut or_rng: [Option<OrRange>; 7] = if self.or_on && !is_range { or_ranges(&or_days(&cs, &ds, anchor, utc, tf == "W")) } else { [None; 7] };
@@ -8435,6 +8524,7 @@ impl eframe::App for App {
                 }
             }
             // ═════════ candles (all drawn on whole physical pixels) ═════════
+            let clip = clip_on.clone(); // stays with HIDE ALL
             let wick_px = ((WICK_PTS * ppp).round() as i32).max(1);
             let bw = {
                 let w = ((sp * BODY_RATIO * ppp).floor() as i32).max(1);
@@ -8467,6 +8557,7 @@ impl eframe::App for App {
                 }
             }
 
+            let clip = clip_off.clone();
             // ═════════ first candle of every 4H / 8H bar (1h and lower): corner brackets round the whole candle. Grey = a new 4H, lime = a new 8H (a 4H start too, only the lime ones are drawn) ═════════
             // Same candles as the web chart's boxes: buckets of the 4h / 8h charts (futures from 18:00 ET, BTC from 00:00 UTC); if the exact candle is missing, the first one traded in that 4H.
             if !is_range && secs <= 3600 {
@@ -8562,8 +8653,8 @@ impl eframe::App for App {
             let mut ema_tag_ys: Vec<f32> = vec![]; // tag rows already used by the intraday EMA tags (the daily EMA tags step clear of them)
             // The MAs of NQ's 2m - 1h charts: INTRADAY shows the full set on all of them; the MA button shows D 14 / D 31, 4h 21 and the 1k lines, the 5m 20 / 5m 50 only on the 5m chart and the 2m 14 only on 2m.
             let ma_set = self.sym == "NQ" && !is_range && (intraday || (self.show_ma && INTRA_TFS.contains(&tf)));
-            // 1kH / 1kM / 1kL on NQ's timeframe charts: INTRADAY and the MA button on 2m - 1h, the VWAP button on 8h / D, the FVG button on W and on 4h (this chart's RSI comes with FVG; the web's 4h has its own RSI button)
-            let k1_tf = self.sym == "NQ" && !is_range && (ma_set || ((tf == "D" || tf == "8h") && self.show_vwap_d) || ((tf == "W" || tf == "4h") && self.show_fvg));
+            // 1kH / 1kM / 1kL on NQ's timeframe charts: INTRADAY and the MA button on 2m - 1h, the VWAP button on 8h / D, the FVG button on W, the RSI button on 4h
+            let k1_tf = self.sym == "NQ" && !is_range && (ma_set || ((tf == "D" || tf == "8h") && self.show_vwap_d) || (tf == "W" && self.show_fvg) || (tf == "4h" && self.rsi4));
             self.shared.lock().unwrap().k1_want = ma_set || k1_tf || (is_range && self.sym == "NQ");
             // ═════════ 5m EMA 20 / 50 (NQ, intraday mode; the MA button on the 5m chart) ═════════
             if ma_set && (intraday || tf == "5m") && m5.len() > 50 {
@@ -8931,7 +9022,7 @@ impl eframe::App for App {
                 }
             }
 
-            // ═════════ 4h chart: EMA 21 (hot pink) of the 4h closes, shown with the RSI (the FVG button), like the web chart's RSI button. One smooth point per candle, no steps. ═════════
+            // ═════════ 4h chart: EMA 21 (hot pink) of the 4h closes, shown with the RSI button, like the web chart. One smooth point per candle, no steps. ═════════
             if tf == "4h" && rsi_on && !is_range && cs.len() > 21 {
                 let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
                 let em = ema_of(&closes, 21);
@@ -9191,6 +9282,7 @@ impl eframe::App for App {
                 }
                 m5.last().map_or(false, |b| now - b.t > 600) || self.px_seen.6.elapsed() > Duration::from_secs(600)
             };
+            let (clip, painter) = (clip_on.clone(), painter_on.clone()); // stays with HIDE ALL: timer, last price, YEST badge
             // ═════════ 400R: how long the forming bar has been open (hh:mm:ss), bottom right ═════════
             if is_range && !mkt_closed && !cs.is_empty() {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -9275,6 +9367,7 @@ impl eframe::App for App {
                 }
             }
 
+            let (clip, painter) = (clip_off.clone(), painter_off.clone());
             // ═════════ horizontal rays ═════════
             self.rays_poll();
             let rtk = if self.sym == "BTC" { 0.01 } else { tick_size(&self.sym) };
@@ -9431,13 +9524,14 @@ impl eframe::App for App {
                     }
                     geo.push((r.id.clone(), xs, ys));
                 }
-                self.ray_geo = geo;
+                self.ray_geo = if hid { Vec::new() } else { geo }; // hidden: nothing to grab
                 clip.set(ray_slot, egui::Shape::Vec(ray_lines));
             }
             self.ray_menu_ui(&ctx);
             self.ray_toast_ui(&ctx);
             self.ray_add_ui(&ctx);
 
+            let (clip, painter) = (clip_on.clone(), painter_on.clone()); // stays with HIDE ALL: orders and everything after them
             // ═════════ live orders from NinjaTrader (EdgeFeed /orders), on the futures prices of the NT candles ═════════
             // Labels sit on the left. Drag a label up or down to move the real order; the blue entry chip sits right beside them (never over the stop)
             // and its X closes the trade at market and cancels the stop and target. A waiting entry order is tan with its own X (cancels just that order).
@@ -10178,21 +10272,23 @@ impl eframe::App for App {
             // ═════════ OR button: bottom left of the chart, one switch for every chart (shared with the web chart and the phone) ═════════
             if !is_range {
                 let br = Rect::from_min_size(Pos2::new(plot.left() + 8.0, plot.bottom() - 18.0 - 28.0), Vec2::new(34.0, 28.0));
-                let bsp = ui.interact(br, egui::Id::new("or_btn"), Sense::click()).on_hover_text("Opening ranges: year (first quarter), quarter, first month of the quarter, month, week");
-                if bsp.clicked() || self.hk == Some('o') {
+                let bsp = if hid { None } else { Some(ui.interact(br, egui::Id::new("or_btn"), Sense::click()).on_hover_text("Opening ranges: year (first quarter), quarter, first month of the quarter, month, week")) }; // HIDE ALL: no button, the O key still works
+                if bsp.as_ref().map_or(false, |b| b.clicked()) || self.hk == Some('o') {
                     let _g = OR_FILE.lock().unwrap_or_else(|e| e.into_inner());
                     self.or_on = !self.or_on;
                     self.or_ts = now_ms().max(self.or_ts + 1).max(or_read().0 + 1);
                     or_write(self.or_ts, self.or_on);
                     ctx.request_repaint();
                 }
-                if bsp.hovered() {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                if let Some(bsp) = &bsp {
+                    if bsp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    let col = if self.or_on { rgb(0xe2e8f0) } else { rgb(0xc9a84c) };
+                    painter.rect_filled(br, 3.0, if self.or_on { rgb(0x1a2432) } else { hexc(0x040d1a, 0.85) });
+                    painter.rect_stroke(br, 3.0, Stroke::new(1.0, if self.or_on || bsp.hovered() { rgb(0xe2e8f0) } else { rgb(0x1e3d73) }), egui::StrokeKind::Inside);
+                    painter.text(br.center(), Align2::CENTER_CENTER, "OR", FontId::monospace(12.0), col);
                 }
-                let col = if self.or_on { rgb(0xe2e8f0) } else { rgb(0xc9a84c) };
-                painter.rect_filled(br, 3.0, if self.or_on { rgb(0x1a2432) } else { hexc(0x040d1a, 0.85) });
-                painter.rect_stroke(br, 3.0, Stroke::new(1.0, if self.or_on || bsp.hovered() { rgb(0xe2e8f0) } else { rgb(0x1e3d73) }), egui::StrokeKind::Inside);
-                painter.text(br.center(), Align2::CENTER_CENTER, "OR", FontId::monospace(12.0), col);
             }
             // ═════════ linked crosshair (other window's pointer) ═════════
             let xh_area = Rect::from_min_max(plot.min, Pos2::new(plot.right(), plot.bottom() + entry_h)); // price plot + ENTRY pane
