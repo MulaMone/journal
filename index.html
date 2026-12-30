@@ -14002,7 +14002,7 @@ function rangeChartTab(){
       function get(q){return fetch(SUPA_URL+"/rest/v1/"+q,{headers:HDR,cache:"no-store"}).then(function(r){return r.ok?r.json():[];}).catch(function(__e){window._dbg&&_dbg(__e);return [];});}
       Promise.all([get("nq_tv_min?select=received&order=t.desc&limit=1"),get("range_bar_state?sym=eq.NQ_NT&rng=eq.400&select=last_updated")]).then(function(a){
         var tv=a[0]&&a[0][0],nj=a[1]&&a[1][0];
-        livePaint(!!nj&&Date.now()-Number(nj.last_updated)<180000?"nt":!!tv&&Date.now()/1000-tv.received<180?"tv":"");
+        livePaint(!!nj&&Date.now()-Number(nj.last_updated)<60000?"nt":!!tv&&Date.now()/1000-tv.received<180?"tv":"");
       });
     }
     livePaintFn=livePaint;liveCheckFn=liveCheck;
