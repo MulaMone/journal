@@ -2559,6 +2559,12 @@ function tfbPaint(){
   tfbPlace();
 }
 function tfbClose(){TFB_ST.open=false;TFB_ST.moved=false;TFB_ST.x=null;TFB_ST.y=null;clearInterval(TFB_ST.timer);if(TFB_ST.el&&TFB_ST.el.parentNode)TFB_ST.el.parentNode.removeChild(TFB_ST.el);TFB_ST.el=null;}
+function tfbSaved(){if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}}}
+// Loaded once in the background each time the Chart tab is opened (render() clears TFB_ST.warm on a tab change), when an NQ chart is on screen, so the readings are ready before the click. No repeat: the open panel refreshes itself.
+function tfbWarm(){
+  clearTimeout(TFB_ST.warmT);if(TFB_ST.warm||TFB_ST.open) return;
+  TFB_ST.warmT=setTimeout(function(){if(TFB_ST.warm||TFB_ST.open||State.tab!=="chart"||State.chart_symbol!=="NQ"||navigator.onLine===false) return;TFB_ST.warm=true;tfbSaved();tfbRefresh();},1500); // after the chart itself has loaded
+}
 function tfbToggle(anchor){
   if(TFB_ST.open){tfbClose();return;}
   TFB_ST.anchor=anchor;TFB_ST.open=true;
@@ -2572,7 +2578,7 @@ function tfbToggle(anchor){
     el.addEventListener("pointermove",mv);el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);}); // desktop: drag by the header; phone: drag from anywhere on the panel (after a few px, so taps still press buttons); closing resets it to the symbol icon
   el.addEventListener("click",function(e){if(Date.now()<(TFB_ST.noClick||0)){e.stopPropagation();e.preventDefault();}},true); // the tap that ends a drag must not press a button
   if(typeof isMobile==="function"&&isMobile()){el.style.touchAction="none";el.style.padding="10px";} // phone: the screen is narrow, so less padding
-  if(!Object.keys(TFB_ST.res).length){try{var sv=JSON.parse(localStorage.getItem("edge_tfb_res")||"null");if(sv&&typeof sv==="object")TFB_TFS.forEach(function(k){if(sv[k]&&sv[k].s)TFB_ST.res[k]=sv[k];});}catch(e){window._dbg&&_dbg(e);}} // last readings show at once after a reload; the refresh below replaces them
+  tfbSaved(); // last readings show at once after a reload; the refresh below replaces them
   tfbPaint();tfbRefresh();
   TFB_ST.gone=0;clearInterval(TFB_ST.timer);var tk=0;TFB_ST.timer=setInterval(function(){if(!TFB_ST.open){clearInterval(TFB_ST.timer);return;}
     if(TFB_ST.anchor&&TFB_ST.anchor.isConnected)TFB_ST.gone=0;else if(++TFB_ST.gone>=4){tfbClose();return;} // left the NQ chart: close
@@ -2583,6 +2589,7 @@ function tfbHook(hd){ // call after the NQ chart title is built; the icon (or th
   a.style.cursor="pointer";a.style.touchAction="manipulation";a.title="TF Bias (NQ)";a.onclick=function(e){e.stopPropagation();tfbToggle(a);};
   if(hd!==a&&typeof isMobile==="function"&&isMobile()){hd.style.cssText+=";cursor:pointer;touch-action:manipulation;display:inline-block;padding:12px 0;margin:-12px 0;";hd.onclick=function(e){e.stopPropagation();tfbToggle(a);};} // phone: the whole title opens it, with a taller touch area (padding and negative margin cancel, so the header keeps its size)
   if(TFB_ST.open){TFB_ST.anchor=a;TFB_ST.gone=0;var n=0;(function settle(){tfbPlace();if(++n<12&&TFB_ST.open&&TFB_ST.anchor===a)setTimeout(settle,80);})();}
+  tfbWarm();
 }
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&TFB_ST.open)tfbClose();});
 window.addEventListener("resize",function(){if(TFB_ST.open)tfbPlace();});
@@ -26041,6 +26048,7 @@ function render(){
 
   var tabChanged=(State.tab!==_lastRenderedTab);
   _lastRenderedTab=State.tab;
+  if(tabChanged) TFB_ST.warm=false;
 
   if(isMobile()){
     content.style.padding="12px";
