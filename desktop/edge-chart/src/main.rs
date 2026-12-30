@@ -699,6 +699,16 @@ fn rb_poll(rows: &mut Vec<(i64, Candle)>) -> Result<bool, String> {
     Ok(changed)
 }
 
+/// How often the 400R chart asks Supabase for new bars while NinjaTrader is not feeding it. The cloud is written every 10 s at most, so 5 s is enough; once a minute while the market is shut
+/// (weekend, 5-6 PM, holidays), from 15 minutes after the close so the last prices still come in. Every request counts toward the Supabase log and egress limits.
+fn rb_every() -> Duration {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    rb_every_at(now + off(now))
+}
+fn rb_every_at(w: i64) -> Duration {
+    Duration::from_secs(if ca_open(w) || ca_open(w - 900) { 5 } else { 60 })
+}
+
 // ───────────────────────── NinjaTrader feed ─────────────────────────
 /// Bucket 1-minute bars into `secs` buckets aligned to the session start (align hour ET); weekly buckets start Sunday.
 fn agg_m1(m1: &[Candle], secs: i64, align: i64, weekly: bool) -> Vec<Candle> {
@@ -2558,6 +2568,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     let mut pf_done: HashSet<String> = HashSet::new();
     let mut m1raw: Vec<Candle> = vec![];
     let mut rb: Vec<(i64, Candle)> = vec![]; // NQ 400R rows from Supabase (id, bar)
+    let mut rb_at: Option<std::time::Instant> = None; // last time the 400R asked Supabase (see rb_every)
     let mut fix_seen = rb_fix_time(); // the /rbfix file the bars on screen were last drawn with
     let set_status = |s: &str| {
         shared.lock().unwrap().status = s.to_string();
@@ -2882,7 +2893,13 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 if let Some((sym, gran)) = &cur {
                     let al = align_for(sym);
                     if gran == "RANGE" && sym == "NQ" {
-                        if rb.is_empty() {
+                        let ask = rb_at.map_or(true, |t| t.elapsed() >= rb_every());
+                        if ask {
+                            rb_at = Some(std::time::Instant::now());
+                        }
+                        if rb.is_empty() && !ask {
+                            // waiting for the next try
+                        } else if rb.is_empty() {
                             // the load failed (saved bars may be on screen): retry the whole history
                             if let Ok(rows) = rb_load(|_| {}) {
                                 rb_save(&rows);
@@ -2905,7 +2922,10 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         } else {
                             let last = rb.last().map(|r| r.0);
                             let fixed = rb_fix_time(); // the web page sent other bars for the holes: draw them even when no new row came in (or Supabase does not answer)
-                            let polled = matches!(rb_poll(&mut rb), Ok(true));
+                            let polled = ask && matches!(rb_poll(&mut rb), Ok(true));
+                            if rb.is_empty() {
+                                rb_at = None; // the stored bars were rewritten: load them again on the next tick
+                            }
                             if !rb.is_empty() && (polled || fixed != fix_seen) {
                                 fix_seen = fixed;
                                 let v = rb_view(&rb);
