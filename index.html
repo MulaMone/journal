@@ -4146,7 +4146,9 @@ function alCloudSync(){
     if(!Array.isArray(rows)) throw new Error("bad alerts read");
     var cs=(rows.length&&rows[0].settings)||{},local=alList(),ldel=ls("price_alerts_del",[]);
     try{ // the phone check runs on the server: tell the user when it has gone quiet
-      var live=local.some(function(x){return !x.done;}),age=Date.now()-(cs.chk||0);
+      // the server only checks while there is something that can fire: no check while futures are shut unless a BTC alert is on (3 min to start again after the open)
+      var ms=Math.floor(Date.now()/1000),shut=!mktTime(ms,ms).open||!mktTime(ms-180,ms-180).open;
+      var live=local.some(function(x){return !x.done&&(!shut||x.sym==="BTC");}),age=Date.now()-(cs.chk||0);
       if(!live||(cs.chk&&age<=150000)) _dbgOk("alerts");
       if(live&&cs.chk&&age>150000&&!document.hidden) _dbg("Alerts server not checking since "+_dbgWhen(cs.chk),"alerts");
       if(live&&cs.chk&&age>150000&&!document.hidden&&Date.now()-(_al.staleAt||0)>600000){
