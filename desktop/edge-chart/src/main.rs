@@ -59,7 +59,7 @@ const SYMS: [(&str, &str); 7] = [
     ("DXY", ""), // NinjaTrader only (no OANDA feed): shown while EdgeFeed is connected for it
     ("BTC", "BTC-USD"), // Coinbase BTC-USD spot (public, no key); NinjaTrader's BTC futures take over while EdgeFeed is connected for it
 ];
-const TFS: [(&str, &str, i64); 9] = [
+const TFS: [(&str, &str, i64); 10] = [
     ("2m", "M2", 120),
     ("5m", "M5", 300),
     ("30m", "M30", 1800),
@@ -69,6 +69,7 @@ const TFS: [(&str, &str, i64); 9] = [
     ("D", "D", 86400),
     ("W", "W", 604800),
     ("400R", "RANGE", 300), // range bars built from 1-minute candles (300 = treated like an intraday chart for sessions/levels)
+    ("1k", "RANGE", 86400), // 1000 pt bars stacked from the 400R ones (the web's 1k chart); a bar lasts days, so none of the intraday extras
 ];
 const INTRA_TFS: [&str; 4] = ["2m", "5m", "30m", "1h"];
 const HTFS: [(&str, &str, u32); 4] = [("1H", "H1", 1500), ("4H", "H4", 1000), ("8H", "H8", 700), ("D", "D", 500)];
@@ -120,6 +121,7 @@ fn canon_tf(s: &str) -> String {
         "1d" | "d" | "1y" | "1m" => "D",
         "1w" | "w" => "W",
         "400r" => "400R",
+        "1000r" => "1k", // the web's name for it
         other => other,
     };
     if TFS.iter().any(|x| x.0 == m) { m.to_string() } else { "5m".to_string() }
@@ -157,6 +159,9 @@ struct Shared {
     k1e: Option<(f64, f64)>, // 1k EMA 13 / 50 of the NQ futures 1k bars (futures prices), kept by k1_poll
     k1l: Option<(f64, f64, i64)>, // previous 1k candle: high, low (futures prices) and when the forming one opened (ET wall-clock seconds), kept by k1_poll for the timeframe charts
     vol_seen: bool,          // the chart on screen has candles with volume (the daily VWAP button is hidden when it has none)
+    k1b: Arc<Vec<Candle>>,   // the whole 400R history behind the 1k bars (futures prices, oldest first), kept by k1_poll: the 1k chart is stacked from it
+    k1b_v: u64,              // bumps when k1b changes
+    k1_fast: bool,           // the 1k chart is up without NinjaTrader: k1_poll reads the new rows as often as the 400R chart does
     k1_want: bool,           // a chart is showing the 1k EMAs (MA button or INTRADAY): k1_poll only works while this is set
     htf: Vec<Candle>,
     status: String,
@@ -777,13 +782,42 @@ fn htf_secs(gran: &str) -> i64 {
     match gran { "H1" => 3600, "H4" => 14400, "H8" => 28800, _ => 86400 }
 }
 
+/// The 1k chart's candles: the 400R history with NinjaTrader's own 400R bars on top while it is the source (`nt`), stacked into 1000 pt bars by k1_bars. Same rules as the web's ntMerge / ntBase:
+/// the history only goes under NinjaTrader's bars when it reaches them (no hole) and is on the same prices (not from before a contract roll). Empty = nothing loaded yet.
+fn k1_main(shared: &Arc<Mutex<Shared>>, nt: bool) -> Vec<Candle> {
+    let (base, nr) = {
+        let s = shared.lock().unwrap();
+        (s.k1b.clone(), if nt { s.nt_r.get("NQ").cloned().unwrap_or_default() } else { vec![] })
+    };
+    k1_bars(&k1_merge(&base, nr)).into_iter().map(|b| b.0).collect()
+}
+fn k1_merge(base: &[Candle], nr: Vec<Candle>) -> Vec<Candle> {
+    let Some(f) = nr.first().map(|c| c.t) else { return base.to_vec() };
+    if base.last().map_or(true, |c| c.t < f) {
+        return nr;
+    }
+    // how far the newest 60 shared bars sit from NinjaTrader's bar of the same time; the middle value decides
+    let mut off: Vec<f64> = vec![];
+    for b in base.iter().rev().take(60).take_while(|b| b.t >= f) {
+        let n = &nr[nr.partition_point(|c| c.t <= b.t).saturating_sub(1)];
+        off.push(if b.o > n.h { b.o - n.h } else if b.o < n.l { n.l - b.o } else { 0.0 });
+    }
+    off.sort_by(|a, b| a.total_cmp(b));
+    if off.get(off.len() / 2).map_or(true, |d| *d > 50.0) {
+        return nr;
+    }
+    let mut v: Vec<Candle> = base.iter().copied().take_while(|c| c.t < f).collect();
+    v.extend(nr);
+    v
+}
+
 /// Rebuild every feed (main, 5m, daily, HTF) from the NinjaTrader 1-minute bars. False when NinjaTrader has nothing for `sym`.
 fn nt_apply(shared: &Arc<Mutex<Shared>>, sym: &str, tf: &str, htf_gran: Option<&str>) -> bool {
     if !nt_ready(shared, sym) {
         return false;
     }
-    if tf == "400R" && shared.lock().unwrap().nt_r.get(sym).map_or(0, |v| v.len()) < 2 {
-        return false; // NinjaTrader has sent no 400R bars of its own: the 400R chart uses the Supabase futures bars
+    if (tf == "400R" || tf == "1k") && shared.lock().unwrap().nt_r.get(sym).map_or(0, |v| v.len()) < 2 {
+        return false; // NinjaTrader has sent no 400R bars of its own: the 400R and 1k charts use the Supabase futures bars
     }
     if sym == "BTC" && (tf == "D" || tf == "W") {
         return false; // NinjaTrader's daily series is on the 18:00 ET session: BTC D / W come from Coinbase (UTC days, years of history)
@@ -794,7 +828,9 @@ fn nt_apply(shared: &Arc<Mutex<Shared>>, sym: &str, tf: &str, htf_gran: Option<&
     // daily / weekly come from NinjaTrader's daily series when it sent one (years of history), else from the 1-minute bars
     let daily_src: &[Candle] = if nd.len() >= 2 { &nd } else { &m1 };
     let nr = shared.lock().unwrap().nt_r.get(sym).cloned().unwrap_or_default();
-    let main = if tf == "400R" {
+    let main = if tf == "1k" {
+        k1_main(shared, true)
+    } else if tf == "400R" {
         if nr.len() >= 2 {
             let mut v = nr;
             if let Some(l) = v.last_mut() {
@@ -2037,12 +2073,18 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     let mut last_try: Option<std::time::Instant> = None;
     let mut last_save: Option<std::time::Instant> = None;
     let mut saved_id: Option<i64> = None;
+    let mut failed = false; // the last read got no answer
     loop {
-        std::thread::sleep(Duration::from_secs(3));
-        if !shared.lock().unwrap().k1_want {
+        std::thread::sleep(Duration::from_millis(500));
+        let (want, fast) = {
+            let s = shared.lock().unwrap();
+            (s.k1_want, s.k1_fast)
+        };
+        if !want {
             continue;
         }
-        if last_try.map_or(false, |t| t.elapsed() < Duration::from_secs(60)) {
+        let every = if !fast { Duration::from_secs(60) } else if failed { Duration::from_secs(20) } else { rb_every() };
+        if last_try.map_or(false, |t| t.elapsed() < every) {
             continue;
         }
         last_try = Some(std::time::Instant::now());
@@ -2060,6 +2102,7 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             }),
             Err(_) => None,
         };
+        failed = got.is_none();
         match got {
             Some(v) => {
                 let grew = v.last().map(|r| r.0) != saved_id;
@@ -2109,6 +2152,11 @@ fn k1_poll(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             let mut s = shared.lock().unwrap();
             s.k1e = Some((ema(13.0), ema(50.0)));
             s.k1f = form;
+            let same = s.k1b.len() == cs.len() && s.k1b.first().map(|c| c.t) == cs.first().map(|c| c.t) && s.k1b.iter().rev().zip(cs.iter().rev()).take(700).all(|(a, b)| a.t == b.t && a.o == b.o && a.h == b.h && a.l == b.l && a.c == b.c);
+            if !same {
+                s.k1b = Arc::new(cs);
+                s.k1b_v += 1;
+            }
             s.k1l = match bars.len() {
                 n if n > 1 => Some((bars[n - 2].0.h, bars[n - 2].0.l, bars[n - 1].0.e)),
                 _ => None,
@@ -2395,6 +2443,24 @@ fn rb_saved() -> Vec<Candle> {
     let age = std::fs::metadata(cache_file("NQ", "400R")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
     if age.map_or(false, |a| a.as_secs() < 259_200) { cache_load("NQ", "400R") } else { vec![] }
 }
+/// The 1k chart opens on the saved 400R history (the file k1_poll keeps) until that thread has checked it against Supabase. Not when the file is over 3 days old.
+fn k1_seed(shared: &Arc<Mutex<Shared>>) {
+    if !shared.lock().unwrap().k1b.is_empty() {
+        return;
+    }
+    let age = std::fs::metadata(cache_file("NQ", RB_ALL)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age.map_or(true, |a| a.as_secs() >= 259_200) {
+        return;
+    }
+    let mut rows = rb_ids_load(RB_ALL);
+    rb_drop_ghosts(&mut rows);
+    let cs = rb_view(&rows);
+    let mut s = shared.lock().unwrap();
+    if s.k1b.is_empty() && !cs.is_empty() {
+        s.k1b = Arc::new(cs);
+        s.k1b_v += 1;
+    }
+}
 fn rb_save(rows: &[(i64, Candle)]) {
     cache_save("NQ", "400R", &rows.iter().map(|r| r.1).collect::<Vec<_>>());
     if rows.len() >= RB_MIN {
@@ -2570,6 +2636,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     let mut rb: Vec<(i64, Candle)> = vec![]; // NQ 400R rows from Supabase (id, bar)
     let mut rb_at: Option<std::time::Instant> = None; // last time the 400R asked Supabase (see rb_every)
     let mut fix_seen = rb_fix_time(); // the /rbfix file the bars on screen were last drawn with
+    let mut k1_seen = 0u64; // Shared.k1b_v the 1k chart on screen was last built from
     let set_status = |s: &str| {
         shared.lock().unwrap().status = s.to_string();
         ctx.request_repaint();
@@ -2584,9 +2651,11 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
     // goes quiet that long, so a CFD window froze for as long as NinjaTrader was streaming.
     const POLL: Duration = Duration::from_secs(2);
     let mut last_poll = std::time::Instant::now();
+    let mut last_aux = std::time::Instant::now(); // 1k: the daily / 5m refresh keeps its own 2 s step
     loop {
-        let due = !nt_active && last_poll.elapsed() >= POLL;
-        let wait = if nt_dirty { NT_GAP } else if nt_active { POLL } else { POLL.saturating_sub(last_poll.elapsed()) };
+        let poll = if cur_tf == "1k" { Duration::from_millis(500) } else { POLL }; // 1k: k1_poll does the asking, here its bars are only picked up
+        let due = !nt_active && last_poll.elapsed() >= poll;
+        let wait = if nt_dirty { NT_GAP } else if nt_active { poll } else { poll.saturating_sub(last_poll.elapsed()) };
         match if due { Err(mpsc::RecvTimeoutError::Timeout) } else { rx.recv_timeout(wait) } {
             Ok(Req::Load { sym, tf, htf, seq }) => {
                 if seq < shared.lock().unwrap().want {
@@ -2614,6 +2683,11 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 let al = align_for(&sym);
                 cur_tf = tf.clone();
                 let hg: Option<&'static str> = HTFS.iter().find(|h| h.0 == htf).map(|h| h.1);
+                let is_1k = tf == "1k";
+                if is_1k {
+                    k1_seed(&shared); // the saved history shows at once, k1_poll brings the newest bars
+                    k1_seen = shared.lock().unwrap().k1b_v;
+                }
                 if nt_apply(&shared, &sym, &tf, hg) {
                     nt_active = true;
                     src_sig = nt_sig(&shared, &sym);
@@ -2637,7 +2711,9 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                 let now_s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                 let rb_warm = is_range && sym == "NQ" && rb.last().map_or(false, |r| now_s - r.1.t < 3600);
                 fix_seen = rb_fix_time();
-                let seed_main: Vec<Candle> = if rb_warm {
+                let seed_main: Vec<Candle> = if is_1k {
+                    k1_main(&shared, false)
+                } else if rb_warm {
                     rb_view(&rb)
                 } else if is_range && sym == "NQ" {
                     let old = if rb.is_empty() { rb_fix_apply(rb_saved(), &rb_fix_load()) } else { rb_view(&rb) };
@@ -2700,7 +2776,9 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                     None
                 };
                 let mut early = false; // the 400R chart already opened on the newest bars (see rb_load)
-                let res = if is_range && sym == "NQ" && rb_warm {
+                let res = if is_1k {
+                    Ok(seed_main) // nothing saved: "loading…" until k1_poll has the history
+                } else if is_range && sym == "NQ" && rb_warm {
                     rb_poll(&mut rb).map(|_| rb_view(&rb))
                 } else if is_range && sym == "NQ" {
                     if !shown {
@@ -2849,7 +2927,7 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                         if nt_apply(&shared, &sym, &cur_tf, hg.as_deref()) {
                             // NinjaTrader's own 400R / daily bars arrived after the first 1-minute data: the main series is replaced by one with a
                             // different bar count, so the old scroll position would point at bars from a day ago. Re-apply the default view.
-                            let swapped = (cur_tf == "400R" && sig.0 != src_sig.0) || ((cur_tf == "D" || cur_tf == "W") && sig.1 != src_sig.1);
+                            let swapped = ((cur_tf == "400R" || cur_tf == "1k") && sig.0 != src_sig.0) || ((cur_tf == "D" || cur_tf == "W") && sig.1 != src_sig.1);
                             src_sig = sig;
                             if !nt_active {
                                 nt_active = true;
@@ -2885,14 +2963,31 @@ fn worker(rx: mpsc::Receiver<Req>, tx_self: mpsc::Sender<Req>, shared: Arc<Mutex
                     }
                     continue;
                 }
+                if cur_tf == "1k" && cur.is_some() {
+                    // new rows from k1_poll (under NinjaTrader's bars while it is the source)
+                    let v = shared.lock().unwrap().k1b_v;
+                    if v != k1_seen {
+                        k1_seen = v;
+                        let bars = k1_main(&shared, nt_active);
+                        shared.lock().unwrap().main = bars;
+                        ctx.request_repaint();
+                    }
+                }
                 if nt_active {
                     continue; // NinjaTrader is the live source; no OANDA polling
                 }
+                if cur_tf == "1k" && last_aux.elapsed() < POLL {
+                    last_poll = std::time::Instant::now();
+                    continue;
+                }
+                last_aux = std::time::Instant::now();
                 last_poll = std::time::Instant::now();
                 tick += 1;
                 if let Some((sym, gran)) = &cur {
                     let al = align_for(sym);
-                    if gran == "RANGE" && sym == "NQ" {
+                    if cur_tf == "1k" {
+                        // k1_poll keeps its bars fresh, see above
+                    } else if gran == "RANGE" && sym == "NQ" {
                         let ask = rb_at.map_or(true, |t| t.elapsed() >= rb_every());
                         if ask {
                             rb_at = Some(std::time::Instant::now());
@@ -3058,6 +3153,23 @@ fn ca_open(w: i64) -> bool {
         return ca_hol(w + 86400) != Some(0); // the evening session belongs to the next day
     }
     ca_hol(w).map_or(true, |h| sec < h)
+}
+/// Seconds the futures market was open between two New York wall-clock times (same as the web's mktTime): the 17:00 break, weekends, holidays and early halts do not count.
+fn ca_open_secs(a: i64, b: i64) -> i64 {
+    let mut out = 0;
+    for day in a.div_euclid(86400).max(b.div_euclid(86400) - 400)..=b.div_euclid(86400) {
+        let dow = (day + 4).rem_euclid(7);
+        if dow == 6 {
+            continue;
+        }
+        let d0 = day * 86400;
+        let end = if dow == 0 { 0 } else { ca_hol(d0).unwrap_or(17 * 3600) };
+        out += ((d0 + end).min(b) - d0.max(a)).max(0);
+        if dow != 5 && ca_hol(d0 + 86400) != Some(0) {
+            out += ((d0 + 86400).min(b) - (d0 + 18 * 3600).max(a)).max(0);
+        }
+    }
+    out
 }
 /// Next lines: the coming WEEK / MONTH / QUARTER / YEAR line as (candles ahead of the newest one, label, colour). Same rules as the web chart's nextLines.
 /// Counted over the hours the market is open: weekends, the 17:00 break, holidays and early halts are skipped (BTC never closes). `week` / `month_w`: the WEEK line on the
@@ -4896,6 +5008,45 @@ fn k1_bars(cs: &[Candle]) -> Vec<(Candle, usize)> {
     out.push((Candle { t: cs[start].t, e: cs[start].e, o: op, h: ch, l: cl, c: last.c, v: 0.0, done: false }, start));
     out
 }
+/// EMA of the 1k closes, first close as the seed (the web's 1k chart and k1_poll do the same).
+fn k1_ema(cs: &[Candle], len: f64) -> Vec<f64> {
+    let mut v = cs.first().map_or(0.0, |c| c.c);
+    cs.iter()
+        .map(|c| {
+            v += (c.c - v) * 2.0 / (len + 1.0);
+            v
+        })
+        .collect()
+}
+/// Swing lines of the 1k chart (the web's swing1k) as (from bar, to bar, price, colour): strength 2, red highs and green lows, plus in lavender the newest strength 1 of each side while it
+/// is unbroken and not yet strength 2. EXTEND: every strength 2 line runs on until price hits it. Lines still running end at the newest bar.
+fn k1_swing_lines(cs: &[Candle], ext: bool, eps: f64) -> Vec<(usize, usize, f64, u32)> {
+    let mut out = vec![];
+    let n = cs.len();
+    if n == 0 {
+        return out;
+    }
+    let (two, one) = (nt_swing(cs, 2, eps), nt_swing(cs, 1, eps));
+    for (runs, k2, k1, hi) in [(&two.0, &two.2, &one.2, true), (&two.1, &two.3, &one.3, false)] {
+        let col = if hi { 0xff4444 } else { 0x00e676 };
+        let px = |i: usize| if hi { cs[i].h } else { cs[i].l };
+        if ext {
+            for &i in k2.iter() {
+                let v = px(i);
+                out.push((i, (i + 1..n).find(|&j| if hi { cs[j].h >= v } else { cs[j].l <= v }).unwrap_or(n - 1), v, col));
+            }
+        } else {
+            out.extend(swing_runs(runs).into_iter().map(|(a, b, v)| (a, if b + 2 >= n { n - 1 } else { b }, v, col)));
+        }
+        if let Some(&i) = k1.last().filter(|i| !k2.contains(i)) {
+            let v = px(i);
+            if !cs[i + 1..].iter().any(|c| nt_through(c, hi, v, eps)) {
+                out.push((i, n - 1, v, 0xc4b5fd));
+            }
+        }
+    }
+    out
+}
 /// One 1k status icon: kind 3 = strength 1 coming (dotted star), 1 = strength 1 (gray star), 2 = strength 2 (comet), 5 = strength 5 (galaxy).
 /// `t` = chart time (ET) of the 400R bar that made the swing, the same id the web chart uses, so a cleared icon is cleared on both.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -5629,6 +5780,50 @@ impl App {
         };
         app.reload();
         app
+    }
+
+    /// 1k chart, bottom right: where the forming bar is. Red end = where it closes down (high - 1000), green end = where it closes up (low + 1000), blue = the range so far, white tick = price.
+    /// Then the percent filled and how long it has been open, counting open-market time only (it stands still while the market is shut). Same as the web 1k chart.
+    fn k1_meter(&self, p: &egui::Painter, plot: Rect, pane_h: f32, b: &Candle) {
+        const FULL: f64 = 1000.0;
+        let now = ca_wall(now_ms() / 1000);
+        if ca_open(now) && self.px_seen.6.elapsed() > Duration::from_secs(600) {
+            return; // open, but no price for 10 minutes: nothing to time
+        }
+        let d = ca_open_secs(b.e, now);
+        let time: Vec<(String, u32)> = if d >= 86400 {
+            vec![(format!("{}d", d / 86400), 0xffffff), (format!(" {}h {}m ", d % 86400 / 3600, d % 3600 / 60), 0x00e5ff), (format!("{}s", d % 60), 0xffffff)]
+        } else {
+            vec![(format!("{:02}:{:02}:{:02}", d / 3600, d % 3600 / 60, d % 60), 0x00e5ff)]
+        };
+        let (big, small) = (FontId::monospace(14.0), FontId::monospace(13.0));
+        let used = ((b.h - b.l) / FULL).clamp(0.0, 1.0) as f32;
+        let at = (((b.c - b.l) / FULL) as f32).clamp(0.0, used);
+        let pct = format!("{}%", (used * 100.0).round());
+        let ws: Vec<f32> = time.iter().map(|t| text_w(p, &t.0, &big)).collect();
+        let (w_pct, w_time, bar_w, gap) = (text_w(p, &pct, &small), ws.iter().sum::<f32>(), 90.0f32, 8.0f32);
+        let (rx, by) = (plot.right() - 8.0, plot.bottom() + pane_h - 8.0);
+        let lx = rx - (bar_w + gap + w_pct + gap + 1.0 + gap + w_time);
+        let cy = by - 8.0;
+        p.rect_filled(Rect::from_min_max(Pos2::new(lx - 6.0, by - 19.0), Pos2::new(rx + 4.0, by + 3.0)), 0.0, hexc(0x040d1a, 0.75));
+        p.rect_filled(Rect::from_min_size(Pos2::new(lx, cy - 4.0), Vec2::new(bar_w, 8.0)), 0.0, rgb(0x12233a));
+        // the bar's width covers everywhere price can still go: from high - 1000 to low + 1000
+        let span = 2.0 - used;
+        let x0 = (1.0 - used) / span * bar_w;
+        p.rect_filled(Rect::from_min_size(Pos2::new(lx + x0, cy - 4.0), Vec2::new(used / span * bar_w, 8.0)), 0.0, rgb(0x3b82f6));
+        let mark = |x: f32, c: Color32| p.rect_filled(Rect::from_min_size(Pos2::new(lx + x.clamp(0.0, bar_w - 2.0), cy - 7.0), Vec2::new(2.0, 14.0)), 0.0, c);
+        mark(0.0, rgb(0xff5252));
+        mark(bar_w - 2.0, rgb(0x00e676));
+        mark(x0 + at / span * bar_w - 1.0, Color32::WHITE);
+        let mut x = lx + bar_w + gap;
+        p.text(Pos2::new(x, cy), Align2::LEFT_CENTER, pct, small, rgb(0x00e676));
+        x += w_pct + gap;
+        p.line_segment([Pos2::new(x, by - 15.0), Pos2::new(x, by - 1.0)], Stroke::new(1.0, rgb(0x2a3d57)));
+        x += 1.0 + gap;
+        for (t, w) in time.iter().zip(&ws) {
+            p.text(Pos2::new(x, by), Align2::LEFT_BOTTOM, &t.0, big.clone(), rgb(t.1));
+            x += w;
+        }
     }
 
     fn reload(&self) {
@@ -6378,7 +6573,7 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
-        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R (9 is the web's 1k), F FVG, P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R, 9 1k, F FVG, P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
         self.hk = None;
         if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.hk = ctx.input(|i| {
@@ -6393,6 +6588,7 @@ impl eframe::App for App {
                         egui::Key::Num6 => Some('6'),
                         egui::Key::Num7 => Some('7'),
                         egui::Key::Num8 => Some('8'),
+                        egui::Key::Num9 => Some('9'),
                         egui::Key::I => Some('i'),
                         egui::Key::D => Some('d'),
                         egui::Key::W => Some('w'),
@@ -6560,21 +6756,29 @@ impl eframe::App for App {
                     }
                 }
                 ui.separator();
-                // 400R exists for NQ only: leaving NQ while on it falls back to 5m
-                if self.tf == "400R" && self.sym != "NQ" {
+                // 400R and 1k exist for NQ only: leaving NQ while on one falls back to 5m
+                if matches!(self.tf.as_str(), "400R" | "1k") && self.sym != "NQ" {
                     self.tf = "5m".to_string();
                     changed = true;
                 }
                 for (t, _, _) in TFS.iter() {
-                    if *t == "400R" && self.sym != "NQ" {
+                    if matches!(*t, "400R" | "1k") && self.sym != "NQ" {
                         continue;
                     }
                     if *t == "2m" && !self.intraday && self.tf != "2m" {
                         continue; // 2m only with INTRADAY on (as on the web chart); kept while it is the chart on screen
                     }
-                    let tk = match *t { "5m" => '3', "30m" => '4', "1h" => '5', "4h" => '6', "8h" => '7', "400R" => '8', "D" => 'd', "W" => 'w', _ => ' ' };
+                    let tk = match *t { "5m" => '3', "30m" => '4', "1h" => '5', "4h" => '6', "8h" => '7', "400R" => '8', "1k" => '9', "D" => 'd', "W" => 'w', _ => ' ' };
                     let key = self.hk == Some(tk);
-                    if (ui.selectable_label(self.tf == *t, *t).clicked() || key) && self.tf != *t {
+                    let resp = if *t == "1k" {
+                        // the galaxy mark, as on the web chart's button
+                        let resp = ui.selectable_label(self.tf == *t, "      ").on_hover_text("1k (1000 pt bars)");
+                        vortex(ui.painter(), resp.rect.center(), 9.5);
+                        resp
+                    } else {
+                        ui.selectable_label(self.tf == *t, *t)
+                    };
+                    if (resp.clicked() || key) && self.tf != *t {
                         self.tf = t.to_string();
                         changed = true;
                     }
@@ -6619,7 +6823,7 @@ impl eframe::App for App {
                 if ui.selectable_label(self.show_fvg, "FVG").clicked() || self.hk == Some('f') {
                     self.show_fvg = !self.show_fvg;
                 }
-                if self.tf == "400R" {
+                if matches!(self.tf.as_str(), "400R" | "1k") {
                     let on = self.swing_ext;
                     let ext_txt = egui::RichText::new("EXTEND").strong().color(if on { Color32::from_rgb(26, 18, 0) } else { Color32::from_rgb(150, 165, 195) });
                     let resp = if on {
@@ -6832,8 +7036,8 @@ impl eframe::App for App {
             // ENTRY pane: 2m with INTRADAY on, and only when the feed actually sends volume
             let hid = self.hide_all;
             let entry_on = !hid && self.intraday && self.tf == "2m" && cs.iter().rev().take(200).any(|c| c.v > 0.0);
-            // RSI pane: daily / weekly charts while the FVG button is on, 4h while its RSI button is on; it uses the same bottom pane as ENTRY. HIDE ALL closes both
-            let rsi_on = !hid && (((self.tf == "D" || self.tf == "W") && self.show_fvg) || (self.tf == "4h" && self.rsi4)) && cs.len() > 30;
+            // RSI pane: daily / weekly / 1k charts while the FVG button is on, 4h while its RSI button is on; it uses the same bottom pane as ENTRY. HIDE ALL closes both
+            let rsi_on = !hid && ((matches!(self.tf.as_str(), "D" | "W" | "1k") && self.show_fvg) || (self.tf == "4h" && self.rsi4)) && cs.len() > 30;
             let pane_on = entry_on || rsi_on;
             let mut rsi_map: Option<(f32, f32, f64, f64)> = None; // the RSI pane's scale, for the crosshair tag
             let entry_h = if pane_on { ((full.height() - AXIS_H) * if rsi_on { 0.27 } else { 0.29 }).round() } else { 0.0 };
@@ -6949,6 +7153,12 @@ impl eframe::App for App {
                     });
                 }
             }
+            if self.tf == "1k" && self.sym == "NQ" {
+                // also before the first bar is on screen: these start the loading (the same switches are set further down for the other charts)
+                let mut s = self.shared.lock().unwrap();
+                s.k1_want = true;
+                s.k1_fast = !src_nt;
+            }
             if cs.is_empty() {
                 if stale { return; } // plain background for the instant a switch takes, no old candles and no flashing text
                 let wait_nt = self.tf == "400R" && self.shared.lock().unwrap().src == "NT";
@@ -6961,6 +7171,9 @@ impl eframe::App for App {
                 if tf == "400R" {
                     // the web 400R chart's opening view: the last 60 bars plus 8 free slots on the right
                     return ((plot.width() / 68.0).clamp(3.0, 140.0), 9.0);
+                }
+                if tf == "1k" {
+                    return ((plot.width() / 53.0).clamp(3.0, 140.0), 9.0); // the web 1k chart's opening view: the last 45 bars plus 8 free slots
                 }
                 if intra {
                     let base = match tf { "2m" => 54.0f32, "5m" => 43.0, "30m" => 30.0, "1h" => 32.0, _ => 0.0 }; // exactly the web chart's intraday counts
@@ -7384,7 +7597,9 @@ impl eframe::App for App {
             let anchor = if utc { 0 } else { (24 - align) * 3600 };
             let tf = self.tf.as_str();
             let intraday = self.intraday;
-            let is_range = tf == "400R";
+            let is_1k = tf == "1k";
+            let is_400 = tf == "400R";
+            let is_range = is_400 || is_1k; // both follow price, on futures prices
 
             // ═════════ session lines: YEAR / MONTH / QUARTER / WEEK / ETH ═════════
             let mut marks: Vec<(usize, &str, u32)> = vec![];
@@ -7464,6 +7679,9 @@ impl eframe::App for App {
                         if cs[i].t.div_euclid(86400) != cs[i - 1].t.div_euclid(86400) { add(i, "DAY", 0x6c8ebf, &mut marks); }
                     }
                 }
+            }
+            if is_1k {
+                marks.clear(); // no separator lines on the 1k chart, like the web
             }
             // day groups (trading days; boundary = session anchor)
             let mut dg: Vec<(usize, usize, i64)> = vec![];
@@ -8035,6 +8253,7 @@ impl eframe::App for App {
                 let std_cols = [silver.0, silver.1, silver.2];
                 let alt_cols = [0x8a3ffc, 0xa3e635, 0xff7a59]; // violet close / lime high / coral low
                 match tf {
+                    "1k" => {} // no previous-period levels
                     "W" => {
                         sets.push((Per::Quarter, "PQ", std_cols, 1.0, ["PQC", "PQH", "PQL"], 2 * 86400));
                         if self.show_py {
@@ -8289,7 +8508,30 @@ impl eframe::App for App {
             // ═════════ NQ round numbers ═════════
             // INTRADAY and 400R: every 250, switched by "#". The regular numbers (yellow, orange, dim) are on the other charts, also switched by "#"; in INTRADAY the yellow and orange ones show while "#" hides its own, and the dim ones are always on.
             if self.sym == "NQ" {
-                if (intraday || is_range) && !self.hide_nums {
+                if is_1k {
+                    // every 1,250, price box only; the 2,500s outlined (same as the web 1k chart)
+                    let mut p = (lo / 1250.0).ceil() * 1250.0;
+                    while p < hi && !self.hide_nums {
+                        let m = (p as i64).rem_euclid(1000);
+                        let colr: u32 = if m == 0 { 0xffd24a } else if m == 500 { 0xff9f1a } else { 0x22e5ff };
+                        let y = y_of(p);
+                        if m == 0 {
+                            clip.hline(plot.x_range(), snapc(y), Stroke::new(2.0 * hair, rgb(colr)));
+                        } else {
+                            let (on, gap) = if m == 500 { (10.0, 4.0) } else { (1.0, 3.0) };
+                            dash_h(&clip, plot.left(), plot.right(), snapc(y), on, gap, Stroke::new(hair, rgb(colr)));
+                        }
+                        let ar = Rect::from_min_size(Pos2::new(plot.right() + 2.0, y - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
+                        if (p as i64) % 2500 == 0 {
+                            painter.rect_filled(ar, 2.0, bg);
+                            painter.rect_stroke(ar, 2.0, Stroke::new(hair.max(1.0), rgb(colr)), egui::StrokeKind::Inside);
+                            painter.text(ar.center(), Align2::CENTER_CENTER, fmt_price(p, step), FontId::monospace(11.0), rgb(colr));
+                        } else {
+                            pill(&painter, ar, rgb(colr), &fmt_price(p, step), rgb(0x040d1a), FontId::monospace(11.0));
+                        }
+                        p += 1250.0;
+                    }
+                } else if (intraday || is_range) && !self.hide_nums {
                     let mut p = (lo / 250.0).ceil() * 250.0;
                     while p < hi {
                         let m = (p as i64).rem_euclid(1000);
@@ -8398,17 +8640,25 @@ impl eframe::App for App {
 
             // ═════════ 400R swings: big = solid lines (NinjaTrader Swing, strength 5), drawn behind the candles ═════════
             let swing_tk = tick_size(&self.sym) * 0.5;
-            let (small_h, small_l) = if is_range {
+            let (small_h, small_l) = if is_400 {
                 let (_, _, ph, pl) = nt_swing(&cs, SMALL_SWING, swing_tk);
                 (ph, pl)
             } else {
                 (vec![], vec![])
             };
             // 250 pt swings (NQ only): comets always; with EXTEND on their lines stay bright and the ordinary ones fade
-            let nq_250 = is_range && self.sym == "NQ";
+            let nq_250 = is_400 && self.sym == "NQ";
             let (stars_250, poss_250, kinds_250) = if nq_250 { nt_250(&cs, swing_tk) } else { (vec![], vec![], vec![]) };
             let mut ends_250: Vec<(f32, Color32, bool)> = vec![]; // running confirmed 250 lines: (y, colour, strength 5) for the planet rings
-            if is_range {
+            if is_1k {
+                for (a, b, v, col) in k1_swing_lines(&cs, self.swing_ext, swing_tk) {
+                    let (y, x0, x1) = (y_of(v), x_of(a as f32), x_of(b as f32));
+                    if y >= plot.top() && y <= plot.bottom() && x1 >= plot.left() && x0 <= plot.right() {
+                        clip.hline(x0.max(plot.left())..=x1.min(plot.right()), snapc(y), Stroke::new(2.0, rgb(col)));
+                    }
+                }
+            }
+            if is_400 {
                 let (hp, lp, ph, pl) = nt_swing(&cs, BIG_SWING, swing_tk);
                 let (red, grn) = (rgb(0xff4444), UP_FILL);
                 let mut segs: Vec<(usize, usize, f64, bool)> = vec![]; // (from bar, to bar, price, is high)
@@ -8468,7 +8718,7 @@ impl eframe::App for App {
             }
             // swing dashes. Nova (2-4 bars behind) = light, one circle; Supernova (5+) = dark, two circles; thin dotted while forming (Nebula), dashed once formed.
             // Pressure (1 bar behind, formed only) = thick stub on the wick tip, then a dash-dot line.
-            if is_range {
+            if is_400 {
                 let strong = nt_early(&cs, swing_tk, 5);
                 let weak = nt_early(&cs, swing_tk, 2);
                 let temp = nt_temp(&cs, swing_tk);
@@ -8596,7 +8846,19 @@ impl eframe::App for App {
             }
 
             // small swings (strength 2): a star past the wick. Ringed = 5+ bars behind and still holding; glow = it became a Horizon (strength 5)
-            if is_range {
+            if is_1k {
+                // strength 5: the galaxy above the high / below the low, once 5 bars have closed after it
+                let (_, _, ph, pl) = nt_swing(&cs, BIG_SWING, swing_tk);
+                for (list, is_high) in [(&ph, true), (&pl, false)] {
+                    for &i in list.iter() {
+                        let p = Pos2::new(x_of(i as f32), if is_high { y_of(cs[i].h) - 13.5 } else { y_of(cs[i].l) + 13.5 });
+                        if plot.expand(14.0).contains(p) {
+                            vortex(&clip, p, 11.0);
+                        }
+                    }
+                }
+            }
+            if is_400 {
                 let (_, _, big_h, big_l) = nt_swing(&cs, BIG_SWING, swing_tk);
                 for (list, big, is_high, col, dy) in [(&small_h, &big_h, true, 0xff2a2au32, -11.0f32), (&small_l, &big_l, false, 0x1fe05a, 11.0)] {
                     for &i in list {
@@ -8655,7 +8917,11 @@ impl eframe::App for App {
             let ma_set = self.sym == "NQ" && !is_range && (intraday || (self.show_ma && INTRA_TFS.contains(&tf)));
             // 1kH / 1kM / 1kL on NQ's timeframe charts: INTRADAY and the MA button on 2m - 1h, the VWAP button on 8h / D, the FVG button on W, the RSI button on 4h
             let k1_tf = self.sym == "NQ" && !is_range && (ma_set || ((tf == "D" || tf == "8h") && self.show_vwap_d) || (tf == "W" && self.show_fvg) || (tf == "4h" && self.rsi4));
-            self.shared.lock().unwrap().k1_want = ma_set || k1_tf || (is_range && self.sym == "NQ");
+            {
+                let mut s = self.shared.lock().unwrap();
+                s.k1_want = ma_set || k1_tf || (is_range && self.sym == "NQ");
+                s.k1_fast = is_1k && !src_nt;
+            }
             // ═════════ 5m EMA 20 / 50 (NQ, intraday mode; the MA button on the 5m chart) ═════════
             if ma_set && (intraday || tf == "5m") && m5.len() > 50 {
                 for (len, tag, col, tcol, dashed) in [(20usize, "5m 20", 0x1d4ed8u32, 0x3b6fe0u32, false), (50, "5m 50", 0xce4b05, 0xee6a1f, true)] {
@@ -8779,21 +9045,34 @@ impl eframe::App for App {
             if (ma_set || (is_range && self.sym == "NQ")) && !cs.is_empty() {
                 let k1 = {
                     let s = self.shared.lock().unwrap();
-                    if is_range { s.k1f.map(|f| f.at(cs[cs.len() - 1].c)).or(s.k1e) } else { s.k1e }
+                    if is_1k { Some((k1_ema(&cs, 13.0), k1_ema(&cs, 50.0))).map(|(a, b)| (a[n - 1], b[n - 1])).map(|(a, b)| ((a * 4.0).round() / 4.0, (b * 4.0).round() / 4.0)) } else if is_range { s.k1f.map(|f| f.at(cs[cs.len() - 1].c)).or(s.k1e) } else { s.k1e }
                 };
                 let shift: Option<f64> = if src_nt || is_range { Some(0.0) } else { self.rays.bas.get(&self.sym).map(|o| o.0) };
                 if let (Some((a, b)), Some(g)) = (k1, shift) {
                     let lx = x_of((cs.len() - 1) as f32).max(plot.left());
                     let lav = rgb(0xc4b5fd);
-                    let mut sp: Vec<(f64, u32, u32, Color32)> = vec![(a + g, 0xffffff, 0xc4b5fd, Color32::BLACK), (b + g, 0x7e22ce, 0x7e22ce, Color32::WHITE)];
+                    let mut sp: Vec<(f64, u32, u32, Color32)> = vec![(a + g, 0xffffff, if is_1k { 0xffffff } else { 0xc4b5fd }, Color32::BLACK), (b + g, 0x7e22ce, 0x7e22ce, Color32::WHITE)];
                     sp.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
-                    let y_max = plot.bottom() - if is_range { 35.0 } else { 9.0 }; // 400R: above the bar timer strip, like the web
+                    let y_max = plot.bottom() - if is_range && !(is_1k && pane_on) { 35.0 } else { 9.0 }; // 400R: above the bar timer strip, like the web
                     let mut ys: Vec<f32> = sp.iter().map(|x| y_of(x.0).clamp(plot.top() + 9.0, y_max)).collect();
                     if ys.len() == 2 && ys[0] - ys[1] < 19.0 {
                         if ys[1] + 19.0 <= y_max {
                             ys[0] = ys[1] + 19.0;
                         } else {
                             ys[1] = ys[0] - 19.0;
+                        }
+                    }
+                    if is_1k {
+                        // the 1k scale is so tight that these often land on the live price tag (24 high): step to their own side of it, the lower EMA first
+                        let ly = y_of(cs[n - 1].c).clamp(plot.top() + 12.0, plot.bottom() - 12.0);
+                        for q in 0..ys.len() {
+                            let up = sp[q].0 >= cs[n - 1].c;
+                            if (ys[q] - ly).abs() < 21.5 {
+                                ys[q] = if up { ly - 21.5 } else { ly + 21.5 };
+                            }
+                        }
+                        if ys.len() == 2 && ys[0] - ys[1] < 19.0 {
+                            if sp[0].0 >= cs[n - 1].c { ys[1] = ys[0] - 19.0 } else { ys[0] = ys[1] + 19.0 } // both above: the upper one goes up, both below: the lower one goes down
                         }
                     }
                     for (q, (price, boxc, linec, txtc)) in sp.iter().enumerate() {
@@ -8803,6 +9082,9 @@ impl eframe::App for App {
                         }
                         let r = Rect::from_min_size(Pos2::new(plot.right() + 2.0, ys[q] - 9.0), Vec2::new(AXIS_W - 4.0, 18.0));
                         pill(&painter, r, rgb(*boxc), &fmt_price(*price, step), *txtc, FontId::monospace(11.0));
+                        if is_1k {
+                            continue; // its own chart: no "1k" tag
+                        }
                         let tr = Rect::from_min_size(Pos2::new(plot.right() - 36.0, ys[q] - 8.5), Vec2::new(34.0, 17.0));
                         painter.rect_filled(tr, 0.0, hexc(0x040d1a, 1.0));
                         painter.rect_stroke(tr, 0.0, Stroke::new(1.0, lav), egui::StrokeKind::Inside);
@@ -9104,7 +9386,7 @@ impl eframe::App for App {
             }
 
             // ═════════ 400R: the 1k status icons are worked out here (shown in the toolbar next frame), only redone when a bar is added or the forming bar moves ═════════
-            if is_range && n > 1 {
+            if is_400 && n > 1 {
                 let key = (n, cs[0].t, cs[n - 1].t, cs[n - 1].h.to_bits(), cs[n - 1].l.to_bits(), cs[n - 1].c.to_bits());
                 if self.k1_ic_memo.as_ref().map_or(true, |m| m.0 != key) {
                     self.k1_ic_memo = Some((key, k1_icons(&cs)));
@@ -9120,7 +9402,7 @@ impl eframe::App for App {
                     k1_lines = Some((h, l, cs.partition_point(|c| c.e <= e).saturating_sub(1), g));
                 }
             }
-            if is_range && self.k1_lv && n > 1 {
+            if is_400 && self.k1_lv && n > 1 {
                 let key = (n, cs[0].t, cs[n - 1].t, cs[n - 1].h.to_bits(), cs[n - 1].l.to_bits(), cs[n - 1].c.to_bits());
                 if self.k1_memo.as_ref().map_or(true, |m| m.0 != key) {
                     self.k1_memo = Some((key, k1_levels(&cs)));
@@ -9161,7 +9443,17 @@ impl eframe::App for App {
             }
 
             // ═════════ range chart: 28 / 50 EMA of the bar closes (28 orange, 50 green; the 14 is only used for the T / M / B trend) ═════════
-            if is_range {
+            if is_1k {
+                // 13 white, 50 purple, drawn from the first bar
+                for (len, col) in [(13.0, 0xffffffu32), (50.0, 0x7e22ce)] {
+                    let em = k1_ema(&cs, len);
+                    let line: Vec<Pos2> = (first_vis.saturating_sub(1)..=(last_vis + 1).min(n - 1)).map(|i| Pos2::new(x_of(i as f32), y_of(em[i]))).collect();
+                    if line.len() >= 2 {
+                        clip.add(egui::Shape::line(line, Stroke::new(2.0, rgb(col))));
+                    }
+                }
+            }
+            if is_400 {
                 let closes: Vec<f64> = cs.iter().map(|c| c.c).collect();
                 for (len, col) in [(EMA_MID, 0xffb020u32), (EMA_SLOW, 0x00ff55)] {
                     let em = ema_of(&closes, len);
@@ -9284,7 +9576,11 @@ impl eframe::App for App {
             };
             let (clip, painter) = (clip_on.clone(), painter_on.clone()); // stays with HIDE ALL: timer, last price, YEST badge
             // ═════════ 400R: how long the forming bar has been open (hh:mm:ss), bottom right ═════════
-            if is_range && !mkt_closed && !cs.is_empty() {
+            if is_1k {
+                self.k1_meter(&painter, plot, entry_h, &cs[n - 1]);
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
+            if is_400 && !mkt_closed && !cs.is_empty() {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                 let d = (now - cs[cs.len() - 1].t).max(0);
                 let txt = format!("{:02}:{:02}:{:02}", d / 3600, (d % 3600) / 60, d % 60);
@@ -9466,7 +9762,7 @@ impl eframe::App for App {
                     }
                     // time bars are stamped with their OPEN time, range bars with the time they CLOSED: the bar holding time t is the last one opened by t / the first one closing at or after t
                     let ib = if self.tf == "400R" { cs.partition_point(|c| c.t < r.t) } else { cs.partition_point(|c| c.t <= r.t).saturating_sub(1) };
-                    let x_start = if r.ext || (!is_range && cs.partition_point(|c| c.t <= r.t) == 0) { plot.left() } else { x_of(ib.min(cs.len() - 1) as f32) };
+                    let x_start = if r.ext || (!is_400 && cs.partition_point(|c| c.t <= r.t) == 0) { plot.left() } else { x_of(ib.min(cs.len() - 1) as f32) };
                     if x_start > plot.right() {
                         continue;
                     }
@@ -10297,7 +10593,7 @@ impl eframe::App for App {
                 if hovering && !self.xh_off {
                     if let Some(pos) = resp.hover_pos() {
                         let l = (ri - (plot.right() - pos.x) / sp) as f64;
-                        let tm = if self.tf != "400R" {
+                        let tm = if !is_range {
                             l_to_t(l) as i64
                         } else if l > (n - 1) as f64 + 0.5 {
                             SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) // right of the newest range bar is "now", not 5 minutes a slot
@@ -10305,7 +10601,7 @@ impl eframe::App for App {
                             cs[l.round().max(0.0) as usize].t // the candle under the pointer
                         };
                         let price = if pos.y <= plot.bottom() { p_of(pos.y).to_string() } else { "null".into() }; // the ENTRY pane has no price
-                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"xh\",\"time\":{},\"price\":{},\"rng\":{}}}", self.link_id, g, tm, price, self.tf == "400R"));
+                        let _ = self.link_tx.send(format!("{{\"id\":\"{}\",\"g\":{},\"t\":\"xh\",\"time\":{},\"price\":{},\"rng\":{}}}", self.link_id, g, tm, price, is_range));
                         self.link_xh = None;
                         self.link_xh_sent = true;
                     }
@@ -10317,7 +10613,7 @@ impl eframe::App for App {
             if !hovering && !self.xh_off {
                 if let Some((tm, pr, _)) = self.link_xh {
                     let mut l = t_to_l(tm as f64);
-                    if self.link_xh_rng != (self.tf == "400R") {
+                    if is_1k || self.link_xh_rng != is_range {
                         l = l.floor().min((n - 1) as f64); // 400R <-> timeframe: sit on the candle that was trading then (the newest one covers everything up to now)
                     }
                     let x = snapc(x_of(l as f32));
@@ -10362,7 +10658,7 @@ impl eframe::App for App {
                         painter.text(r.center(), Align2::CENTER_CENTER, format!("{:.2}", v), FontId::monospace(13.0), wh);
                     }
                     let d = et(c.t);
-                    let tl = if secs >= 86400 { d.format("%a %d %b %Y").to_string() } else { d.format("%a %d %b %Y  %H:%M").to_string() };
+                    let tl = if secs >= 86400 && !is_1k { d.format("%a %d %b %Y").to_string() } else { d.format("%a %d %b %Y  %H:%M").to_string() };
                     let tw = 150.0;
                     let r = Rect::from_min_size(Pos2::new((pos.x - tw / 2.0).clamp(plot.left(), plot.right() - tw), plot.bottom() + entry_h + 3.0), Vec2::new(tw, 20.0));
                     tag_box(&painter, r, tagc);
@@ -10382,7 +10678,7 @@ impl eframe::App for App {
             painter.text(
                 Pos2::new(plot.left() + 10.0, plot.top() + 28.0),
                 Align2::LEFT_TOP,
-                if is_range { let nrc = self.shared.lock().unwrap().nt_r.get(&self.sym).map_or(0, |v| v.len()); if nrc >= 2 { format!("{} · {}-tick range ({} pts)", self.sym, RANGE_TICKS, RANGE_TICKS * tick_size(&self.sym)) } else { format!("{} · {}-tick range ({} pts){}", self.sym, RANGE_TICKS, RANGE_TICKS * tick_size(&self.sym), if self.shared.lock().unwrap().src == "NT" { " · waiting for NinjaTrader 400R bars" } else { "" }) } } else { format!("{} · {}", self.sym, self.tf) },
+                if is_1k { format!("{} · 1k (1000 pts)", self.sym) } else if is_range { let nrc = self.shared.lock().unwrap().nt_r.get(&self.sym).map_or(0, |v| v.len()); if nrc >= 2 { format!("{} · {}-tick range ({} pts)", self.sym, RANGE_TICKS, RANGE_TICKS * tick_size(&self.sym)) } else { format!("{} · {}-tick range ({} pts){}", self.sym, RANGE_TICKS, RANGE_TICKS * tick_size(&self.sym), if self.shared.lock().unwrap().src == "NT" { " · waiting for NinjaTrader 400R bars" } else { "" }) } } else { format!("{} · {}", self.sym, self.tf) },
                 FontId::proportional(13.0),
                 Color32::from_rgb(120, 140, 175),
             );
@@ -10597,7 +10893,7 @@ fn main() -> eframe::Result {
     let sym = if SYMS.iter().any(|s| s.0 == sym) { sym } else { "NQ".to_string() };
     let note = if asked != sym { format!("{asked} isn't in the GPU chart yet - showing {sym}") } else { String::new() };
     let tf = canon_tf(&get("--tf").unwrap_or_else(|| "5m".into()));
-    let tf = if tf == "400R" && sym != "NQ" { "5m".to_string() } else { tf }; // 400R is NQ only
+    let tf = if (tf == "400R" || tf == "1k") && sym != "NQ" { "5m".to_string() } else { tf }; // 400R and 1k are NQ only
     let tok = std::env::var("EDGE_OANDA_TOKEN").unwrap_or_default();
     let base = std::env::var("EDGE_OANDA_BASE").unwrap_or_else(|_| "https://api-fxpractice.oanda.com".into());
     // --pos x,y and --size w,h (logical points) place the window beside the EDGE window; both optional
