@@ -15779,6 +15779,7 @@ function chartTab(){
           if(_repaint) _repaint();
         }).catch(function(e){window._dbg&&_dbg(e);});
       }
+      function rollTags(){return window._edgeHide.on?[]:chartDiv._rollTags||[];} // HIDE ALL: the ROLL / EXPIRES tags are off screen, so they leave no gap
       function qDraw(ctx,paneW,rows,btnR,btnT,btnB){
         var n=candles.length;if(!n) return;
         var sg=n+"|"+candles[0].time+"|"+candles[n-1].time;
@@ -15788,7 +15789,7 @@ function chartTab(){
         }
         var ts=chart.timeScale(),bs=ts.options().barSpacing,nowQ=qNowKey(),lastQ=qSpans[qSpans.length-1].k;
         if(btnR) for(var uk=0;uk<16;uk++) if(2+uk*12<btnB+2&&14+uk*12>btnT-8) (rows[uk]=rows[uk]||[]).push([0,btnR]); // never behind the buttons: drops below them
-        (chartDiv._rollTags||[]).forEach(function(b){for(var rk=0;rk<3;rk++) (rows[rk]=rows[rk]||[]).push(b);}); // nor behind the ROLL / EXPIRES tags
+        rollTags().forEach(function(b){for(var rk=0;rk<3;rk++) (rows[rk]=rows[rk]||[]).push(b);}); // nor behind the ROLL / EXPIRES tags
         ctx.save();
         ctx.font="bold 22px Arial,Helvetica,sans-serif";ctx.textBaseline="top";ctx.textAlign="left";ctx.lineJoin="round";ctx.globalAlpha=1;
         qSpans.forEach(function(q){
@@ -15871,6 +15872,7 @@ function chartTab(){
                     if(sigLabels.length||yestBadge||qNum) (function(){
                       var cr=chartDiv.getBoundingClientRect();
                       chartDiv.querySelectorAll("button").forEach(function(b){
+                        if(window._edgeHide.on&&b.closest("[data-hd],.or-btn")) return; // HIDE ALL: invisible buttons still have a size, they must not push the labels down
                         var r=b.getBoundingClientRect(),t=r.top-cr.top;
                         if(!r.width||t<4||t>14||r.left-cr.left>cr.width/2) return;
                         if(!btnR||t<btnT) btnT=t;
@@ -15879,7 +15881,7 @@ function chartTab(){
                     })();
                     if(yestBadge){ // reserve the top-left corner for the badge so session labels step around it
                       ctx.font="bold 13px 'Courier New',monospace";badgeW=Math.ceil(ctx.measureText(yestBadge.text).width)+14;
-                      var nrw=paneW<600;badgeX=nrw?8:Math.round((paneW-badgeW)/2);badgeY=nrw?Math.max(34,Math.ceil(btnB)+4):2; // desktop: top-centre; phone: under the button row, toward the left
+                      var nrw=paneW<600;badgeX=nrw?8:Math.round((paneW-badgeW)/2);badgeY=nrw&&!(window._edgeHide.on&&!btnB)?Math.max(34,Math.ceil(btnB)+4):2; // desktop: top-centre; phone: under the button row, toward the left (at the top while HIDE ALL hides that row)
                       for(var bk=0;bk<16;bk++) if(2+bk*12<badgeY+21&&14+bk*12>badgeY) rows[bk]=[[badgeX,badgeX+badgeW]];
                       ctx.font="9px 'Courier New',monospace";
                     }
@@ -15901,7 +15903,7 @@ function chartTab(){
                         pick={txt:m.label.charAt(0),l0:fl?x-11:x+4,l1:fl?x-4:x+11};
                       }
                       var n=0;
-                      if(v.next&&(chartDiv._rollTags||[]).some(function(b){return pick.l0<b[1]+3&&pick.l1>b[0]-3;})) n=3; // a next line's label is not hidden by a ROLL / EXPIRES tag
+                      if(v.next&&rollTags().some(function(b){return pick.l0<b[1]+3&&pick.l1>b[0]-3;})) n=3; // a next line's label is not hidden by a ROLL / EXPIRES tag
                       while(rows[n]&&rows[n].some(function(sp){return pick.l0<sp[1]+3&&pick.l1>sp[0]-3;})) n++;
                       (rows[n]=rows[n]||[]).push([pick.l0,pick.l1]);
                       ctx.fillStyle=v.col;ctx.globalAlpha=v.next?0.7:1;
@@ -15912,7 +15914,7 @@ function chartTab(){
                     // FRD / FGD / INSIDE: plain text at the top of the day (no tint). Line 1 = the day type, line 2 = why / extra tag.
                     // Placed with the same row packing as the session labels so nothing overlaps (WEEK / MONTH labels win the first row).
                     if(sigLabels.length){
-                      (chartDiv._rollTags||[]).forEach(function(b){for(var rk=0;rk<3;rk++) (rows[rk]=rows[rk]||[]).push(b);}); // never behind the ROLL / EXPIRES tags: those labels drop below them
+                      rollTags().forEach(function(b){for(var rk=0;rk<3;rk++) (rows[rk]=rows[rk]||[]).push(b);}); // never behind the ROLL / EXPIRES tags: those labels drop below them
                       if(btnR) for(var uk=0;uk<16;uk++) if(2+uk*12<btnB+2&&14+uk*12>btnT-8) (rows[uk]=rows[uk]||[]).push([0,btnR]); // never behind the buttons: those labels drop below them
                       var sts=chart.timeScale(),sbs=sts.options().barSpacing;
                       sigLabels.forEach(function(s){
