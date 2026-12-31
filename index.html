@@ -14495,7 +14495,7 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
     g.fillStyle="#4d94ff";
     k=p[p.length-1];if(k<=i1&&X[k]+30<pw){g.font="bold 9px 'Courier New',monospace";g.textAlign="left";g.textBaseline="middle";g.fillText("15m",X[k]+6,Y(d.ln[k]));}
   })();
-  // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull cyan). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
+  // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull orange). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
   // The label stays straight above (Bear) or below (Bull) its candle, clear of the line, the dots and the other labels where there is room.
   var sw=edgeEntrySwings(cs,d,Date.now()/1000).filter(function(s){return s.i>=i0&&s.p<=i1&&X[s.p]!=null&&X[s.i]!=null;}),put=[],near=Math.ceil(30/Math.max(0.5,Math.abs((X[i1]-X[i0])/((i1-i0)||1))))+1;
   function lineHit(c,x0,x1,y0,y1){ // how many pieces of the yellow line near candle c run through this box
@@ -14522,7 +14522,7 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
     var bear=s.k==="bear",q=put[j],sy=Y(d.ln[s.i]),col=bear?"#ff3b3b":"#00c853";
     g.fillStyle=col;g.fillRect(q.x-0.5,Math.min(sy,q.y),1,Math.abs(q.y-sy));g.fillRect(q.x-q.w/2,q.y-7,q.w,14);
     g.beginPath();g.arc(q.x,sy,3.5,0,7);g.fillStyle="#040d1a";g.fill();g.strokeStyle=col;g.lineWidth=1.6;g.stroke();
-    g.fillStyle=bear?"#ff2bd6":"#00e5ff";g.beginPath();g.arc(X[s.p],Y(d.ln[s.p]),4,0,7);g.fill();
+    g.fillStyle=bear?"#ff2bd6":"#ff9f1a";g.beginPath();g.arc(X[s.p],Y(d.ln[s.p]),4,0,7);g.fill();
     g.fillStyle="#ffffff";g.fillText((bear?"Bear":"Bull")+(s.z?" 0":""),q.x,q.y);
   });
   // DIV bars along the top (see edgeEntryDivs): same pink / cyan as the dots. Cyan drops to a second row where both are on

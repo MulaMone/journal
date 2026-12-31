@@ -516,7 +516,7 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
             }
         }
     }
-    // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull cyan). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
+    // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull orange). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
     // The label stays straight above (Bear) or below (Bull) its candle, clear of the line, the dots and the other labels where there is room.
     let ly = |i: usize| all[i].ln.map(|v| y(v)).unwrap_or(r.center().y);
     let sw: Vec<(usize, usize, bool, bool)> = entry_swings(cs, &all, now_ms() / 1000).into_iter().filter(|s| s.1 >= i0 && s.0 <= i1).collect();
@@ -559,7 +559,7 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         let lb = Rect::from_center_size(Pos2::new(x, by), Vec2::new(lw, 14.0));
         clip.rect_filled(lb, 3.0, col);
         clip.circle(Pos2::new(x, sy), 3.5, BG, Stroke::new(1.6_f32, col));
-        clip.circle_filled(Pos2::new(x_of(p), ly(p)), 4.0, rgb(if bear { 0xff2bd6 } else { 0x00e5ff }));
+        clip.circle_filled(Pos2::new(x_of(p), ly(p)), 4.0, rgb(if bear { 0xff2bd6 } else { 0xff9f1a }));
         clip.text(lb.center(), Align2::CENTER_CENTER, match (bear, zero) { (true, false) => "Bear", (false, false) => "Bull", (true, true) => "Bear 0", _ => "Bull 0" }, FontId::monospace(10.0), Color32::WHITE);
     }
     { // DIV bars along the top (see entry_divs): same pink / cyan as the dots. Cyan drops to a second row where both are on
