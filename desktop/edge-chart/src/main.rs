@@ -473,7 +473,7 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         let Some(up) = up_at(i) else { i += 1; continue };
         let x0 = snap(x_of(i - 1));
         while i <= i1 && up_at(i) == Some(up) { i += 1; }
-        clip.rect_filled(Rect::from_min_max(Pos2::new(x0, zy), Pos2::new(snap(x_of(i - 1)), zy + zh)), 0.0, if up { teal } else { red });
+        clip.rect_filled(Rect::from_min_max(Pos2::new(x0, zy), Pos2::new(snap(x_of(i - 1)), zy + zh)), 0.0, if up { rgb(0x00e676) } else { red });
     }
     for (w, a) in [(13.0, 11u8), (9.5, 15), (6.5, 22), (4.0, 34)] { // soft glow around the main line
         clip.add(egui::Shape::line(series(&|p| p.ln), Stroke::new(w, Color32::from_rgba_unmultiplied(0xd4, 0xff, 0x00, a))));
@@ -494,6 +494,27 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
             i += 1;
         }
         clip.add(egui::Shape::line(run, Stroke::new(2.0, if up { teal } else { red })));
+    }
+    { // 15m line (see entry_15m): blue dashed, a white dot where it turned, under the marks
+        let p: Vec<usize> = entry_15m(cs, now_ms() / 1000).into_iter().filter(|&i| all[i].ln.is_some()).collect();
+        let a = p.iter().rposition(|&i| i <= i0).unwrap_or(0);
+        let b = p.iter().position(|&i| i >= i1).unwrap_or(p.len().saturating_sub(1));
+        if !p.is_empty() && a <= b {
+            let col = rgb(0x4d94ff);
+            let v: Vec<Pos2> = p[a..=b].iter().map(|&i| Pos2::new(x_of(i), y(all[i].ln.unwrap_or(0.0)))).collect();
+            for s in v.windows(2) {
+                clip.extend(egui::Shape::dashed_line(s, Stroke::new(2.0, col), 10.0, 3.0)); // each piece starts its own dashes, so they don't crawl on scroll
+            }
+            for i in entry_15m_turns(&p, |i| all[i].ln.unwrap_or(0.0)) {
+                if i >= i0 && i <= i1 {
+                    clip.circle(Pos2::new(x_of(i), y(all[i].ln.unwrap_or(0.0))), 4.5, Color32::WHITE, Stroke::new(2.0, col));
+                }
+            }
+            let k = p[p.len() - 1];
+            if k <= i1 && x_of(k) + 30.0 < r.right() {
+                clip.text(Pos2::new(x_of(k) + 6.0, y(all[k].ln.unwrap_or(0.0))), Align2::LEFT_CENTER, "15m", FontId::monospace(9.0), col);
+            }
+        }
     }
     // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull cyan). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
     // The label stays straight above (Bear) or below (Bull) its candle, clear of the line, the dots and the other labels where there is room.
@@ -626,6 +647,39 @@ fn entry_divs(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<u8> {
         }
     }
     on
+}
+
+/// 15m line (blue dashed; white dot = the 15m turned): the 2m ENTRY read once per 15m candle, the way the TradingView 15m pane shows it. It is NOT ENTRY worked out from 15m candles (that one is about 10 times bigger and far slower).
+/// Each point = the last 2m candle that has fully closed by the 15m close (:12, :28, :42, :58). A point locks when its 15m candle closes; until then the last point follows the newest 2m candle.
+/// Checked against the TradingView 15m pane on Dec 31 2026: 5 points of 5 within 2K. Not an edge by itself over 21 months: all its marks 49.9%, rejects off zero 50.4%, off a band 49.2%, turns 49.6%.
+/// Returns the candle indexes of the points. Keep in step with edgeEntry15 on the web.
+fn entry_15m(cs: &[Candle], now_s: i64) -> Vec<usize> {
+    let mut out: Vec<usize> = vec![];
+    let mut last = i64::MIN;
+    for (i, c) in cs.iter().enumerate() {
+        let b = c.t.div_euclid(900);
+        if c.t + 120 > (b + 1) * 900 {
+            continue; // still open at the 15m close: it belongs to the next point
+        }
+        if b == last {
+            *out.last_mut().unwrap() = i;
+        } else {
+            out.push(i);
+            last = b;
+        }
+    }
+    if !out.is_empty() && now_s < (last + 1) * 900 {
+        out.pop(); // this 15m candle is still open
+    }
+    if !cs.is_empty() && out.last() != Some(&(cs.len() - 1)) {
+        out.push(cs.len() - 1);
+    }
+    out
+}
+
+/// Where the 15m line turned: the points whose next point went the other way. Only closed 15m candles count (the last point is still live), so a dot comes one 15m candle after the turn and never moves or goes away. Keep in step with edgeEntry15Turns on the web.
+fn entry_15m_turns(p: &[usize], ln: impl Fn(usize) -> f64) -> Vec<usize> {
+    (1..p.len().saturating_sub(2)).filter(|&k| (ln(p[k]) - ln(p[k - 1])) * (ln(p[k + 1]) - ln(p[k])) < 0.0).map(|k| p[k]).collect()
 }
 
 /// ENTRY tint: the bands are tight (0.6 or less of their last 30 candles) while the line and its average hold one side of zero for 5 candles.
