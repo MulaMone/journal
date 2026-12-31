@@ -14314,6 +14314,20 @@ function edgeEntryCalc(cs,vol){
   }
   return {ln:ln,ma:ma,up:up,dn:dn};
 }
+// Divergences between price and the ENTRY line, same rules as rsiDiv but quicker: a turn counts after 1 closed candle (5 on its left), previous turn 5 to 60 candles back.
+// The candle still forming never counts, so a mark does not come and go. Keep in step with entry_div in main.rs.
+function edgeEntryDiv(cs,r,nowS){
+  var L=5,out=[],n=cs.length,i,j,lo,hi,pl=-1,ph=-1;
+  while(n&&cs[n-1].u+120>nowS) n--;
+  for(i=L;i<n-1;i++){
+    if(r[i]==null) continue;
+    lo=true;hi=true;
+    for(j=i-L;j<=i+1;j++){if(r[j]==null){lo=false;hi=false;break;}if(r[j]<r[i]) lo=false;if(r[j]>r[i]) hi=false;}
+    if(lo){if(pl>=0&&i-pl>=5&&i-pl<=60&&r[i]>r[pl]&&cs[i].low<cs[pl].low) out.push({k:"bull",a:pl,b:i});pl=i;}
+    if(hi){if(ph>=0&&i-ph>=5&&i-ph<=60&&r[i]<r[ph]&&cs[i].high>cs[ph].high) out.push({k:"bear",a:ph,b:i});ph=i;}
+  }
+  return out;
+}
 function edgeEntryPaint(cv,chart,cs,vol,xh){
   var W=cv.clientWidth,H=cv.clientHeight,ts=chart.timeScale(),pw=ts.width(),dpr=window.devicePixelRatio||1;
   if(!W||!H) return;
@@ -14371,6 +14385,14 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
   var zy=Math.round(Y(0)*dpr)/dpr,zh=Math.round(1.2*dpr)/dpr;for(i=i0+1;i<=i1;i++) if(d.ln[i]!=null&&X[i]!=null&&X[i-1]!=null){g.fillStyle=d.ln[i]>=0?"#26a69a":"#ef5350";var xa=Math.round(X[i-1]*dpr)/dpr,xb=Math.round(X[i]*dpr)/dpr;g.fillRect(xa,zy,xb-xa,zh);}
   g.shadowColor="rgba(212,255,0,0.75)";g.shadowBlur=9*dpr;path(d.ln,"#d4ff00",2);g.shadowBlur=0; // soft glow (blur is in device pixels)
   runs(d.ma,function(i){return d.ln[i]>=d.ma[i]?"#26a69a":"#ef5350";},2);
+  // Bull / Bear divergence marks, same look as the RSI ones: a line joining the two turns and a label on the later one
+  edgeEntryDiv(cs,d.ln,Date.now()/1000).forEach(function(s){
+    if(s.b<i0||s.a>i1||X[s.a]==null||X[s.b]==null) return;
+    var bear=s.k==="bear",col=bear?"#ff3b3b":"#00c853",xb=X[s.b],yb=Y(d.ln[s.b]),ly=bear?Math.max(10,yb-14):Math.min(H-10,yb+14);
+    g.setLineDash([]);g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.moveTo(X[s.a],Y(d.ln[s.a]));g.lineTo(xb,yb);g.stroke();
+    g.font="bold 10px 'Courier New',monospace";g.textAlign="center";g.textBaseline="middle";
+    g.fillStyle=col;g.fillRect(xb-17,ly-7,34,14);g.fillStyle="#ffffff";g.fillText(bear?"Bear":"Bull",xb,ly);
+  });
   g.restore();
   cross();
 }
