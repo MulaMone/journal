@@ -432,6 +432,24 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
     }
     let series = |f: &dyn Fn(EntryPt) -> Option<f64>| -> Vec<Pos2> { (i0..=i1).filter_map(|i| f(at(i)).map(|v| Pos2::new(x_of(i), y(v)))).collect() };
     let (teal, red) = (Color32::from_rgb(0x26, 0xa6, 0x9a), Color32::from_rgb(0xef, 0x53, 0x50));
+    let all = entry_calc(cs); // from all loaded candles, so scrolling never changes the tint or the marks
+    { // tint: red under zero / green over zero while the bands are tight there (see entry_side)
+        let (bw, y0, now_s) = (if i1 > i0 { (x_of(i1) - x_of(i0)) / (i1 - i0) as f32 } else { 6.0 }, y(0.0).clamp(r.top(), r.bottom()), now_ms() / 1000);
+        let (mut run, mut rx) = (0i32, 0.0f32);
+        for i in i0..=i1 + 1 {
+            let k = if i <= i1 && cs[i].t + 120 <= now_s { entry_side(&all, i) } else { 0 };
+            if k == run {
+                continue;
+            }
+            if run != 0 {
+                let x1 = x_of(i - 1) + bw / 2.0;
+                let (rc, col) = if run < 0 { (Rect::from_min_max(Pos2::new(rx, y0), Pos2::new(x1, r.bottom())), hexc(0xff3b3b, 0.22)) } else { (Rect::from_min_max(Pos2::new(rx, r.top()), Pos2::new(x1, y0)), hexc(0x00c853, 0.20)) };
+                clip.rect_filled(rc, 0.0, col);
+            }
+            run = k;
+            rx = if k != 0 { x_of(i) - bw / 2.0 } else { 0.0 };
+        }
+    }
     { // faint shading between the two bands
         let (u, d) = (series(&|p| p.band.map(|b| b.1)), series(&|p| p.band.map(|b| b.2)));
         let col = Color32::from_rgba_unmultiplied(80, 130, 255, 23);
@@ -477,6 +495,104 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         }
         clip.add(egui::Shape::line(run, Stroke::new(2.0, if up { teal } else { red })));
     }
+    // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull cyan). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
+    // The label stays straight above (Bear) or below (Bull) its candle, clear of the line, the dots and the other labels where there is room.
+    let ly = |i: usize| all[i].ln.map(|v| y(v)).unwrap_or(r.center().y);
+    let sw: Vec<(usize, usize, bool, bool)> = entry_swings(cs, &all, now_ms() / 1000).into_iter().filter(|s| s.1 >= i0 && s.0 <= i1).collect();
+    let bar = if i1 > i0 { (x_of(i1) - x_of(i0)) / (i1 - i0) as f32 } else { 6.0 };
+    let near = (30.0 / bar.abs().max(0.5)).ceil() as usize + 1;
+    // how many pieces of the yellow line near candle c run through this box
+    let line_hit = |c: usize, b: Rect| -> usize {
+        ((i0 + 1).max(c.saturating_sub(near))..=i1.min(c + near))
+            .filter(|&i| {
+                let (x0, x1, a0, a1) = (x_of(i - 1), x_of(i), ly(i - 1), ly(i));
+                x1 >= b.left() && x0 <= b.right() && (0..=4).any(|q| { let t = q as f32 / 4.0; b.contains(Pos2::new(x0 + (x1 - x0) * t, a0 + (a1 - a0) * t)) })
+            })
+            .count()
+    };
+    let mut put: Vec<(f32, f32, f32)> = vec![]; // x, y, width of each label
+    for &(_, i, bear, zero) in &sw {
+        let (lw, x, yb) = (if zero { 46.0f32 } else { 34.0 }, x_of(i), ly(i));
+        let sgn = if bear { -1.0f32 } else { 1.0 };
+        let (mut best, mut bc) = ((yb + sgn * 14.0).min(r.bottom() - 10.0).max(r.top() + 10.0), f32::MAX);
+        let mut dy = 18.0f32;
+        while dy <= 100.0 {
+            let b = yb + sgn * dy;
+            if b >= r.top() + 9.0 && b <= r.bottom() - 9.0 {
+                let mut c = dy * 0.06 + 4.0 * line_hit(i, Rect::from_center_size(Pos2::new(x, b), Vec2::new(lw + 6.0, 20.0))) as f32;
+                c += 12.0 * sw.iter().filter(|q| (x_of(q.0) - x).abs() < lw / 2.0 + 6.0 && (ly(q.0) - b).abs() < 13.0).count() as f32;
+                c += 30.0 * put.iter().filter(|q| (q.0 - x).abs() < (q.2 + lw) / 2.0 + 3.0 && (q.1 - b).abs() < 17.0).count() as f32;
+                if c < bc {
+                    bc = c;
+                    best = b;
+                }
+            }
+            dy += 4.0;
+        }
+        put.push((x, best, lw));
+    }
+    for (&(p, i, bear, zero), &(x, by, lw)) in sw.iter().zip(put.iter()) {
+        let col = rgb(if bear { 0xff3b3b } else { 0x00c853 });
+        let sy = ly(i);
+        clip.line_segment([Pos2::new(x, sy), Pos2::new(x, by)], Stroke::new(1.0_f32, col));
+        let lb = Rect::from_center_size(Pos2::new(x, by), Vec2::new(lw, 14.0));
+        clip.rect_filled(lb, 3.0, col);
+        clip.circle(Pos2::new(x, sy), 3.5, BG, Stroke::new(1.6_f32, col));
+        clip.circle_filled(Pos2::new(x_of(p), ly(p)), 4.0, rgb(if bear { 0xff2bd6 } else { 0x00e5ff }));
+        clip.text(lb.center(), Align2::CENTER_CENTER, match (bear, zero) { (true, false) => "Bear", (false, false) => "Bull", (true, true) => "Bear 0", _ => "Bull 0" }, FontId::monospace(10.0), Color32::WHITE);
+    }
+}
+
+/// ENTRY tint: the bands are tight (0.6 or less of their last 30 candles) while the line and its average hold one side of zero for 5 candles.
+/// -1 = under zero (red), 1 = over zero (green), 0 = no tint. Keep in step with the tint in edgeEntryPaint on the web.
+fn entry_side(pts: &[EntryPt], i: usize) -> i32 {
+    if i < 63 {
+        return 0;
+    }
+    let w = |j: usize| pts[j].band.map_or(0.0, |b| b.1 - b.2);
+    let avg = (i - 30..i).map(|j| w(j)).sum::<f64>() / 30.0;
+    if !(w(i) > 0.0) || w(i) > 0.6 * avg {
+        return 0;
+    }
+    let hold = |k: f64| (i - 4..=i).all(|j| matches!((pts[j].ln, pts[j].band), (Some(v), Some(b)) if k * v > -0.1 * w(j) && k * b.0 > 0.0));
+    if hold(-1.0) { -1 } else if hold(1.0) { 1 } else { 0 }
+}
+
+/// ENTRY swings: the line touches a band, tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
+/// A swing that turns at the zero line (within 0.1 of the band width) instead of a band is marked too ("Bear 0" / "Bull 0").
+/// So is band + zero together: it pokes past zero by up to 0.35 of the band width, misses the band by 0.03 or less, and is back through zero on the candle where it is known.
+/// Closed candles only, so a mark never moves or goes away. Keep in step with edgeEntrySwings on the web.
+/// Returns (the swing itself, the candle where it is known, is_bear, at the zero line).
+fn entry_swings(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<(usize, usize, bool, bool)> {
+    let mut out = vec![];
+    let mut n = cs.len().min(pts.len());
+    while n > 0 && cs[n - 1].t + 120 > now_s {
+        n -= 1;
+    }
+    let mut dir = 0i32;
+    let mut ext: Option<(usize, f64, f64, f64)> = None; // bar, line, upper, lower
+    for i in 0..n {
+        let (Some(v), Some((_, up, dn))) = (pts[i].ln, pts[i].band) else { continue };
+        if !(up - dn > 0.0) {
+            continue;
+        }
+        let Some((p, ev, eu, ed)) = ext.filter(|e| !((dir >= 0 && v >= e.1) || (dir < 0 && v <= e.1))) else {
+            ext = Some((i, v, up, dn)); // still running: move the extreme along
+            continue;
+        };
+        if (v - ev).abs() <= 0.35 * (up - dn) {
+            continue;
+        }
+        let at_band = if dir > 0 { ev >= eu } else { ev <= ed };
+        let (ew, s) = (eu - ed, dir as f64);
+        let both = (if dir > 0 { eu - ev } else { ev - ed }) <= 0.03 * ew && s * ev > 0.0 && s * ev <= 0.35 * ew && s * v < 0.0;
+        if dir != 0 && (at_band || both || ev.abs() <= 0.1 * ew) {
+            out.push((p, i, dir > 0, !at_band));
+        }
+        dir = if dir == 0 { -1 } else { -dir };
+        ext = Some((i, v, up, dn));
+    }
+    out
 }
 
 fn merge(dst: &mut Vec<Candle>, new: Vec<Candle>) {
