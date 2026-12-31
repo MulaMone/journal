@@ -14391,6 +14391,20 @@ function edgeEntryDivs(cs,d,nowS){
   });
   return on;
 }
+// 15m line (orange): the 2m ENTRY read once per 15m candle, the way the TradingView 15m pane shows it. It is NOT ENTRY worked out from 15m candles (that one is about 10 times bigger and far slower).
+// Each point = the last 2m candle that has fully closed by the 15m close (:12, :28, :42, :58). A point locks when its 15m candle closes; until then the last point follows the newest 2m candle.
+// Checked against the TradingView 15m pane on Dec 31 2026: 5 points of 5 within 2K. Not an edge by itself over 21 months: all its marks 49.9%, rejects off zero 50.4%, off a band 49.2%, turns 49.6%.
+// Returns the candle indexes of the points. Keep in step with entry_15m in main.rs.
+function edgeEntry15(cs,nowS){
+  var out=[],n=cs.length,i,b,last=-1;
+  for(i=0;i<n;i++){
+    b=Math.floor(cs[i].u/900);if(cs[i].u+120>(b+1)*900) continue; // still open at the 15m close: it belongs to the next point
+    if(b===last) out[out.length-1]=i;else{out.push(i);last=b;}
+  }
+  if(out.length&&nowS<(last+1)*900) out.pop(); // this 15m candle is still open
+  if(n&&out[out.length-1]!==n-1) out.push(n-1);
+  return out;
+}
 function edgeEntryPaint(cv,chart,cs,vol,xh){
   var W=cv.clientWidth,H=cv.clientHeight,ts=chart.timeScale(),pw=ts.width(),dpr=window.devicePixelRatio||1;
   if(!W||!H) return;
@@ -14463,6 +14477,17 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
   var zy=Math.round(Y(0)*dpr)/dpr,zh=Math.round(1.2*dpr)/dpr;for(i=i0+1;i<=i1;i++) if(d.ln[i]!=null&&X[i]!=null&&X[i-1]!=null){g.fillStyle=d.ln[i]>=0?"#26a69a":"#ef5350";var xa=Math.round(X[i-1]*dpr)/dpr,xb=Math.round(X[i]*dpr)/dpr;g.fillRect(xa,zy,xb-xa,zh);}
   g.shadowColor="rgba(212,255,0,0.75)";g.shadowBlur=9*dpr;path(d.ln,"#d4ff00",2);g.shadowBlur=0; // soft glow (blur is in device pixels)
   runs(d.ma,function(i){return d.ln[i]>=d.ma[i]?"#26a69a":"#ef5350";},2);
+  // 15m line (see edgeEntry15): orange, a dot on every point, under the marks
+  (function(){
+    var p=edgeEntry15(cs,Date.now()/1000).filter(function(i){return d.ln[i]!=null&&X[i]!=null;}),a=0,b=p.length-1,k;
+    while(a+1<p.length&&p[a+1]<=i0) a++;while(b>0&&p[b-1]>=i1) b--;
+    if(b<a||b<0) return;
+    g.setLineDash([]);g.strokeStyle=g.fillStyle="#ff9f1a";g.lineWidth=2;g.beginPath();
+    for(k=a;k<=b;k++){if(k===a) g.moveTo(X[p[k]],Y(d.ln[p[k]]));else g.lineTo(X[p[k]],Y(d.ln[p[k]]));}
+    g.stroke();
+    for(k=a;k<=b;k++){g.beginPath();g.arc(X[p[k]],Y(d.ln[p[k]]),2.5,0,7);g.fill();}
+    k=p[p.length-1];if(k<=i1&&X[k]+30<pw){g.font="bold 9px 'Courier New',monospace";g.textAlign="left";g.textBaseline="middle";g.fillText("15m",X[k]+6,Y(d.ln[k]));}
+  })();
   // Bull / Bear swing marks. Filled dot = the turn (Bear pink, Bull cyan). Ring on the line = the candle where the signal came in, with a stem to its label (Bear red, Bull green).
   // The label stays straight above (Bear) or below (Bull) its candle, clear of the line, the dots and the other labels where there is room.
   var sw=edgeEntrySwings(cs,d,Date.now()/1000).filter(function(s){return s.i>=i0&&s.p<=i1&&X[s.p]!=null&&X[s.i]!=null;}),put=[],near=Math.ceil(30/Math.max(0.5,Math.abs((X[i1]-X[i0])/((i1-i0)||1))))+1;
