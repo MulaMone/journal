@@ -14324,10 +14324,10 @@ function edgeEntryCalc(cs,vol){
 //   All marks: 35 a day, 50.6% right (Bear 50.7, Bull 50.5). They show where ENTRY turned. They are NOT an edge on their own.
 // TINTS (bands 0.6 or less of their last-30-candle average width, line and average on one side of zero for 5 candles)
 //   Red = under zero, 51.0% down after. Green = over zero, 51.8% up after. Read them as "squeeze", not direction.
-// DIV BARS (thin bar on top of the pane: pink = price up / line down, cyan = price down / line up). Exact rule: see edgeEntryDivs / entry_divs
-//   About 9 a day over 21 months, on 6% of the time. Pink 50.4% right, cyan 50.1%. They show the two disagreeing NOW, they do not time the turn. ATR is only the ruler.
-//   The line has to SLOPE against price: without that check sideways lines were drawn as divergence (Dec 29 2026 11:10 and 14:30), 14 a day and 21% of the time.
-//   1.5 ATR shut-off (tested before the slope check): cuts a failed bar from about 18 min to 10 and only 2% of the good ones go early. 1 ATR loses 13%, line back half the gap 27%, line back over its average 77%.
+// DIV BARS (thin bar on top of the pane: pink = price makes a new high and the line does not, cyan = price makes a new low and the line does not). Exact rule: see edgeEntryDivs / entry_divs
+//   About 7 a day over 21 months, on 8% of the time, 50.7% right. They show the two disagreeing NOW, they do not time the turn. ATR is only the ruler.
+//   Good examples it has to keep as ONE bar: Dec 24 2026 10:24-11:42 and Dec 30 2026 00:40-01:50 (both pink). It must draw nothing on Dec 29 2026 10:00-16:30 (sideways line).
+//   Tried before: ending the bar on a fixed move from where it came on (cut the good ones into blips), a slope check on the last 20 candles (missed the long ones), no new high needed (10 a day, drew ones that are not divergence).
 //   How long the bar has been on and how far the line is from zero do not tell the good ones from the bad ones.
 // TRIED AND LEFT OUT (do not add again without new data)
 //   Near touch alone (misses the band by up to 1%): 52.0% on 585 marks, no better than the rest; gave false marks on the live chart.
@@ -14360,40 +14360,33 @@ function edgeEntrySwings(cs,d,nowS){
   }
   return out;
 }
-// DIV bars: price and the line disagree right now. Pink = price up, line down. Cyan = price down, line up. A heads-up, not an entry (scores in the note above).
-// On: the line peaked near its band (touched it on the peak or the 5 candles before, peak = its highest of the last 60 candles, on its own side of zero), and 4 or more candles
-//     later price beats its high since then by 0.25 ATR(14) while the last two line values are still more than 0.1 of the band width under that peak.
-// Drawn only while the line really slopes against price: a straight-line fit from its peak (last 20 candles at most) moves 0.1 of the band width or more. A sideways line draws nothing.
-// Off when price closes 1.5 ATR(14) or more past the close where it came on; back on when it closes inside that again. After that only a close past the furthest close so far turns it off again.
-// Over: price closes 1 ATR the right way from where it came on, it stays shut off more than 5 candles, the line gets back to its peak,
-//       price (last 3 candles) falls 1 ATR under its high at the peak, or 60 candles after the peak.
-// Closed candles only, so a bar that is drawn never changes. Returns 1 (pink) / 2 (cyan) / 3 (both) / 0 for every candle. Keep in step with entry_divs in main.rs.
+// DIV bars: pink = price made a new high and the line did not, cyan = price made a new low and the line did not. A heads-up, not an entry (scores in the note above).
+// Peak = the line's highest of the last 60 candles (lowest for cyan), on its own side of zero, having touched its band there or up to 5 candles before. Then all of these, at least 4 candles later:
+//   1. price has beaten its high at that peak by 0.1 ATR(14), the line has not beaten the peak
+//   2. the line's last 3 values are 0.2 of the band width or more under the peak
+//   3. price still holds: it closes no more than 1 ATR under and no more than 2 ATR over its close at the peak, and since the peak it never closed more than 1.5 ATR under it
+//   4. no break of over 2 hours (weekend, holiday) since the peak
+// Drawn from the 2nd candle in a row. ATR is taken at the peak. Closed candles only, so a bar that is drawn never changes.
+// Returns 1 (pink) / 2 (cyan) / 3 (both) / 0 for every candle. Keep in step with entry_divs in main.rs.
 function edgeEntryDivs(cs,d,nowS){
   var n=cs.length,on=new Array(n).fill(0),L=d.ln,at=[],r=0,i;
   while(n&&cs[n-1].u+120>nowS) n--;
   for(i=0;i<n;i++){var c=cs[i],p=i?cs[i-1].close:c.open,tr=Math.max(c.high-c.low,Math.abs(c.high-p),Math.abs(c.low-p));r=i?(r*13+tr)/14:tr;at.push(r);}
   [1,-1].forEach(function(s){
-    var H=function(j){return s>0?cs[j].high:-cs[j].low;},st=-1,q0=0,ph=0,base=0,lim=0,far=0,off=false,at0=0,fo=0,j,q,m,t,w,cl,N,sx,sy,sxy,sxx;
-    for(var i=100;i<n;i++){
-      if(st>=0){
-        m=Math.max(H(i-2),H(i-1),H(i));
-        if(s*L[i]>=s*L[q0]||m<ph-at[i]||i-q0>60||cs[at0].close*s-s*cs[i].close>=at[at0]||(off&&i-fo>5)) st=-1;
-      }
-      if(st<0){
-        q=i-60;for(j=q+1;j<i;j++) if(s*L[j]>s*L[q]) q=j;
-        if(i-q<4||!(s*L[q]>0)) continue;
-        t=false;for(j=q-5;j<=q;j++) if(j>=0&&d.up[j]!=null&&s*L[j]>=(s>0?d.up[j]:-d.dn[j])) t=true;
-        w=d.up[q]-d.dn[q];if(!t||!(s*L[q]-Math.max(s*L[i],s*L[i-1])>0.1*w)) continue;
-        m=-Infinity;for(j=q-1;j<i;j++) m=Math.max(m,H(j));
-        if(!(H(i)>m+0.25*at[i])) continue;
-        st=at0=i;q0=q;ph=Math.max(H(q-1),H(q),H(q+1));base=lim=s*cs[i].close+1.5*at[i];far=-Infinity;off=false;
-      }
-      cl=s*cs[i].close;far=Math.max(far,cl);
-      if(off){if(cl<base){off=false;lim=Math.max(base,far);}}else if(cl>=lim){off=true;fo=i;}
-      if(off) continue;
-      N=Math.min(20,i-q0+1);sx=sy=sxy=sxx=0;for(j=0;j<N;j++){t=L[i-N+1+j];sx+=j;sy+=t;sxy+=j*t;sxx+=j*j;} // straight-line fit
-      if(-s*(N*sxy-sx*sy)/(N*sxx-sx*sx)*(N-1)>=0.1*(d.up[i]-d.dn[i])) on[i]|=s>0?1:2;
+    function H(j){return s>0?cs[j].high:-cs[j].low;}
+    function C(j){return s*cs[j].close;}
+    function hit(i){
+      var q=i-60,j,t=false,pc,nh=-Infinity;
+      for(j=q+1;j<i;j++) if(s*L[j]>s*L[q]) q=j;
+      if(i-q<4||!(s*L[q]>0)||!(s*L[i]<s*L[q])) return false;
+      for(j=q-5;j<=q;j++) if(j>=0&&d.up[j]!=null&&s*L[j]>=(s>0?d.up[j]:-d.dn[j])) t=true;
+      if(!t||!(s*L[q]-Math.max(s*L[i],s*L[i-1],s*L[i-2])>=0.2*(d.up[q]-d.dn[q]))) return false;
+      pc=Math.max(C(q-1),C(q),C(q+1));
+      if(C(i)<pc-at[q]||C(i)>pc+2*at[q]) return false;
+      for(j=q+1;j<=i;j++){if(cs[j].u-cs[j-1].u>7200||pc-C(j)>1.5*at[q]) return false;if(j>q+1) nh=Math.max(nh,H(j));}
+      return nh>Math.max(H(q-1),H(q),H(q+1))+0.1*at[q];
     }
+    for(var i=100,was=false,now;i<n;i++){now=hit(i);if(now&&was) on[i]|=s>0?1:2;was=now;}
   });
   return on;
 }

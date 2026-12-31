@@ -541,6 +541,91 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
         clip.circle_filled(Pos2::new(x_of(p), ly(p)), 4.0, rgb(if bear { 0xff2bd6 } else { 0x00e5ff }));
         clip.text(lb.center(), Align2::CENTER_CENTER, match (bear, zero) { (true, false) => "Bear", (false, false) => "Bull", (true, true) => "Bear 0", _ => "Bull 0" }, FontId::monospace(10.0), Color32::WHITE);
     }
+    { // DIV bars along the top (see entry_divs): same pink / cyan as the dots. Cyan drops to a second row where both are on
+        let on = entry_divs(cs, &all, now_ms() / 1000);
+        for (k, col) in [(1u8, rgb(0xff2bd6)), (2, rgb(0x00e5ff))] {
+            let mut i = i0;
+            while i <= i1 {
+                if on[i] & k == 0 {
+                    i += 1;
+                    continue;
+                }
+                let (a, mut both) = (i, false);
+                while i <= i1 && on[i] & k != 0 {
+                    both |= on[i] == 3;
+                    i += 1;
+                }
+                let (x0, x1) = (x_of(a) - bar / 2.0, x_of(i - 1) + bar / 2.0);
+                let top = r.top() + if k == 2 && both { 8.0 } else { 1.0 };
+                clip.rect_filled(Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x1, top + 5.0)), 0.0, col);
+                if x1 - x0 >= 20.0 && !put.iter().any(|q| x0 < q.0 + q.2 / 2.0 + 2.0 && x0 + 18.0 > q.0 - q.2 / 2.0 - 2.0 && q.1 - 7.0 < top + 17.0) {
+                    clip.text(Pos2::new(x0 + 1.0, top + 11.0), Align2::LEFT_CENTER, "DIV", FontId::monospace(9.0), col);
+                }
+            }
+        }
+    }
+}
+
+/// DIV bars: pink = price made a new high and the line did not, cyan = price made a new low and the line did not. A heads-up, not an entry (scores in the note above).
+/// Peak = the line's highest of the last 60 candles (lowest for cyan), on its own side of zero, having touched its band there or up to 5 candles before. Then all of these, at least 4 candles later:
+///   1. price has beaten its high at that peak by 0.1 ATR(14), the line has not beaten the peak
+///   2. the line's last 3 values are 0.2 of the band width or more under the peak
+///   3. price still holds: it closes no more than 1 ATR under and no more than 2 ATR over its close at the peak, and since the peak it never closed more than 1.5 ATR under it
+///   4. no break of over 2 hours (weekend, holiday) since the peak
+/// Drawn from the 2nd candle in a row. ATR is taken at the peak. Closed candles only, so a bar that is drawn never changes.
+/// Returns 1 (pink) / 2 (cyan) / 3 (both) / 0 for every candle. Keep in step with edgeEntryDivs on the web.
+fn entry_divs(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<u8> {
+    let mut on = vec![0u8; cs.len()];
+    let mut n = cs.len().min(pts.len());
+    while n > 0 && cs[n - 1].t + 120 > now_s {
+        n -= 1;
+    }
+    let mut at: Vec<f64> = Vec::with_capacity(n);
+    for i in 0..n {
+        let c = &cs[i];
+        let p = if i > 0 { cs[i - 1].c } else { c.o };
+        let tr = (c.h - c.l).max((c.h - p).abs()).max((c.l - p).abs());
+        at.push(if i > 0 { (at[i - 1] * 13.0 + tr) / 14.0 } else { tr });
+    }
+    for s in [1.0f64, -1.0] {
+        let hi = |j: usize| if s > 0.0 { cs[j].h } else { -cs[j].l };
+        let cl = |j: usize| s * cs[j].c;
+        let ln = |j: usize| s * pts[j].ln.unwrap_or(0.0);
+        let hit = |i: usize| -> bool {
+            let mut q = i - 60;
+            for j in q + 1..i {
+                if ln(j) > ln(q) {
+                    q = j;
+                }
+            }
+            if i - q < 4 || !(ln(q) > 0.0) || !(ln(i) < ln(q)) {
+                return false;
+            }
+            let touched = (q - 5..=q).any(|j| pts[j].band.map_or(false, |b| ln(j) >= if s > 0.0 { b.1 } else { -b.2 }));
+            let w = pts[q].band.map_or(0.0, |b| b.1 - b.2);
+            if !touched || !(ln(q) - ln(i).max(ln(i - 1)).max(ln(i - 2)) >= 0.2 * w) {
+                return false;
+            }
+            let pc = cl(q - 1).max(cl(q)).max(cl(q + 1));
+            if cl(i) < pc - at[q] || cl(i) > pc + 2.0 * at[q] {
+                return false;
+            }
+            if (q + 1..=i).any(|j| cs[j].t - cs[j - 1].t > 7200 || pc - cl(j) > 1.5 * at[q]) {
+                return false;
+            }
+            let nh = (q + 2..=i).map(|j| hi(j)).fold(f64::NEG_INFINITY, f64::max);
+            nh > hi(q - 1).max(hi(q)).max(hi(q + 1)) + 0.1 * at[q]
+        };
+        let mut was = false;
+        for i in 100..n {
+            let now = hit(i);
+            if now && was {
+                on[i] |= if s > 0.0 { 1 } else { 2 };
+            }
+            was = now;
+        }
+    }
+    on
 }
 
 /// ENTRY tint: the bands are tight (0.6 or less of their last 30 candles) while the line and its average hold one side of zero for 5 candles.
@@ -568,6 +653,11 @@ fn entry_side(pts: &[EntryPt], i: usize) -> i32 {
 //   All marks: 35 a day, 50.6% right (Bear 50.7, Bull 50.5). They show where ENTRY turned. They are NOT an edge on their own.
 // TINTS (bands 0.6 or less of their last-30-candle average width, line and average on one side of zero for 5 candles)
 //   Red = under zero, 51.0% down after. Green = over zero, 51.8% up after. Read them as "squeeze", not direction.
+// DIV BARS (thin bar on top of the pane: pink = price makes a new high and the line does not, cyan = price makes a new low and the line does not). Exact rule: see edgeEntryDivs / entry_divs
+//   About 7 a day over 21 months, on 8% of the time, 50.7% right. They show the two disagreeing NOW, they do not time the turn. ATR is only the ruler.
+//   Good examples it has to keep as ONE bar: Dec 24 2026 10:24-11:42 and Dec 30 2026 00:40-01:50 (both pink). It must draw nothing on Dec 29 2026 10:00-16:30 (sideways line).
+//   Tried before: ending the bar on a fixed move from where it came on (cut the good ones into blips), a slope check on the last 20 candles (missed the long ones), no new high needed (10 a day, drew ones that are not divergence).
+//   How long the bar has been on and how far the line is from zero do not tell the good ones from the bad ones.
 // TRIED AND LEFT OUT (do not add again without new data)
 //   Near touch alone (misses the band by up to 1%): 52.0% on 585 marks, no better than the rest; gave false marks on the live chart.
 //   Bubble share under 40% faded: gap 2.6 points where it was found, 1.4 on fresh months.
@@ -575,6 +665,8 @@ fn entry_side(pts: &[EntryPt], i: usize) -> i32 {
 //   Average on the mark's side of zero for the band marks: 52.9 v 49.6 at first, 50.0 v 50.5 on fresh months.
 //   Band slope: agrees with the last 40 minutes 74% of the time, but only 49% with what comes next.
 //   Waiting for a confirming candle, price trend, EMAs, VWAP side, volume, time of day: failed marks look the same as the ones that worked.
+//   Divergence as a Bear / Bull label: 49.1%, 12 a day; big moves come just as often without it.
+//   The line rejecting off its average: 49.1%; with band slope and the average's side of zero 51.2%, but 48.2% in the last 6 months.
 // LEVELS (price turns within 0.5 ATR of the line and closes back on the mark's side)
 //   Any fixed level 50.7%, VWAP / 5m EMAs 50.9%, D P 52.1%, PDH / PDL / PDC 51.0%, AH / AL about 47%.
 //   PWH / PWL / PWC 61.6% on 401 marks, but about 50% on 70 marks of unseen data (mostly Mar - Jun 2025): NOT proven. Next check: same rule on ES.
