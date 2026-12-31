@@ -572,7 +572,7 @@ fn entry_paint(painter: &egui::Painter, r: Rect, cs: &[Candle], i0: usize, i1: u
 ///   2. the line's last 3 values are 0.2 of the band width or more under the peak
 ///   3. price still holds: it closes no more than 1 ATR under and no more than 2 ATR over its close at the peak, and since the peak it never closed more than 1.5 ATR under it
 ///   4. no break of over 2 hours (weekend, holiday) since the peak
-/// Drawn from the 2nd candle in a row. ATR is taken at the peak. Closed candles only, so a bar that is drawn never changes.
+/// Never drawn 16:15 - 17:00 ET (next to no volume). Drawn from the 2nd candle in a row. ATR is taken at the peak. Closed candles only, so a bar that is drawn never changes.
 /// Returns 1 (pink) / 2 (cyan) / 3 (both) / 0 for every candle. Keep in step with edgeEntryDivs on the web.
 fn entry_divs(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<u8> {
     let mut on = vec![0u8; cs.len()];
@@ -618,7 +618,7 @@ fn entry_divs(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<u8> {
         };
         let mut was = false;
         for i in 100..n {
-            let now = hit(i);
+            let now = !(975..1020).contains(&(cs[i].e.rem_euclid(86400) / 60)) && hit(i);
             if now && was {
                 on[i] |= if s > 0.0 { 1 } else { 2 };
             }
@@ -648,13 +648,13 @@ fn entry_side(pts: &[EntryPt], i: usize) -> i32 {
 // RULES (width = upper band - lower band; every mark waits for the line to come back 0.35 of the width, closed candles only, never repaints)
 //   1. Bear / Bull      the line touches or crosses a band and turns there.                                      26 a day, 50.5% right
 //   2. Bear 0 / Bull 0  the line turns within 0.10 of the width of the zero line.                                 8 a day, 50.8% right
-//   3. Bear 0 / Bull 0  band + zero together: pokes past zero by up to 0.35, misses the band by 0.03 or less,
-//                       and is back through zero on the candle where the label comes in.                         ~1 a day, 50.5% right
-//   All marks: 35 a day, 50.6% right (Bear 50.7, Bull 50.5). They show where ENTRY turned. They are NOT an edge on their own.
+//   3. Bear 0 / Bull 0  rejection off zero: pokes past zero, turns, and is back through zero when the label comes in. Up to 0.20 of the width past zero
+//                       wherever the bands are, up to 0.25 if it misses the band by 0.08 or less, up to 0.35 if it misses by 0.03 or less.       6 a day, 50.5% right
+//   All marks: 40 a day, 50.6% right (Bear 50.5, Bull 50.8; scored again with rule 3 on 21 months, 18,503 marks). They show where ENTRY turned. They are NOT an edge on their own.
 // TINTS (bands 0.6 or less of their last-30-candle average width, line and average on one side of zero for 5 candles)
 //   Red = under zero, 51.0% down after. Green = over zero, 51.8% up after. Read them as "squeeze", not direction.
 // DIV BARS (thin bar on top of the pane: pink = price makes a new high and the line does not, cyan = price makes a new low and the line does not). Exact rule: see edgeEntryDivs / entry_divs
-//   About 7 a day over 21 months, on 8% of the time, 50.7% right. They show the two disagreeing NOW, they do not time the turn. ATR is only the ruler.
+//   About 6 a day over 21 months, on 8% of the time, 50.7% right. Off 16:15 - 17:00 ET. They show the two disagreeing NOW, they do not time the turn. ATR is only the ruler.
 //   Good examples it has to keep as ONE bar: Dec 24 2026 10:24-11:42 and Dec 30 2026 00:40-01:50 (both pink). It must draw nothing on Dec 29 2026 10:00-16:30 (sideways line).
 //   Tried before: ending the bar on a fixed move from where it came on (cut the good ones into blips), a slope check on the last 20 candles (missed the long ones), no new high needed (10 a day, drew ones that are not divergence).
 //   How long the bar has been on and how far the line is from zero do not tell the good ones from the bad ones.
@@ -672,7 +672,8 @@ fn entry_side(pts: &[EntryPt], i: usize) -> i32 {
 //   PWH / PWL / PWC 61.6% on 401 marks, but about 50% on 70 marks of unseen data (mostly Mar - Jun 2025): NOT proven. Next check: same rule on ES.
 /// ENTRY swings: the line touches a band, tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
 /// A swing that turns at the zero line (within 0.1 of the band width) instead of a band is marked too ("Bear 0" / "Bull 0").
-/// So is band + zero together: it pokes past zero by up to 0.35 of the band width, misses the band by 0.03 or less, and is back through zero on the candle where it is known.
+/// So is a rejection off zero: it pokes past zero, turns, and is back through zero on the candle where it is known. Up to 0.2 of the band width past zero wherever the bands are,
+/// up to 0.25 if it misses the band by 0.08 or less, up to 0.35 if it misses the band by 0.03 or less.
 /// Closed candles only, so a mark never moves or goes away. Keep in step with edgeEntrySwings on the web.
 /// Returns (the swing itself, the candle where it is known, is_bear, at the zero line).
 fn entry_swings(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<(usize, usize, bool, bool)> {
@@ -697,7 +698,8 @@ fn entry_swings(cs: &[Candle], pts: &[EntryPt], now_s: i64) -> Vec<(usize, usize
         }
         let at_band = if dir > 0 { ev >= eu } else { ev <= ed };
         let (ew, s) = (eu - ed, dir as f64);
-        let both = (if dir > 0 { eu - ev } else { ev - ed }) <= 0.03 * ew && s * ev > 0.0 && s * ev <= 0.35 * ew && s * v < 0.0;
+        let (past, miss) = (s * ev / ew, (if dir > 0 { eu - ev } else { ev - ed }) / ew);
+        let both = past > 0.0 && s * v < 0.0 && (past <= 0.2 || (past <= 0.25 && miss <= 0.08) || (past <= 0.35 && miss <= 0.03));
         if dir != 0 && (at_band || both || ev.abs() <= 0.1 * ew) {
             out.push((p, i, dir > 0, !at_band));
         }
