@@ -14315,17 +14315,18 @@ function edgeEntryCalc(cs,vol){
   return {ln:ln,ma:ma,up:up,dn:dn};
 }
 // ENTRY swings: the line touches a band, tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
+// A swing that turns at the zero line (within 0.1 of the band width) instead of a band is marked too: z = true, "Bear 0" / "Bull 0".
 // Closed candles only, so a mark never moves or goes away. p = the swing itself, i = the candle where it is known. Keep in step with entry_swings in main.rs.
 function edgeEntrySwings(cs,d,nowS){
-  var out=[],n=cs.length,L=d.ln,dir=0,e=-1,i,w,turn;
+  var out=[],n=cs.length,L=d.ln,dir=0,e=-1,i,w,turn,atBand;
   while(n&&cs[n-1].u+120>nowS) n--;
   for(i=0;i<n;i++){
     if(L[i]==null||d.up[i]==null) continue;
     w=d.up[i]-d.dn[i];if(!(w>0)) continue;
     if(e<0||(dir>=0&&L[i]>=L[e])||(dir<0&&L[i]<=L[e])){e=i;continue;} // still running: move the extreme along
     turn=Math.abs(L[i]-L[e])>0.35*w;if(!turn) continue;
-    if(dir>0&&L[e]>=d.up[e]) out.push({k:"bear",p:e,i:i});
-    if(dir<0&&L[e]<=d.dn[e]) out.push({k:"bull",p:e,i:i});
+    atBand=dir>0?L[e]>=d.up[e]:L[e]<=d.dn[e];
+    if(dir&&(atBand||Math.abs(L[e])<=0.1*(d.up[e]-d.dn[e]))) out.push({k:dir>0?"bear":"bull",p:e,i:i,z:!atBand});
     dir=dir?-dir:-1;e=i;
   }
   return out;
@@ -14393,7 +14394,7 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
     var bear=s.k==="bear",col=bear?"#ff2bd6":"#00e5ff",xb=X[s.i],yb=Y(d.ln[s.i]),ly=bear?Math.min(H-10,Math.max(10,yb-14)):Math.max(10,Math.min(H-10,yb+14));
     g.setLineDash([]);g.fillStyle=col;g.beginPath();g.arc(X[s.p],Y(d.ln[s.p]),4,0,7);g.fill();
     g.font="bold 10px 'Courier New',monospace";g.textAlign="center";g.textBaseline="middle";
-    g.fillRect(xb-17,ly-7,34,14);g.fillStyle=bear?"#ffffff":"#040d1a";g.fillText(bear?"Bear":"Bull",xb,ly);
+    var lw=s.z?46:34;g.fillRect(xb-lw/2,ly-7,lw,14);g.fillStyle=bear?"#ffffff":"#040d1a";g.fillText((bear?"Bear":"Bull")+(s.z?" 0":""),xb,ly);
   });
   g.restore();
   cross();
