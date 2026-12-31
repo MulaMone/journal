@@ -6864,7 +6864,7 @@ var EDGE_KEY_COLORS={buy:["#00e676","#008a47","#040d1a"],sell:["#ff4444","#99282
 var EDGE_KEYS=[
   {name:"Trading",desk:true,rows:[["Buy market","Ctrl B",false,"buy"],["Sell market","Ctrl S",false,"sell"],["Show / hide trade panel","T"],["Close trade","Alt C",false,"exit"],["Reverse","Alt R",false,"exit"],["Flatten account","Alt F",false,"exit"],["Stop: exact B/E","Ctrl E",false,"be"],["Stop: entry +10","Alt E",false,"mint"],["Stop: entry +20","Alt 1",false,"profit"],["Stop: entry +40","Alt 2",false,"profit"]]},
   {name:"App",rows:[["Quit EDGE","Ctrl Q",true],["Chart tab","1"],["Analyst tab","2"],["Open NinjaTrader","Ctrl Enter",true],["Open trade copier","Ctrl Shift Enter",true],["Close NinjaTrader","Ctrl `",true]]},
-  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],["5m ↔ 2m (INTRADAY)","3"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP / RSI (4h)","V"],["Numbers (#)","N"],["Hide / show everything","A"],["GPU chart","G",true],["Zoom in / out","+ / −"]]}
+  {name:"Chart",rows:[["Pan","← / →"],["Pan 5×","Shift ← / →"],["Measure","Shift drag"],["Nudge ray","↑ ↓ ← →"],["Delete ray","Backspace"],["Undo ray move / delete","Ctrl Z"],["Close popup / deselect","Esc"],["INTRADAY on / off","I"],["5m ↔ 2m (INTRADAY)","3"],["HTF gaps (INTRADAY)","H"],{strip:[["5m","3"],["30m","4"],["1h","5"],["4h","6"],["8h","7"],["D","D"],["W","W"],["400R","8"],["1k","9"]]},["FVG","F"],["Pivots","P"],["Opening range","O"],["Roll lines","R"],["MA / VWAP / RSI (4h)","V"],["Numbers (#)","N"],["Hide / show everything","A"],["GPU chart","G",true],["Zoom in / out","+ / −"]]}
 ];
 function edgeKeysPage(body){
   var wrap=document.createElement("div");wrap.style.cssText="column-width:230px;column-gap:14px;";
@@ -14559,7 +14559,7 @@ function chartTab(){
   var applyHtf=null,htfEnsure=null;
   if(htfOn){
     var htfBtn=h("button",{className:"btn"}),htfChips=div();
-    htfBtn.textContent="HTF";
+    htfBtn.textContent="HTF";htfBtn.dataset.ck="h";
     htfBtn.title="Show open higher-timeframe fair value gaps (tan)";
     htfChips.style.cssText="display:flex;gap:4px;";
     var styleHtf=function(){
@@ -26660,10 +26660,10 @@ window.addEventListener("keydown",function(e){
   }
 },true);
 }catch(err){window._dbg&&_dbg(err);}})();
-// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY; with INTRADAY on, 3 switches between 5m and 2m), F FVG, P pivots, O opening range, R roll lines, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, G the GPU chart (desktop app), + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
+// Chart keys: I INTRADAY, D daily, W weekly, 3 to 9 the other timeframes (EDGE_TF_KEY; with INTRADAY on, 3 switches between 5m and 2m), F FVG, H HTF gaps (INTRADAY only), P pivots, O opening range, R roll lines, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, G the GPU chart (desktop app), + / - zoom. Chart tab only, and each one presses the button on screen (data-ck), so a chart
 // without that button ignores the key. Plain press only: Alt+R / Alt+F (reverse, flatten) and Ctrl keys never get here.
 (function(){try{
-var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v",KeyN:"n",KeyA:"a",KeyG:"g"};
+var LET={KeyI:"i",KeyD:"d",KeyW:"w",KeyF:"f",KeyP:"p",KeyO:"o",KeyR:"r",KeyV:"v",KeyN:"n",KeyA:"a",KeyG:"g",KeyH:"h"};
 window.addEventListener("keydown",function(e){
   if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||State.tab!=="chart") return;
   var k=(e.key==="+"||e.key==="=")?"+":e.key==="-"?"-":(e.shiftKey||e.repeat)?"":/^[3-9]$/.test(e.key)?e.key:LET[e.code]; // a held + or - keeps zooming

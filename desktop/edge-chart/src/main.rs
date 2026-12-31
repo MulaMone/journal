@@ -6573,7 +6573,7 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
-        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m (with INTRADAY on: 5m and 2m back and forth), 4 30m, 5 1h, 6 4h, 7 8h, 8 400R, 9 1k, F FVG, P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m (with INTRADAY on: 5m and 2m back and forth), 4 30m, 5 1h, 6 4h, 7 8h, 8 400R, 9 1k, F FVG, H HTF gaps (INTRADAY only), P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
         self.hk = None;
         if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.hk = ctx.input(|i| {
@@ -6593,6 +6593,7 @@ impl eframe::App for App {
                         egui::Key::D => Some('d'),
                         egui::Key::W => Some('w'),
                         egui::Key::F => Some('f'),
+                        egui::Key::H => Some('h'),
                         egui::Key::P => Some('p'),
                         egui::Key::O => Some('o'),
                         egui::Key::V => Some('v'),
@@ -6838,7 +6839,7 @@ impl eframe::App for App {
                 }
                 if self.intraday {
                     let htf_txt = egui::RichText::new("HTF").color(if self.show_htf { Color32::from_rgb(0xc8, 0xa1, 0x65) } else { Color32::from_rgb(150, 165, 195) });
-                    if ui.selectable_label(self.show_htf, htf_txt).clicked() {
+                    if ui.selectable_label(self.show_htf, htf_txt).clicked() || self.hk == Some('h') {
                         self.show_htf = !self.show_htf;
                     }
                     if self.show_htf {
