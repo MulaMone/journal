@@ -7703,7 +7703,7 @@ impl eframe::App for App {
                         continue;
                     }
                     let (bx0, bx1) = (x0.max(plot.left()), x1.min(plot.right()));
-                    clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, plot.top()), Pos2::new(bx1, plot.bottom())), 0.0, hexc(0xffb020, 0.07));
+                    clip.rect_filled(Rect::from_min_max(Pos2::new(bx0, plot.top()), Pos2::new(bx1, plot.bottom())), 0.0, hexc(0xffb020, 0.05));
                     let w = x1 - x0;
                     let txt = if w >= 26.0 { "WED" } else if w >= 9.0 { "W" } else { "" };
                     if !txt.is_empty() {
