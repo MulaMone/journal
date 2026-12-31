@@ -14324,6 +14324,10 @@ function edgeEntryCalc(cs,vol){
 //   All marks: 35 a day, 50.6% right (Bear 50.7, Bull 50.5). They show where ENTRY turned. They are NOT an edge on their own.
 // TINTS (bands 0.6 or less of their last-30-candle average width, line and average on one side of zero for 5 candles)
 //   Red = under zero, 51.0% down after. Green = over zero, 51.8% up after. Read them as "squeeze", not direction.
+// DIV BARS (thin bar on top of the pane: pink = price up / line down, cyan = price down / line up). Exact rule: see edgeEntryDivs / entry_divs
+//   About 11 a day over 21 months. Pink 49.5% right, cyan 50.6%. They show the two disagreeing NOW, they do not time the turn. ATR is only the ruler for the quick shut-off.
+//   1.5 ATR shut-off: a failed bar stays on about 10 min instead of 18 and only 2% of the good ones go early. 1 ATR loses 13%, line back half the gap 27%, line back over its average 77%.
+//   How long the bar has been on and how far the line is from zero do not tell the good ones from the bad ones.
 // TRIED AND LEFT OUT (do not add again without new data)
 //   Near touch alone (misses the band by up to 1%): 52.0% on 585 marks, no better than the rest; gave false marks on the live chart.
 //   Bubble share under 40% faded: gap 2.6 points where it was found, 1.4 on fresh months.
@@ -14331,6 +14335,8 @@ function edgeEntryCalc(cs,vol){
 //   Average on the mark's side of zero for the band marks: 52.9 v 49.6 at first, 50.0 v 50.5 on fresh months.
 //   Band slope: agrees with the last 40 minutes 74% of the time, but only 49% with what comes next.
 //   Waiting for a confirming candle, price trend, EMAs, VWAP side, volume, time of day: failed marks look the same as the ones that worked.
+//   Divergence as a Bear / Bull label: 49.1%, 12 a day; big moves come just as often without it.
+//   The line rejecting off its average: 49.1%; with band slope and the average's side of zero 51.2%, but 48.2% in the last 6 months.
 // LEVELS (price turns within 0.5 ATR of the line and closes back on the mark's side)
 //   Any fixed level 50.7%, VWAP / 5m EMAs 50.9%, D P 52.1%, PDH / PDL / PDC 51.0%, AH / AL about 47%.
 //   PWH / PWL / PWC 61.6% on 401 marks, but about 50% on 70 marks of unseen data (mostly Mar - Jun 2025): NOT proven. Next check: same rule on ES.
@@ -14352,6 +14358,39 @@ function edgeEntrySwings(cs,d,nowS){
     dir=dir?-dir:-1;e=i;
   }
   return out;
+}
+// DIV bars: price and the line disagree right now. Pink = price up, line down. Cyan = price down, line up. A heads-up, not an entry (scores in the note above).
+// On: the line peaked near its band (touched it on the peak or the 5 candles before, peak = its highest of the last 60 candles, on its own side of zero), and 4 or more candles
+//     later price makes a new high while the last two line values are still more than 0.1 of the band width under that peak.
+// Off when price closes 1.5 ATR(14) or more past the close where it came on; back on when it closes inside that again. After that only a close past the furthest close so far turns it off again.
+// Over: the line gets back to its peak, price (last 3 candles) falls 1 ATR under its high at the peak, or 60 candles after the peak.
+// Closed candles only, so a bar that is drawn never changes. Returns 1 (pink) / 2 (cyan) / 3 (both) / 0 for every candle. Keep in step with entry_divs in main.rs.
+function edgeEntryDivs(cs,d,nowS){
+  var n=cs.length,on=new Array(n).fill(0),L=d.ln,at=[],r=0,i;
+  while(n&&cs[n-1].u+120>nowS) n--;
+  for(i=0;i<n;i++){var c=cs[i],p=i?cs[i-1].close:c.open,tr=Math.max(c.high-c.low,Math.abs(c.high-p),Math.abs(c.low-p));r=i?(r*13+tr)/14:tr;at.push(r);}
+  [1,-1].forEach(function(s){
+    var H=function(j){return s>0?cs[j].high:-cs[j].low;},st=-1,q0=0,ph=0,base=0,lim=0,far=0,off=false,j,q,m,t,w,cl;
+    for(var i=100;i<n;i++){
+      if(st>=0){
+        m=Math.max(H(i-2),H(i-1),H(i));
+        if(s*L[i]>=s*L[q0]||m<ph-at[i]||i-q0>60) st=-1;
+      }
+      if(st<0){
+        q=i-60;for(j=q+1;j<i;j++) if(s*L[j]>s*L[q]) q=j;
+        if(i-q<4||!(s*L[q]>0)) continue;
+        t=false;for(j=q-5;j<=q;j++) if(j>=0&&d.up[j]!=null&&s*L[j]>=(s>0?d.up[j]:-d.dn[j])) t=true;
+        w=d.up[q]-d.dn[q];if(!t||!(s*L[q]-Math.max(s*L[i],s*L[i-1])>0.1*w)) continue;
+        m=-Infinity;for(j=q-1;j<i;j++) m=Math.max(m,H(j));
+        if(!(H(i)>m)) continue;
+        st=i;q0=q;ph=Math.max(H(q-1),H(q),H(q+1));base=lim=s*cs[i].close+1.5*at[i];far=-Infinity;off=false;
+      }
+      cl=s*cs[i].close;far=Math.max(far,cl);
+      if(off){if(cl<base){off=false;lim=Math.max(base,far);}}else if(cl>=lim) off=true;
+      if(!off) on[i]|=s>0?1:2;
+    }
+  });
+  return on;
 }
 function edgeEntryPaint(cv,chart,cs,vol,xh){
   var W=cv.clientWidth,H=cv.clientHeight,ts=chart.timeScale(),pw=ts.width(),dpr=window.devicePixelRatio||1;
@@ -14455,6 +14494,20 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
     g.fillStyle=bear?"#ff2bd6":"#00e5ff";g.beginPath();g.arc(X[s.p],Y(d.ln[s.p]),4,0,7);g.fill();
     g.fillStyle="#ffffff";g.fillText((bear?"Bear":"Bull")+(s.z?" 0":""),q.x,q.y);
   });
+  // DIV bars along the top (see edgeEntryDivs): same pink / cyan as the dots. Cyan drops to a second row where both are on
+  (function(){
+    var on=edgeEntryDivs(cs,d,Date.now()/1000),bw=(X[i1]-X[i0])/((i1-i0)||1);
+    g.font="bold 9px 'Courier New',monospace";g.textAlign="left";g.textBaseline="middle";
+    [1,2].forEach(function(k){
+      for(var i=i0,a,x0,x1,y,both;i<=i1;i++){
+        if(!(on[i]&k)||X[i]==null) continue;
+        a=i;both=false;while(i<=i1&&(on[i]&k)&&X[i]!=null){if(on[i]===3) both=true;i++;}
+        x0=X[a]-bw/2;x1=X[i-1]+bw/2;y=k===2&&both?8:1;
+        g.fillStyle=k===1?"#ff2bd6":"#00e5ff";g.fillRect(x0,y,x1-x0,5);
+        if(x1-x0>=20&&!put.some(function(q){return x0<q.x+q.w/2+2&&x0+18>q.x-q.w/2-2&&q.y-7<y+17;})) g.fillText("DIV",x0+1,y+11);
+      }
+    });
+  })();
   g.restore();
   cross();
 }
