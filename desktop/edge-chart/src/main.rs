@@ -6573,7 +6573,7 @@ impl eframe::App for App {
                 self.tp.show = !self.tp.show;
             }
         }
-        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m, 4 30m, 5 1h, 6 4h, 7 8h, 8 400R, 9 1k, F FVG, P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
+        // Chart keys, same as the web chart: I INTRADAY, D daily, W weekly, 3 5m (with INTRADAY on: 5m and 2m back and forth), 4 30m, 5 1h, 6 4h, 7 8h, 8 400R, 9 1k, F FVG, P pivots, O opening range, V the MA, VWAP or 4h RSI button (never two on one chart), N the # button (round numbers), A hide / show everything, + / - zoom. Plain press only (Alt+R / Alt+F trade keys never get here), not while typing.
         self.hk = None;
         if !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(&ctx) {
             self.hk = ctx.input(|i| {
@@ -6761,6 +6761,7 @@ impl eframe::App for App {
                     self.tf = "5m".to_string();
                     changed = true;
                 }
+                let to_2m = self.hk == Some('3') && self.intraday && self.tf == "5m"; // INTRADAY: 3 goes back and forth between 5m and 2m (worked out once, before the loop changes the timeframe)
                 for (t, _, _) in TFS.iter() {
                     if matches!(*t, "400R" | "1k") && self.sym != "NQ" {
                         continue;
@@ -6769,7 +6770,7 @@ impl eframe::App for App {
                         continue; // 2m only with INTRADAY on (as on the web chart); kept while it is the chart on screen
                     }
                     let tk = match *t { "5m" => '3', "30m" => '4', "1h" => '5', "4h" => '6', "8h" => '7', "400R" => '8', "1k" => '9', "D" => 'd', "W" => 'w', _ => ' ' };
-                    let key = self.hk == Some(tk);
+                    let key = if to_2m { *t == "2m" } else { self.hk == Some(tk) };
                     let resp = if *t == "1k" {
                         // the galaxy mark, as on the web chart's button
                         let resp = ui.selectable_label(self.tf == *t, "      ").on_hover_text("1k (1000 pt bars)");
