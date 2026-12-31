@@ -14314,7 +14314,7 @@ function edgeEntryCalc(cs,vol){
   }
   return {ln:ln,ma:ma,up:up,dn:dn};
 }
-// ENTRY swings: the line touches a band, tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
+// ENTRY swings: the line touches a band (or misses it by no more than 0.01 of the band width, about the thickness of the line), tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
 // A swing that turns at the zero line (within 0.1 of the band width) instead of a band is marked too: z = true, "Bear 0" / "Bull 0".
 // Closed candles only, so a mark never moves or goes away. p = the swing itself, i = the candle where it is known. Keep in step with entry_swings in main.rs.
 function edgeEntrySwings(cs,d,nowS){
@@ -14325,7 +14325,7 @@ function edgeEntrySwings(cs,d,nowS){
     w=d.up[i]-d.dn[i];if(!(w>0)) continue;
     if(e<0||(dir>=0&&L[i]>=L[e])||(dir<0&&L[i]<=L[e])){e=i;continue;} // still running: move the extreme along
     turn=Math.abs(L[i]-L[e])>0.35*w;if(!turn) continue;
-    atBand=dir>0?L[e]>=d.up[e]:L[e]<=d.dn[e];
+    atBand=(dir>0?d.up[e]-L[e]:L[e]-d.dn[e])<=0.01*(d.up[e]-d.dn[e]);
     if(dir&&(atBand||Math.abs(L[e])<=0.1*(d.up[e]-d.dn[e]))) out.push({k:dir>0?"bear":"bull",p:e,i:i,z:!atBand});
     dir=dir?-dir:-1;e=i;
   }
