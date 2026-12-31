@@ -14314,17 +14314,19 @@ function edgeEntryCalc(cs,vol){
   }
   return {ln:ln,ma:ma,up:up,dn:dn};
 }
-// Divergences between price and the ENTRY line, same rules as rsiDiv: a turn counts after R closed candles (5 on its left), previous turn 5 to 60 candles back.
-// The candle still forming never counts, so a mark does not come and go. Keep in step with entry_div in main.rs.
-function edgeEntryDiv(cs,r,nowS){
-  var L=5,R=5,out=[],n=cs.length,i,j,lo,hi,pl=-1,ph=-1;
+// ENTRY swings: the line touches a band, tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
+// Closed candles only, so a mark never moves or goes away. p = the swing itself, i = the candle where it is known. Keep in step with entry_swings in main.rs.
+function edgeEntrySwings(cs,d,nowS){
+  var out=[],n=cs.length,L=d.ln,dir=0,e=-1,i,w,turn;
   while(n&&cs[n-1].u+120>nowS) n--;
-  for(i=L;i<n-R;i++){
-    if(r[i]==null) continue;
-    lo=true;hi=true;
-    for(j=i-L;j<=i+R;j++){if(r[j]==null){lo=false;hi=false;break;}if(r[j]<r[i]) lo=false;if(r[j]>r[i]) hi=false;}
-    if(lo){if(pl>=0&&i-pl>=5&&i-pl<=60&&r[i]>r[pl]&&cs[i].low<cs[pl].low) out.push({k:"bull",a:pl,b:i});pl=i;}
-    if(hi){if(ph>=0&&i-ph>=5&&i-ph<=60&&r[i]<r[ph]&&cs[i].high>cs[ph].high) out.push({k:"bear",a:ph,b:i});ph=i;}
+  for(i=0;i<n;i++){
+    if(L[i]==null||d.up[i]==null) continue;
+    w=d.up[i]-d.dn[i];if(!(w>0)) continue;
+    if(e<0||(dir>=0&&L[i]>=L[e])||(dir<0&&L[i]<=L[e])){e=i;continue;} // still running: move the extreme along
+    turn=Math.abs(L[i]-L[e])>0.35*w;if(!turn) continue;
+    if(dir>0&&L[e]>=d.up[e]) out.push({k:"bear",p:e,i:i});
+    if(dir<0&&L[e]<=d.dn[e]) out.push({k:"bull",p:e,i:i});
+    dir=dir?-dir:-1;e=i;
   }
   return out;
 }
@@ -14385,13 +14387,13 @@ function edgeEntryPaint(cv,chart,cs,vol,xh){
   var zy=Math.round(Y(0)*dpr)/dpr,zh=Math.round(1.2*dpr)/dpr;for(i=i0+1;i<=i1;i++) if(d.ln[i]!=null&&X[i]!=null&&X[i-1]!=null){g.fillStyle=d.ln[i]>=0?"#26a69a":"#ef5350";var xa=Math.round(X[i-1]*dpr)/dpr,xb=Math.round(X[i]*dpr)/dpr;g.fillRect(xa,zy,xb-xa,zh);}
   g.shadowColor="rgba(212,255,0,0.75)";g.shadowBlur=9*dpr;path(d.ln,"#d4ff00",2);g.shadowBlur=0; // soft glow (blur is in device pixels)
   runs(d.ma,function(i){return d.ln[i]>=d.ma[i]?"#26a69a":"#ef5350";},2);
-  // Bull / Bear divergence marks (Bull cyan, Bear hot pink): a line joining the two turns and a label on the later one
-  edgeEntryDiv(cs,d.ln,Date.now()/1000).forEach(function(s){
-    if(s.b<i0||s.a>i1||X[s.a]==null||X[s.b]==null) return;
-    var bear=s.k==="bear",col=bear?"#ff2bd6":"#00e5ff",xb=X[s.b],yb=Y(d.ln[s.b]),ly=bear?Math.max(10,yb-14):Math.min(H-10,yb+14);
-    g.setLineDash([]);g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.moveTo(X[s.a],Y(d.ln[s.a]));g.lineTo(xb,yb);g.stroke();
+  // Bull / Bear swing marks (Bull cyan, Bear hot pink): a dot on the swing, the label on the candle where it is known
+  edgeEntrySwings(cs,d,Date.now()/1000).forEach(function(s){
+    if(s.i<i0||s.p>i1||X[s.p]==null||X[s.i]==null) return;
+    var bear=s.k==="bear",col=bear?"#ff2bd6":"#00e5ff",xb=X[s.i],yb=Y(d.ln[s.i]),ly=bear?Math.min(H-10,Math.max(10,yb-14)):Math.max(10,Math.min(H-10,yb+14));
+    g.setLineDash([]);g.fillStyle=col;g.beginPath();g.arc(X[s.p],Y(d.ln[s.p]),4,0,7);g.fill();
     g.font="bold 10px 'Courier New',monospace";g.textAlign="center";g.textBaseline="middle";
-    g.fillStyle=col;g.fillRect(xb-17,ly-7,34,14);g.fillStyle=bear?"#ffffff":"#040d1a";g.fillText(bear?"Bear":"Bull",xb,ly);
+    g.fillRect(xb-17,ly-7,34,14);g.fillStyle=bear?"#ffffff":"#040d1a";g.fillText(bear?"Bear":"Bull",xb,ly);
   });
   g.restore();
   cross();
