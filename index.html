@@ -14314,6 +14314,26 @@ function edgeEntryCalc(cs,vol){
   }
   return {ln:ln,ma:ma,up:up,dn:dn};
 }
+// ENTRY MARKS + TINTS: THE RULES AND HOW THEY SCORED (written Dec 31 2026). Same note in index.html (edgeEntrySwings) and main.rs (entry_swings): keep both in step.
+// Scored on NQ 2m futures, all day, Jun 2025 - Dec 2026 (14,112 marks). Right = price moves 2 ATR(14) the mark's way before 2 ATR against, from the close where the label comes in. Coin flip = 50%.
+// RULES (width = upper band - lower band; every mark waits for the line to come back 0.35 of the width, closed candles only, never repaints)
+//   1. Bear / Bull      the line touches or crosses a band and turns there.                                      26 a day, 50.5% right
+//   2. Bear 0 / Bull 0  the line turns within 0.10 of the width of the zero line.                                 8 a day, 50.8% right
+//   3. Bear 0 / Bull 0  band + zero together: pokes past zero by up to 0.35, misses the band by 0.03 or less,
+//                       and is back through zero on the candle where the label comes in.                         ~1 a day, 50.5% right
+//   All marks: 35 a day, 50.6% right (Bear 50.7, Bull 50.5). They show where ENTRY turned. They are NOT an edge on their own.
+// TINTS (bands 0.6 or less of their last-30-candle average width, line and average on one side of zero for 5 candles)
+//   Red = under zero, 51.0% down after. Green = over zero, 51.8% up after. Read them as "squeeze", not direction.
+// TRIED AND LEFT OUT (do not add again without new data)
+//   Near touch alone (misses the band by up to 1%): 52.0% on 585 marks, no better than the rest; gave false marks on the live chart.
+//   Bubble share under 40% faded: gap 2.6 points where it was found, 1.4 on fresh months.
+//   Average slope on the 0 marks: looked good at first (52 v 49), backwards on fresh months (47.5 v 52.4).
+//   Average on the mark's side of zero for the band marks: 52.9 v 49.6 at first, 50.0 v 50.5 on fresh months.
+//   Band slope: agrees with the last 40 minutes 74% of the time, but only 49% with what comes next.
+//   Waiting for a confirming candle, price trend, EMAs, VWAP side, volume, time of day: failed marks look the same as the ones that worked.
+// LEVELS (price turns within 0.5 ATR of the line and closes back on the mark's side)
+//   Any fixed level 50.7%, VWAP / 5m EMAs 50.9%, D P 52.1%, PDH / PDL / PDC 51.0%, AH / AL about 47%.
+//   PWH / PWL / PWC 61.6% on 401 marks, but about 50% on 70 marks of unseen data (mostly Mar - Jun 2025): NOT proven. Next check: same rule on ES.
 // ENTRY swings: the line touches a band, tops / bottoms out there, then comes back 0.35 of the band width. Top band = Bear, bottom band = Bull. ENTRY only, price is not used.
 // A swing that turns at the zero line (within 0.1 of the band width) instead of a band is marked too: z = true, "Bear 0" / "Bull 0".
 // So is band + zero together: it pokes past zero by up to 0.35 of the band width, misses the band by 0.03 or less, and is back through zero on the candle where it is known.
