@@ -11734,44 +11734,125 @@ function tmbProcessStrip(cols){
   var s=document.createElement("div");s.style.cssText="display:flex;gap:2px;border-bottom:1px solid var(--ca,#ff8c00);padding-bottom:8px;margin-bottom:8px;";s.innerHTML=html;
   return s;
 }
+// Everything written on the KEY card (400R), put into `card`: [0] = the star process strip, [1] = the two columns. The desktop card shows it as is; the phone card (tmbKeyMobile) cuts the same rows into tap sections, so text only ever changes here.
+function tmbKeyContent(card){
+  function arrow(c){return '<svg width="18" height="20" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
+  function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:22px">'+k+'</span><span style="color:#e8f0ff;width:134px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span data-kd="1" style="color:#c9a84c;min-width:0">'+d+'</span></div>';}
+  var stop='<svg width="31.25" height="20" viewBox="0 0 25 16" style="flex:none;margin-right:-13.25px"><line x1="0" y1="3" x2="25" y2="3" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="8" x2="25" y2="8" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="13" x2="25" y2="13" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
+  card.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">TMB</div>'
+    +row(arrow("#5a4bff"),"T","Turn","swing holds, next bar closes back through")
+    +row(arrow("#c878ff"),"M","Momentum","3rd close in a row, once per run")
+    +row(arrow("#ffffff"),"B","Break","close beyond the last solid swing line")
+    +row(stop,"","Stop line","dashed, same color, also an entry level",true)
+    +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit.</div>';
+  var left=document.createElement("div");left.style.minWidth="0";while(card.firstChild)left.appendChild(card.firstChild);
+  var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
+  left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div id="k1-head" style="color:#c4b5fd;letter-spacing:1px;margin-bottom:2px">1k</div>'
+    +row(ln("#ffffff"),"13","White","1k chart\'s 13 EMA")
+    +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA")
+    +row('<span style="width:64px;flex:none;display:flex;justify-content:center"><img alt="" src="'+vtxSprite().toDataURL()+'" width="27" height="27" style="margin:-4px 0"></span>',"S5","Galaxy","1k chart\'s strength 5 swing"));
+  var pair='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#c4b5fd" opacity=".55"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#c4b5fd" opacity=".55"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
+  var dash='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
+  var whole='<svg width="64" height="20" viewBox="-10 0 64 20" style="flex:none"><polygon points="4,2 34,7 31,15" fill="#c4b5fd" opacity=".55"/><circle cx="33" cy="11" r="8" fill="#c4b5fd" opacity=".55"/><polygon points="33.0,5.0 34.5,9.0 38.7,9.1 35.4,11.8 36.5,15.9 33.0,13.5 29.5,15.9 30.6,11.8 27.3,9.1 31.5,9.0" fill="#ffc400"/></svg>';
+  left.insertAdjacentHTML("beforeend",""
+    +row(dash,"S1","Dashed","dashed tail = 1k swing coming")
+    +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
+    +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
+    +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>'+'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="display:flex;align-items:center;gap:8px">'+[3,1,2,5].map(function(k){return edgeK1Icon(k,'h');}).join('')+'</div><div style="color:#ffffff">Top-left icons: dotted star = coming, gray star = str 1,<br>comet = str 2, galaxy = str 5. Dot: red = high, green = low.</div>');
+  for(var el=left.querySelector("#k1-head").previousElementSibling;el;el=el.nextElementSibling)[el].concat([].slice.call(el.querySelectorAll("[style]"))).forEach(function(x){x.setAttribute("style",x.getAttribute("style").replace(/#1a3260|#1e3d73/g,"rgba(196,181,253,0.35)"));});
+  var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
+  cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
+  card.appendChild(tmbProcessStrip(cols));card.appendChild(cols);
+}
+// Phone KEY card (400R): KEY sits in the empty corner where the price axis meets the time axis. Tap = tiles over the chart only (H/L row, time axis and wheels stay visible), tap a tile = that section.
+// Built from tmbKeyContent, once. ‹ = back to the tiles, ◂ ▸ = previous / next section.
+var _tmbMobSecs=null;
+function tmbMobSections(){
+  if(_tmbMobSecs)return _tmbMobSecs;
+  var c=document.createElement("div");tmbKeyContent(c);
+  var rows=[].map.call(c.querySelectorAll("[data-kd]"),function(k){return k.parentElement;}),divs=[].slice.call(c.querySelectorAll("div"));
+  function txt(r){return [].filter.call(r.children,function(x){return x.tagName==="SPAN";}).map(function(x){return x.textContent.trim();});}
+  function find(n,tag){return rows.filter(function(r){var t=txt(r);return t.indexOf(n)>=0&&(!tag||t.indexOf(tag)>=0);})[0];}
+  function ic(n){var r=find(n);return r?r.firstElementChild.outerHTML.replace("margin-right:-13.25px",""):"";}
+  function line(i,n,tag,d){return '<div class="km-r"><span class="km-i">'+i+'</span><span class="km-n">'+(tag?'<i>'+tag+'</i> ':'')+n+'</span><span class="km-d">'+d+'</span></div>';}
+  function row(n,tag){var r=find(n,tag);return r?line(r.firstElementChild.outerHTML.replace("margin-right:-13.25px",""),n,tag,r.querySelector("[data-kd]").innerHTML.replace(/<br>/g," ")):"";}
+  function rowsOf(a){return a.map(function(x){return typeof x==="string"?row(x):row(x[0],x[1]);}).join("");}
+  function note(re){var d=divs.filter(function(x){return !x.querySelector("div")&&re.test(x.textContent.trim());})[0];return d||null;} // a text block of the card by how it starts
+  function html(d){return d?d.innerHTML.replace(/<br>/g," ").replace(/(&nbsp;|\s)+/g," "):"";}
+  function white(re){return '<div class="km-x"><p class="w">'+html(note(re))+'</p></div>';}
+  var strip=[].filter.call(c.children[0].children,function(x){return x.style.flexDirection==="column";}).map(function(g){
+    var k=g.firstElementChild.textContent;
+    return '<div class="km-g'+(k==="1k"?" lv":"")+'"><div class="km-h">'+k+'</div><div class="km-s">'+[].filter.call(g.lastElementChild.children,function(x){return x.style.flexDirection==="column";}).map(function(x){
+      return '<div class="km-p"><div>'+x.children[0].innerHTML+'</div><b>'+x.children[1].textContent+'</b><em>'+x.children[2].textContent+'</em></div>';}).join("")+'</div></div>';
+  }).join("");
+  var tm=note(/^T \/ M lines$/),bl=note(/^B line$/),how=html(note(/^1\. B =/)).split(/\s*\d\.\s+/).filter(Boolean),K=[3,1,2,5].map(function(k){return edgeK1Icon(k,"h");});
+  return _tmbMobSecs=[
+    {t:"Star process",s:"Nebula to Galaxy",i:K[3],h:strip},
+    {t:"TMB",s:"Turn, Momentum, Break",i:ic("Turn")+ic("Momentum")+ic("Break"),h:rowsOf([["Turn","T"],["Momentum","M"],["Break","B"],"Stop line"])},
+    {t:"TMB lines",s:"when they end, how to read",i:ic("Stop line"),h:'<div class="km-x"><b>T / M lines</b><p>'+html(tm&&tm.nextElementSibling)+'</p><b>B line</b><p>'+html(bl&&bl.nextElementSibling)+'</p><ol>'+how.map(function(x){return '<li>'+x+'</li>';}).join("")+'</ol></div>'},
+    {t:"Swings 100 pts",s:"Pressure to Horizon",i:ic("Star"),h:rowsOf(["Pressure","Nebula","Nova","Supernova","Star","Ringed","Glow","Horizon"])+white(/^Behind =/)},
+    {t:"Swings 250 pt",s:"comets, gold, ring",i:ic("Confirmed"),h:rowsOf(["Possible","Confirmed","Gold","Ring"])},
+    {t:"1k",s:"EMAs and 1k swings",lv:1,i:ic("Comet"),h:rowsOf([["White","13"],["Royal purple","50"],["Dashed","S1"],["Tail","S1"],["Comet","S2"],["Galaxy","S5"],"1k ring","1k line"])+white(/^On comets only/)},
+    {t:"Top-left icons",s:"1k status on the 400R",lv:1,i:K[1],h:line(K[0],"Dotted","","1k swing coming")+line(K[1],"Gray star","","1k strength 1")+line(K[2],"Comet","","1k strength 2")+line(K[3],"Galaxy","","1k strength 5")
+      +'<div class="km-x"><p class="w">Dot: <span style="color:#ff2a2a">red</span> = high, <span style="color:#1fe05a">green</span> = low.</p></div>'}];
+}
+function tmbKeyMobile(chartDiv){
+  var host=chartDiv.parentNode,card=null,chk=0,ro=null;
+  if(!document.getElementById("tmb-mob-css")){
+    var st=document.createElement("style");st.id="tmb-mob-css";
+    st.textContent="#tmb-mob-card{position:absolute;z-index:39;box-sizing:border-box;background:#040d1a;border:1px solid #1a3260;border-radius:4px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;font-family:'Courier New',monospace;color:#e8f0ff;-webkit-user-select:none;user-select:none}"
+      +"#tmb-mob-card *{box-sizing:border-box}#tmb-mob-card button{font-family:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;margin:0}"
+      +".km-grid{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(92px,1fr);gap:8px;padding:10px;min-height:100%}"
+      +".km-t{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;background:#071428;border:1px solid #1a3260;border-radius:6px;color:#e8f0ff;padding:6px}.km-t:first-child{grid-column:1/3}.km-t b{font-size:15px}.km-t em{font-style:normal;font-size:12px;color:#c9a84c}.km-t>span{height:30px;display:flex;align-items:center;gap:4px}"
+      +".km-t.lv{border-color:rgba(196,181,253,.35)}.km-t.lv b,.km-nav.lv b{color:#c4b5fd}"
+      +".km-nav{position:sticky;top:0;z-index:1;display:flex;align-items:center;background:#0a1c38;border-bottom:1px solid #1a3260}.km-nav button{background:none;border:0;color:#00e676;font-size:20px;width:48px;height:48px;padding:0}.km-nav b{flex:1;text-align:center;font-size:15px}"
+      +".km-b{padding:6px 12px 10px}.km-r{display:flex;align-items:center;gap:8px;min-height:42px;padding:4px 0;border-bottom:1px solid #12264a;font-size:13px;line-height:1.3}.km-r:last-child{border:0}.km-i{width:64px;flex:none;display:flex;justify-content:center}.km-i svg{max-width:64px}.km-n{width:84px;flex:none;font-weight:700}.km-n i{font-style:normal;color:#6f86ad}.km-d{flex:1;min-width:0;color:#c9a84c}"
+      +".km-x{font-size:13px;line-height:1.35;padding-top:6px}.km-x p{margin:2px 0 10px;color:#00d4d4}.km-x p.w{margin:2px 0;color:#fff}.km-x ol{margin:0;padding:8px 0 0 20px;border-top:1px solid #1a3260;color:#fff}"
+      +".km-h{margin:8px 0 4px;padding-bottom:3px;font-size:12px;font-weight:700;letter-spacing:1px;text-align:center;color:#6f86ad;border-bottom:1px solid #1e3d73}.km-g.lv .km-h{color:#c4b5fd;border-color:rgba(196,181,253,.35)}.km-s{display:flex;justify-content:space-around}.km-p{display:flex;flex-direction:column;align-items:center;font-size:12px}.km-p>div{height:32px;display:flex;align-items:center}.km-p em{font-style:normal;font-size:11px;color:#c9a84c}";
+    document.head.appendChild(st);
+  }
+  host.style.position="relative"; // the card is a sibling of the chart, not inside it: its taps and scrolls never reach the chart's touch handling
+  var key=document.createElement("button");key.textContent="\u24d8 KEY";key.dataset.hd="1";
+  function paint(){key.setAttribute("aria-expanded",card?"true":"false");key.style.cssText="position:absolute;right:1px;bottom:1px;width:79px;height:26px;z-index:7;padding:0;font:bold 13px 'Courier New',monospace;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;border:1px solid #00e67699;border-radius:3px;color:#00e676;background:"+(card?"#0a2f24":"#040d1a")+";";}
+  function place(){if(!card)return;card.style.left=chartDiv.offsetLeft+"px";card.style.top=chartDiv.offsetTop+"px";card.style.width=chartDiv.offsetWidth+"px";card.style.height=Math.max(120,chartDiv.offsetHeight-31)+"px";}
+  function draw(){ // window._tmbKeySec: open section, null = tiles. Kept on window so a chart redraw comes back to the same place
+    var S=tmbMobSections(),i=window._tmbKeySec;
+    if(i==null)card.innerHTML='<div class="km-grid">'+S.map(function(s,n){return '<button class="km-t'+(s.lv?" lv":"")+'" data-go="'+n+'"><span>'+s.i+'</span><b>'+s.t+'</b><em>'+s.s+'</em></button>';}).join("")+'</div>';
+    else card.innerHTML='<div class="km-nav'+(S[i].lv?" lv":"")+'"><button data-go="all" aria-label="All sections">\u2039</button><b>'+S[i].t+'</b><button data-go="'+(i+S.length-1)%S.length+'" aria-label="Previous section">\u25c2</button><button data-go="'+(i+1)%S.length+'" aria-label="Next section">\u25b8</button></div><div class="km-b">'+S[i].h+'</div>';
+    card.scrollTop=0;
+  }
+  function hide(){if(chk){clearInterval(chk);chk=0;}if(ro){ro.disconnect();ro=null;}if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;paint();}
+  function show(){
+    if(card||!chartDiv.isConnected)return;
+    card=document.createElement("div");card.id="tmb-mob-card";
+    card.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-go]");if(!b)return;window._tmbKeySec=b.dataset.go==="all"?null:+b.dataset.go;draw();});
+    card.addEventListener("contextmenu",function(e){e.preventDefault();});
+    draw();host.appendChild(card);place();paint();
+    if(window.ResizeObserver){ro=new ResizeObserver(place);ro.observe(chartDiv);}
+    chk=setInterval(function(){ // chart left, or the lock screen came up: closed next time. A redraw of the same chart keeps it open
+      var lk=document.getElementById("edge-lock");
+      if(State.tab!=="chart"||State.chart_interval!=="400R"||State.chart_symbol!=="NQ"||(lk&&getComputedStyle(lk).display!=="none")||document.getElementById("edge-signin"))window._tmbKeyOpen=false;
+      if(!chartDiv.isConnected||!window._tmbKeyOpen)hide();
+    },400);
+  }
+  paint();
+  ["pointerdown","touchstart","mousedown","dblclick","contextmenu"].forEach(function(t){key.addEventListener(t,function(e){e.stopPropagation();});}); // not a chart tap
+  key.addEventListener("click",function(e){e.stopPropagation();window._tmbKeyOpen=!card;if(card)hide();else{window._tmbKeySec=null;show();}});
+  chartDiv.appendChild(key);
+  if(window._tmbKeyOpen)requestAnimationFrame(show); // was open before a redraw
+}
 function tmbLegendKey(chartDiv,btn){
   var card=null,block=null,chk=0,kb=null;
   var old=document.getElementById("tmb-legend-card");if(old&&old.parentNode)old.parentNode.removeChild(old); // stale card left by a re-render
   var oldK=document.getElementById("tmb-legend-key");if(oldK&&oldK.parentNode)oldK.parentNode.removeChild(oldK);
   var oldB=document.getElementById("tmb-legend-block");if(oldB&&oldB.parentNode)oldB.parentNode.removeChild(oldB);
-  function arrow(c){return '<svg width="18" height="20" viewBox="0 0 14 16" style="flex:none"><polygon points="7,1 2,9 12,9" fill="'+c+'"/><rect x="5.5" y="9" width="3" height="6" fill="'+c+'"/></svg>';}
-  function row(ic,k,n,d,last){return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;'+(last?'':'border-bottom:1px solid #12264a;')+'white-space:nowrap">'+ic+'<span style="color:#e8f0ff;font-weight:700;width:22px">'+k+'</span><span style="color:#e8f0ff;width:134px">'+n+'</span><span style="width:1px;align-self:stretch;background:#1e3d73;margin:0 4px"></span><span data-kd="1" style="color:#c9a84c;min-width:0">'+d+'</span></div>';}
   function onEsc(e){if(e.key!=="Escape")return;window._tmbKeyOpen=false;hide();} // Esc closes the open card
   function hide(){if(chk){clearInterval(chk);chk=0;}window.removeEventListener("keydown",onEsc,true);window.removeEventListener("resize",place);if(card&&card.parentNode)card.parentNode.removeChild(card);card=null;if(block&&block.parentNode)block.parentNode.removeChild(block);block=null;if(kb&&kb.parentNode)kb.parentNode.removeChild(kb);kb=null;paintKey();}
   function show(){
     if(card||!btn.isConnected)return;
     card=document.createElement("div");
     card.id="tmb-legend-card";if(!document.getElementById("tmb-key-css")){var kcs=document.createElement("style");kcs.id="tmb-key-css";kcs.textContent="#tmb-legend-card.kc div[style*=\"padding:4px 0\"]{padding:1px 0!important}";document.head.appendChild(kcs);}
-    var stop='<svg width="31.25" height="20" viewBox="0 0 25 16" style="flex:none;margin-right:-13.25px"><line x1="0" y1="3" x2="25" y2="3" stroke="#5a4bff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="8" x2="25" y2="8" stroke="#c878ff" stroke-width="2" stroke-dasharray="4 3"/><line x1="0" y1="13" x2="25" y2="13" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 3"/></svg>';
-    card.innerHTML='<div style="color:#6f86ad;letter-spacing:1px;margin-bottom:2px">TMB</div>'
-      +row(arrow("#5a4bff"),"T","Turn","swing holds, next bar closes back through")
-      +row(arrow("#c878ff"),"M","Momentum","3rd close in a row, once per run")
-      +row(arrow("#ffffff"),"B","Break","close beyond the last solid swing line")
-      +row(stop,"","Stop line","dashed, same color, also an entry level",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#e8f0ff">T / M lines</div><div style="color:#00d4d4">Bright and dim end where hit,<br>the next one of the same kind replaces it.<br>Opposite B clears them.</div><div style="color:#e8f0ff;margin-top:6px">B line</div><div style="color:#00d4d4">Reversal B only. Ends where hit.<br>Next reversal B removes it.<br>Not hit: opposite bright T or M removes it.</div><div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">1. B = which side just broke. The newest B is<br>&nbsp;&nbsp;&nbsp;your structure direction.<br>2. T, M, B: bright = with the 14/50 trend.<br>&nbsp;&nbsp;&nbsp;Dim = against.<br>3. Lines stop where they\'re hit.</div>';
-    var left=document.createElement("div");left.style.minWidth="0";while(card.firstChild)left.appendChild(card.firstChild);
-    var ln=function(c){return '<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><rect x="0.5" y="1.5" width="33" height="16" fill="#040d1a" stroke="#c4b5fd"/><rect x="11" y="11.5" width="3" height="4" fill="#c4b5fd"/><rect x="16" y="8.5" width="3" height="7" fill="#c4b5fd"/><rect x="21" y="4.5" width="3" height="11" fill="#c4b5fd"/><rect x="34" y="1" width="30" height="17" fill="'+c+'"/></svg>';};
-    left.insertAdjacentHTML("beforeend",'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div id="k1-head" style="color:#c4b5fd;letter-spacing:1px;margin-bottom:2px">1k</div>'
-      +row(ln("#ffffff"),"13","White","1k chart\'s 13 EMA")
-      +row(ln("#7e22ce"),"50","Royal purple","1k chart\'s 50 EMA")
-      +row('<span style="width:64px;flex:none;display:flex;justify-content:center"><img alt="" src="'+vtxSprite().toDataURL()+'" width="27" height="27" style="margin:-4px 0"></span>',"S5","Galaxy","1k chart\'s strength 5 swing"));
-    var pair='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#c4b5fd" opacity=".55"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#c4b5fd" opacity=".55"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
-    var dash='<svg width="64" height="20" viewBox="0 0 64 20" style="flex:none"><polygon points="1,2 25,7 22,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="24" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="24.0,5.0 25.5,9.0 29.7,9.1 26.4,11.8 27.5,15.9 24.0,13.5 20.5,15.9 21.6,11.8 18.3,9.1 22.5,9.0" fill="#ffc400"/><polygon points="32,2 56,7 53,15" fill="#ff2a2a" fill-opacity=".55" stroke="#c4b5fd" stroke-width="1.3" stroke-opacity="1" stroke-dasharray="3 2"/><circle cx="55" cy="11" r="8" fill="#ff2a2a" opacity=".3"/><polygon points="55.0,5.0 56.5,9.0 60.7,9.1 57.4,11.8 58.5,15.9 55.0,13.5 51.5,15.9 52.6,11.8 49.3,9.1 53.5,9.0" fill="#ffffff"/></svg>';
-    var whole='<svg width="64" height="20" viewBox="-10 0 64 20" style="flex:none"><polygon points="4,2 34,7 31,15" fill="#c4b5fd" opacity=".55"/><circle cx="33" cy="11" r="8" fill="#c4b5fd" opacity=".55"/><polygon points="33.0,5.0 34.5,9.0 38.7,9.1 35.4,11.8 36.5,15.9 33.0,13.5 29.5,15.9 30.6,11.8 27.3,9.1 31.5,9.0" fill="#ffc400"/></svg>';
-    left.insertAdjacentHTML("beforeend",""
-      +row(dash,"S1","Dashed","dashed tail = 1k swing coming")
-      +row(pair,"S1","Tail","lavender tail = 1k swing, strength 1")
-      +row(whole,"S2","Comet","all lavender = 1k swing, strength 2",true)
-      +'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="color:#ffffff">On comets only. Dashed shows first, then solid.</div>'+'<div style="border-top:1px solid #1a3260;margin:7px 0 5px"></div><div style="display:flex;align-items:center;gap:8px">'+[3,1,2,5].map(function(k){return edgeK1Icon(k,'h');}).join('')+'</div><div style="color:#ffffff">Top-left icons: dotted star = coming, gray star = str 1,<br>comet = str 2, galaxy = str 5. Dot: red = high, green = low.</div>');
-    for(var el=left.querySelector("#k1-head").previousElementSibling;el;el=el.nextElementSibling)[el].concat([].slice.call(el.querySelectorAll("[style]"))).forEach(function(x){x.setAttribute("style",x.getAttribute("style").replace(/#1a3260|#1e3d73/g,"rgba(196,181,253,0.35)"));});
-    var cols=document.createElement("div");cols.style.cssText="display:flex;gap:12px;";
-    cols.appendChild(left);cols.appendChild(tmbSwingsColumn());
-    card.appendChild(tmbProcessStrip(cols));card.appendChild(cols);
+    tmbKeyContent(card);
     card.style.cssText="position:fixed;top:0;left:0;transform-origin:0 0;z-index:100000;cursor:pointer;background:#040d1a;isolation:isolate;border:1px solid #1a3260;border-radius:4px;padding:8px 12px;font-family:'Courier New',monospace;font-size:17px;line-height:1.3;box-shadow:0 4px 16px #00000060;width:max-content;box-sizing:border-box;";
     // no clicks reach the chart or the Trade panel over it while the card is open (only KEY stays clickable). App popups sit above both.
     block=document.createElement("div");block.id="tmb-legend-block";block.style.cssText="position:fixed;z-index:9100;";
@@ -12703,6 +12784,7 @@ function rangeChartTab(){
   chartDiv.style.cssText="width:100%;height:calc(100vh - 260px);min-height:"+(window.innerHeight<800?260:500)+"px;border:1px solid var(--border2);border-radius:4px;background:#040d1a;position:relative;box-shadow:0 0 0 1px #00000080,0 4px 16px #00000040;";
   el.appendChild(chartDiv);
   if(starBtn&&!is1k)tmbLegendKey(chartDiv,starBtn);
+  if(useWheels&&!is1k)tmbKeyMobile(chartDiv);
   var sym="NQ",tf=is1k?"1000R":"400R",eodOnly=false,INTRA_TFS=["2m","5m","30m","1h"],TF_LBL=function(t){return t==="1000R"?"1k":t==="400R"?"\u2605":t==="1d"?"D":t==="1w"?"W":t==="1m"?"M":t==="1y"?"Y":t;};
   var SYMS=[{l:"ES",n:"E-mini S&P 500"},{l:"NQ",n:"E-mini Nasdaq"},{l:"DXY",n:"US Dollar Index"},{l:"CL",n:"Crude Oil"},{l:"GC",n:"Gold"},{l:"NG",n:"Natural Gas"},{l:"BTC",n:"Bitcoin"}];
   var TFS=["2m","5m","30m","1h","4h","8h","1d","1w","400R","1000R"].filter(function(t){return t!=="2m"||edge2mOk(tf);});
