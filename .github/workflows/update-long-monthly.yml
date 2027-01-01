@@ -17,4 +17,12 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add data/dxy_monthly.json data/cl_monthly.json
-          git diff --cached --quiet || (git commit -m "Update DXY/CL monthly history" && git push)
+          git diff --cached --quiet && exit 0
+          git commit -m "Update DXY/CL monthly history"
+          # another job may have saved first: pull its commit, then push again (up to 5 tries)
+          for i in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 3))
+          done
+          exit 1
